@@ -1,0 +1,51 @@
+Process 1 (Case: ProjektNr) -- Project Lifecycle Process:
+kd
+projgrund
+zeiterfassung
+rgausgang
+textkopf
+wartvert
+Mahnen
+-----------------
+This gives you:
+Project creation
+Document creation
+Invoice creation
+Payment Received
+Dunning process
+=================
+
+Process 2 (Case: rgnummer) -- Financial Settlement Process-Order-to-Cash (O2C):
+rgausgang
+    ↓
+Mahnen
+    ↓
+rgausgang (zahldatum)
+-------------
+Timestamp columns:
+Mahndatum → Reminder sent
+druckdatum
+zahldatum
+rgdatum
+----------------
+Invoice Created
+    ↓
+Reminder Level 1
+    ↓
+Reminder Level 2
+    ↓
+Payment Received
+====================================
+
+Process 3: (Case: rgnummer/kredinr (vendor number + invoice number combined)) Supplier Invoice Process/Procure-to-Pay Process (Supplier Invoice Cycle) (Procure-to-Pay)
+eingangsrg -> Supplier invoice/Vendor invoice/Expense side/Procurement / Accounts Payable
+adstamm -> For vendor info details
+einrgzahlplan
+zahlungslauf
+Timestamp:
+rgdatum → Invoice received
+bezahltdatum → Invoice paid
+-----------------
+Supplier Invoice Received
+    → Payment Run Created
+        → Supplier Invoice Paid

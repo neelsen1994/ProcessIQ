@@ -1,0 +1,1663 @@
+[
+  {
+    "table_purpose": "Stores definitions and metadata for organizational departments within the ERP system.",
+    "business_entity": "department",
+    "confidence": 0.75,
+    "key_columns": [
+      {
+        "name": "lfdnr",
+        "role": "pk",
+        "meaning": "unique department identifier"
+      }
+    ],
+    "time_columns": [],
+    "status_columns": [],
+    "suggested_activity_events": [],
+    "synonyms": [
+      "department",
+      "dept",
+      "division",
+      "abteilung"
+    ],
+    "notes": [
+      "No timestamp or status columns are present, so this table is likely a static reference or dimension table rather than a source of event logs.",
+      "Columns such as \"reihenfolge\" (order) and \"art\" (type) may be used for sorting or categorizing departments but do not provide process‑mining information.",
+      "The table could be joined with other event logs that reference the department via the primary key \"lfdnr\"."
+    ],
+    "_table": "public.Abteilung"
+  },
+  {
+    "table_purpose": "Stores display names and type codes for reference in the ERP system.",
+    "business_entity": "lookup_table",
+    "confidence": 0.8,
+    "key_columns": [
+      {
+        "name": "lfdnr",
+        "role": "pk",
+        "meaning": "Primary key, unique identifier for each display entry"
+      },
+      {
+        "name": "name",
+        "role": "identifier",
+        "meaning": "Human‑readable display name"
+      },
+      {
+        "name": "art",
+        "role": "other",
+        "meaning": "Type code indicating the category of the entry (e.g., 'KD' for customer)"
+      }
+    ],
+    "time_columns": [],
+    "status_columns": [],
+    "suggested_activity_events": [],
+    "synonyms": [
+      "display_table",
+      "lookup_table",
+      "Anzeigetabellen"
+    ],
+    "notes": [
+      "No timestamp or status columns are present, so the table is not directly useful for process mining.",
+      "The 'art' column likely represents a type or category code used elsewhere in the ERP.",
+      "The table appears to be a standalone reference table with no foreign keys.",
+      "It could be used to enrich event logs by mapping numeric IDs to human‑readable names.",
+      "Confidence is moderate (0.8) based on the naming and structure."
+    ],
+    "_table": "public.Anzeigetabellen"
+  },
+  {
+    "table_purpose": "Stores bank account details for customers, including bank identifiers, account numbers, and related metadata such as statement paths and tax information.",
+    "business_entity": "bank_account",
+    "confidence": 0.7,
+    "key_columns": [
+      {
+        "name": "lfdnr",
+        "role": "pk",
+        "meaning": "Sequential identifier for the bank account record"
+      },
+      {
+        "name": "Mandant",
+        "role": "identifier",
+        "meaning": "Customer or client identifier (likely a foreign key to a customer table, though not explicitly defined)"
+      }
+    ],
+    "time_columns": [
+      {
+        "name": "abdatum",
+        "meaning": "Effective start date of the bank account record"
+      }
+    ],
+    "status_columns": [
+      {
+        "name": "standardbank",
+        "meaning": "Flag indicating whether this bank account is the default for the customer"
+      },
+      {
+        "name": "schloss",
+        "meaning": "Lock flag (e.g., 1 = locked, 0 = unlocked)"
+      }
+    ],
+    "suggested_activity_events": [
+      {
+        "activity_name": "Bank account effective",
+        "timestamp_column": "abdatum",
+        "trigger": "timestamp_column"
+      },
+      {
+        "activity_name": "Set default bank account",
+        "timestamp_column": null,
+        "trigger": "status_change"
+      },
+      {
+        "activity_name": "Lock bank account",
+        "timestamp_column": null,
+        "trigger": "status_change"
+      }
+    ],
+    "synonyms": [
+      "Bankdaten",
+      "BankData",
+      "BankAccount",
+      "CustomerBankAccount"
+    ],
+    "notes": [
+      "The table contains many columns whose exact business meaning is unclear (e.g., kontenrundruf, dtaustyp, steuerdateiname, kontenkennung).",
+      "No foreign key constraints are defined, but Mandant likely references a customer or client table.",
+      "Only one timestamp column (abdatum) is present; other date/time information is not captured.",
+      "The table appears to be a flat lookup of bank account information rather than a history table."
+    ],
+    "_table": "public.Bankdaten"
+  },
+  {
+    "table_purpose": "Stores named mathematical or business formulas used within the ERP system.",
+    "business_entity": "formula",
+    "confidence": 0.9,
+    "key_columns": [
+      {
+        "name": "name",
+        "role": "identifier",
+        "meaning": "Unique name of the formula"
+      }
+    ],
+    "time_columns": [],
+    "status_columns": [],
+    "suggested_activity_events": [],
+    "synonyms": [
+      "Formulas",
+      "Calculation",
+      "Formula"
+    ],
+    "notes": [
+      "The table contains only two columns: a primary key 'name' and a text field 'formel' that holds the formula expression.",
+      "No timestamps or status fields are present, so it cannot directly support event-based process mining.",
+      "The sample row shows a formula that calculates thickness in millimeters divided by 1000 multiplied by length in meters, indicating that formulas are used for unit conversions or derived metrics.",
+      "If the ERP system logs usage of these formulas elsewhere (e.g., in a calculation history table), that table would be more relevant for process mining."
+    ],
+    "_table": "public.Formeln"
+  },
+  {
+    "table_purpose": "Stores time‑based booking or work‑record entries for customer projects, including start/end dates, duration, and related metadata.",
+    "business_entity": "work_record",
+    "confidence": 0.6,
+    "key_columns": [
+      {
+        "name": "lfdnr",
+        "role": "pk",
+        "meaning": "Unique identifier for each booking record."
+      }
+    ],
+    "time_columns": [
+      {
+        "name": "vondatum",
+        "meaning": "Start date/time of the booking or work period."
+      },
+      {
+        "name": "bisdatum",
+        "meaning": "End date/time of the booking or work period."
+      },
+      {
+        "name": "benachrichtigungtermin",
+        "meaning": "Scheduled notification time related to the booking."
+      }
+    ],
+    "status_columns": [
+      {
+        "name": "belegart",
+        "meaning": "Document or booking type code (e.g., service, maintenance)."
+      },
+      {
+        "name": "anzeigekomplett",
+        "meaning": "Flag indicating whether the booking is fully displayed or processed."
+      },
+      {
+        "name": "biskz",
+        "meaning": "Possible status or classification code (exact meaning unclear)."
+      }
+    ],
+    "suggested_activity_events": [
+      {
+        "activity_name": "Booking Created",
+        "timestamp_column": "vondatum",
+        "trigger": "timestamp_column"
+      },
+      {
+        "activity_name": "Booking Completed",
+        "timestamp_column": "bisdatum",
+        "trigger": "timestamp_column"
+      },
+      {
+        "activity_name": "Notification Scheduled",
+        "timestamp_column": "benachrichtigungtermin",
+        "trigger": "timestamp_column"
+      }
+    ],
+    "synonyms": [
+      "KDbelegt",
+      "customer booking",
+      "project booking",
+      "time entry",
+      "work record"
+    ],
+    "notes": [
+      "The table has no explicit foreign keys; columns like `montnr`, `projekt`, `kdauftraglfdnr`, and `checklistelfdnr` likely reference other tables.",
+      "Columns such as `zeitdauer`, `zeitmanuell`, and `manntage` capture duration metrics but their units are not specified.",
+      "Many columns are nullable and may contain application‑specific metadata (e.g., `tooltip`, `outlookid`).",
+      "The meaning of `biskz` and `anzeigekomplett` is inferred as status flags but requires domain knowledge to confirm."
+    ],
+    "_table": "public.KDbelegt"
+  },
+  {
+    "table_purpose": "Stores individual time or work entries associated with customer orders or projects, including start and end timestamps, remarks, and related identifiers.",
+    "business_entity": "work_record",
+    "confidence": 0.7,
+    "key_columns": [
+      {
+        "name": "lfdnr",
+        "role": "pk",
+        "meaning": "Primary key, unique identifier for each record."
+      },
+      {
+        "name": "belegnr",
+        "role": "identifier",
+        "meaning": "Document number that may link to a related invoice, order, or other business document."
+      }
+    ],
+    "time_columns": [
+      {
+        "name": "datum",
+        "meaning": "Date of the record or event (often the day the work was logged)."
+      },
+      {
+        "name": "vonzeit",
+        "meaning": "Start timestamp of the work period."
+      },
+      {
+        "name": "biszeit",
+        "meaning": "End timestamp of the work period."
+      },
+      {
+        "name": "zeitdauer",
+        "meaning": "Duration of the work period in hours (may be null if calculated from vonzeit/biszeit)."
+      }
+    ],
+    "status_columns": [],
+    "suggested_activity_events": [
+      {
+        "activity_name": "Start Work",
+        "timestamp_column": "vonzeit",
+        "trigger": "timestamp_column"
+      },
+      {
+        "activity_name": "End Work",
+        "timestamp_column": "biszeit",
+        "trigger": "timestamp_column"
+      },
+      {
+        "activity_name": "Create Time Record",
+        "timestamp_column": "datum",
+        "trigger": "row"
+      }
+    ],
+    "synonyms": [
+      "KDbelegtTag",
+      "TimeEntry",
+      "WorkRecord",
+      "ProjectTimeLog"
+    ],
+    "notes": [
+      "The column \"montnr\" likely represents a month number but its exact role is unclear.",
+      "Column \"folgetermin\" may indicate a follow‑up date or deadline, but no further context is available.",
+      "Column \"nichtanzeigen\" is a flag that probably controls visibility of the record in user interfaces.",
+      "No foreign key constraints are defined in the metadata, though columns like \"belegnr\", \"belegart\", and \"kdauftraglfdnr\" probably reference other tables (documents, document types, and customer orders).",
+      "The table appears to be used for logging work or time entries tied to projects or customer orders."
+    ],
+    "_table": "public.KDbelegtTag"
+  },
+  {
+    "table_purpose": "Stores configuration and metadata for product catalogs, including file paths, copy flags, and various status indicators.",
+    "business_entity": "catalog",
+    "confidence": 0.4,
+    "key_columns": [
+      {
+        "name": "Katalog",
+        "role": "pk",
+        "meaning": "Unique identifier for a catalog entry."
+      }
+    ],
+    "time_columns": [
+      {
+        "name": "AuslagerDatum",
+        "meaning": "Timestamp when the catalog was archived or exported."
+      },
+      {
+        "name": "mareonletzteaenderung",
+        "meaning": "Timestamp of the last modification to the catalog record."
+      },
+      {
+        "name": "zukunftsdatum",
+        "meaning": "Future date associated with the catalog (e.g., planned activation)."
+      }
+    ],
+    "status_columns": [
+      {
+        "name": "EK1erhalt",
+        "meaning": "Flag indicating whether the first purchase price has been received."
+      },
+      {
+        "name": "Neuart",
+        "meaning": "Flag indicating whether the catalog entry is new."
+      },
+      {
+        "name": "Sw2nehmen",
+        "meaning": "Boolean flag used in the ERP for a specific processing step."
+      },
+      {
+        "name": "Allgemein",
+        "meaning": "General flag used for categorization or processing."
+      },
+      {
+        "name": "Logbuch",
+        "meaning": "Flag indicating whether logging is enabled for this catalog."
+      }
+    ],
+    "suggested_activity_events": [
+      {
+        "activity_name": "Catalog Created",
+        "timestamp_column": null,
+        "trigger": "row"
+      },
+      {
+        "activity_name": "Catalog Updated",
+        "timestamp_column": "mareonletzteaenderung",
+        "trigger": "timestamp_column"
+      },
+      {
+        "activity_name": "Catalog Archived",
+        "timestamp_column": "AuslagerDatum",
+        "trigger": "status_change"
+      },
+      {
+        "activity_name": "Catalog Exported",
+        "timestamp_column": "AuslagerDatum",
+        "trigger": "status_change"
+      }
+    ],
+    "synonyms": [
+      "Catalog",
+      "ProductCatalog",
+      "CatalogEntry",
+      "Katalog"
+    ],
+    "notes": [
+      "The table appears to be a configuration table rather than a transactional log, so typical event mining may be limited.",
+      "No explicit creation timestamp is present; creation events would need to be inferred from data load or external audit logs.",
+      "Many columns are integer flags whose semantics are not fully documented; further domain knowledge is required to interpret them accurately."
+    ],
+    "_table": "public.Kataloge"
+  },
+  {
+    "table_purpose": "Stores definitions and attributes of cost centers used in the ERP system.",
+    "business_entity": "cost_center",
+    "confidence": 0.8,
+    "key_columns": [
+      {
+        "name": "lfdnr",
+        "role": "pk",
+        "meaning": "Unique identifier for the cost center"
+      },
+      {
+        "name": "name",
+        "role": "identifier",
+        "meaning": "Human‑readable code or number for the cost center"
+      },
+      {
+        "name": "Beschreibung",
+        "role": "name",
+        "meaning": "Description or title of the cost center"
+      },
+      {
+        "name": "reihenfolge",
+        "role": "other",
+        "meaning": "Ordering index used for display or processing"
+      },
+      {
+        "name": "art",
+        "role": "other",
+        "meaning": "Type or category code for the cost center"
+      },
+      {
+        "name": "mandant",
+        "role": "fk",
+        "meaning": "Client or tenant identifier (smallint)"
+      },
+      {
+        "name": "Kontomwstn",
+        "role": "other",
+        "meaning": "Account number for cost center in base currency (nullable)"
+      },
+      {
+        "name": "kontomwstv",
+        "role": "other",
+        "meaning": "Account number for cost center in foreign currency V (nullable)"
+      },
+      {
+        "name": "kontomwsto",
+        "role": "other",
+        "meaning": "Account number for cost center in foreign currency O (nullable)"
+      },
+      {
+        "name": "Kontomwstnlk",
+        "role": "other",
+        "meaning": "Account number for cost center in base currency with link (nullable)"
+      },
+      {
+        "name": "kontomwstvlk",
+        "role": "other",
+        "meaning": "Account number for cost center in foreign currency V with link (nullable)"
+      },
+      {
+        "name": "kontomwstolk",
+        "role": "other",
+        "meaning": "Account number for cost center in foreign currency O with link (nullable)"
+      },
+      {
+        "name": "kontopark",
+        "role": "other",
+        "meaning": "Parking or auxiliary account number (nullable)"
+      }
+    ],
+    "time_columns": [],
+    "status_columns": [],
+    "suggested_activity_events": [],
+    "synonyms": [
+      "cost_center",
+      "costcenter",
+      "cost_centers",
+      "Kostenstelle",
+      "Kostenstellen"
+    ],
+    "notes": [
+      "The table appears to be a static reference table for cost centers; no timestamp or status columns are present.",
+      "Columns prefixed with 'Kontomwst' likely refer to accounting account numbers for the cost center in various currencies or contexts.",
+      "The 'mandant' column indicates the client or tenant; this table may be shared across multiple tenants.",
+      "No foreign keys are defined, suggesting this table is used as a lookup rather than a junction table."
+    ],
+    "_table": "public.Kostenstellen"
+  },
+  {
+    "table_purpose": "Lookup table for country-specific VAT (Mehrwertsteuer) rates, including normal and reduced rates and their validity period.",
+    "business_entity": "tax_rate",
+    "confidence": 0.8,
+    "key_columns": [
+      {
+        "name": "Land",
+        "role": "pk",
+        "meaning": "Country code (ISO 3166-1 alpha-2)"
+      }
+    ],
+    "time_columns": [
+      {
+        "name": "bisdatum",
+        "meaning": "Date until which the rates are valid (effective until)"
+      }
+    ],
+    "status_columns": [],
+    "suggested_activity_events": [
+      {
+        "activity_name": "Insert VAT Rate",
+        "timestamp_column": null,
+        "trigger": "row"
+      },
+      {
+        "activity_name": "Update VAT Rate",
+        "timestamp_column": null,
+        "trigger": "row"
+      }
+    ],
+    "synonyms": [
+      "VAT",
+      "Mehrwertsteuer",
+      "tax_rate",
+      "vat_rate",
+      "mwst"
+    ],
+    "notes": [
+      "mwstnorm: standard VAT rate for the country.",
+      "mwstverm: reduced VAT rate for specific goods/services.",
+      "mwstnormalt and mwstvermalt: alternative rates (e.g., for certain product categories or historical rates).",
+      "bisdatum indicates the last date the rates are applicable; after this date a new row may be inserted with updated rates.",
+      "The table is likely used by other ERP modules to calculate tax amounts on invoices, orders, etc."
+    ],
+    "_table": "public.MWST"
+  },
+  {
+    "table_purpose": "Stores dunning (reminder) records for invoices, tracking dates, amounts, and status changes.",
+    "business_entity": "status_history",
+    "confidence": 0.85,
+    "key_columns": [
+      {
+        "name": "lfdnr",
+        "role": "pk",
+        "meaning": "Primary key, unique record number"
+      },
+      {
+        "name": "rgnummer",
+        "role": "identifier",
+        "meaning": "Invoice number"
+      },
+      {
+        "name": "adresse",
+        "role": "identifier",
+        "meaning": "Address/customer identifier"
+      },
+      {
+        "name": "Projektnr",
+        "role": "identifier",
+        "meaning": "Project number associated with the invoice"
+      }
+    ],
+    "time_columns": [
+      {
+        "name": "rgdatum",
+        "meaning": "Invoice date"
+      },
+      {
+        "name": "druckdatum",
+        "meaning": "Print date"
+      },
+      {
+        "name": "zahldatum",
+        "meaning": "Payment received date"
+      },
+      {
+        "name": "zahlziel",
+        "meaning": "Payment due date"
+      },
+      {
+        "name": "skontoziel",
+        "meaning": "Discount due date"
+      },
+      {
+        "name": "Mahndatum",
+        "meaning": "Date the dunning notice was sent"
+      },
+      {
+        "name": "userdatum",
+        "meaning": "Record creation/modification timestamp"
+      },
+      {
+        "name": "user2datum",
+        "meaning": "Secondary user timestamp"
+      }
+    ],
+    "status_columns": [
+      {
+        "name": "status",
+        "meaning": "General status flag (e.g., 't' for open)"
+      },
+      {
+        "name": "Mahnstufe",
+        "meaning": "Current dunning level"
+      },
+      {
+        "name": "Mahnkz",
+        "meaning": "Dunning flag indicator"
+      },
+      {
+        "name": "Zahlbed",
+        "meaning": "Payment condition code"
+      }
+    ],
+    "suggested_activity_events": [
+      {
+        "activity_name": "Invoice Created",
+        "timestamp_column": "rgdatum",
+        "trigger": "timestamp_column"
+      },
+      {
+        "activity_name": "Invoice Printed",
+        "timestamp_column": "druckdatum",
+        "trigger": "timestamp_column"
+      },
+      {
+        "activity_name": "Payment Received",
+        "timestamp_column": "zahldatum",
+        "trigger": "timestamp_column"
+      },
+      {
+        "activity_name": "Payment Due",
+        "timestamp_column": "zahlziel",
+        "trigger": "timestamp_column"
+      },
+      {
+        "activity_name": "Discount Due",
+        "timestamp_column": "skontoziel",
+        "trigger": "timestamp_column"
+      },
+      {
+        "activity_name": "Dunning Notice Sent",
+        "timestamp_column": "Mahndatum",
+        "trigger": "timestamp_column"
+      },
+      {
+        "activity_name": "Dunning Level Updated",
+        "timestamp_column": "Mahndatum",
+        "trigger": "status_change"
+      },
+      {
+        "activity_name": "Status Updated",
+        "timestamp_column": "userdatum",
+        "trigger": "status_change"
+      }
+    ],
+    "synonyms": [
+      "Dunning",
+      "Reminder",
+      "Mahnung",
+      "Invoice Dunning",
+      "Payment Reminder"
+    ],
+    "notes": [
+      "The table appears to be a dunning history for invoices; each row represents a status change or a dunning event.",
+      "Columns like 'Mahnstufe' and 'Mahndatum' indicate the level and date of dunning notices.",
+      "The 'status' column holds a single character flag; its exact meaning is unclear but likely indicates open/closed status.",
+      "No foreign keys are defined, but columns such as 'rgnummer' (invoice number) and 'adresse' (address/customer id) link to other tables.",
+      "The presence of 'user' and 'userdatum' suggests audit information for record creation/modification."
+    ],
+    "_table": "public.Mahnen"
+  },
+  {
+    "table_purpose": "Stores employee (personnel) master data, including personal details, employment dates, salary information, and various HR-related attributes.",
+    "business_entity": "employee",
+    "confidence": 0.8,
+    "key_columns": [
+      {
+        "name": "montnr",
+        "role": "pk",
+        "meaning": "Unique employee identifier used as the primary key."
+      },
+      {
+        "name": "persnr",
+        "role": "identifier",
+        "meaning": "Employee number or personnel number used internally for HR processes."
+      }
+    ],
+    "time_columns": [
+      {
+        "name": "eintrittsdatum",
+        "meaning": "Date of employee entry/hire."
+      },
+      {
+        "name": "Geburtsdatum",
+        "meaning": "Employee birth date."
+      }
+    ],
+    "status_columns": [
+      {
+        "name": "Entlassen",
+        "meaning": "Boolean flag indicating whether the employee has been terminated (true = terminated)."
+      }
+    ],
+    "suggested_activity_events": [
+      {
+        "activity_name": "Employee Hired",
+        "timestamp_column": "eintrittsdatum",
+        "trigger": "timestamp_column"
+      },
+      {
+        "activity_name": "Employee Terminated",
+        "timestamp_column": null,
+        "trigger": "status_change"
+      },
+      {
+        "activity_name": "Employee Updated",
+        "timestamp_column": null,
+        "trigger": "row"
+      }
+    ],
+    "synonyms": [
+      "Employee",
+      "Staff",
+      "Personnel",
+      "HR Master Record"
+    ],
+    "notes": [
+      "The table contains many columns that appear to be legacy or ERP-specific (e.g., \"tkzue0\", \"reihenfolgetermin\", \"tomtomFahrzeug\"). Their exact business meaning is unclear without domain knowledge.",
+      "Columns such as \"LetzteBuchung\" and \"Zeitkontofuehren\" may relate to timekeeping or payroll but are not directly usable as timestamps for process mining.",
+      "The sample row includes additional fields not listed in the metadata (e.g., \"fax\", \"komplettername\"). These may be part of a view or a different schema version.",
+      "For process mining, the primary event sources are the hire date and termination status; other columns could be used for attribute enrichment."
+    ],
+    "_table": "public.Personal"
+  },
+  {
+    "table_purpose": "A table that stores pricing information for items or services, likely used as a price list or quotation reference.",
+    "business_entity": "unknown",
+    "confidence": 0.4,
+    "key_columns": [
+      {
+        "name": "lfdnr",
+        "role": "pk",
+        "meaning": "Unique line or record identifier"
+      }
+    ],
+    "time_columns": [],
+    "status_columns": [],
+    "suggested_activity_events": [],
+    "synonyms": [
+      "PreisSpiegel",
+      "price mirror",
+      "price list"
+    ],
+    "notes": [
+      "The table contains many price-related numeric columns (matpreis, lohnpreis, einzelpreis, gesamtpreis, etc.) and their 'erf' prefixed counterparts, suggesting original and calculated values. No timestamp or status columns are present, so it is unclear how this table is used in a process flow. The primary key is lfdnr, but there are no foreign keys or other identifiers linking to other tables. The purpose is inferred from column names rather than explicit documentation."
+    ],
+    "_table": "public.PreisSpiegel"
+  },
+  {
+    "table_purpose": "Stores individual offers submitted by bidders for a specific tender, including financial details and status flags.",
+    "business_entity": "offer",
+    "confidence": 0.6,
+    "key_columns": [
+      {
+        "name": "lfdnrnummer",
+        "role": "identifier",
+        "meaning": "Primary key, unique identifier for each offer record."
+      },
+      {
+        "name": "lfdnr",
+        "role": "identifier",
+        "meaning": "Sequential number of the offer within a tender (likely a line number)."
+      },
+      {
+        "name": "adnr",
+        "role": "identifier",
+        "meaning": "Address or bidder reference number (possibly foreign key to an address table)."
+      },
+      {
+        "name": "textnr",
+        "role": "identifier",
+        "meaning": "Tender or text number that the offer is associated with."
+      }
+    ],
+    "time_columns": [],
+    "status_columns": [
+      {
+        "name": "waekzerfass",
+        "meaning": "Status flag indicating the current state of the offer (e.g., pending, accepted, rejected)."
+      }
+    ],
+    "suggested_activity_events": [
+      {
+        "activity_name": "Offer submitted",
+        "timestamp_column": null,
+        "trigger": "row"
+      }
+    ],
+    "synonyms": [
+      "Bidder",
+      "Offer",
+      "Tender offer",
+      "Preisbieter"
+    ],
+    "notes": [
+      "The table contains no explicit timestamp columns, so event timestamps would need to be inferred from surrounding tables or application logs.",
+      "Columns such as 'adnrecht' and 'waekzerfass' are not standard and their exact semantics are unclear; they are treated as status or rights flags.",
+      "Foreign key relationships are not defined in the metadata, but 'adnr' and 'textnr' likely reference other tables (address, tender)."
+    ],
+    "_table": "public.Preisbieter"
+  },
+  {
+    "table_purpose": "Stores individual line items of a price list, including pricing, grouping, and ordering information.",
+    "business_entity": "price_list_line",
+    "confidence": 0.7,
+    "key_columns": [
+      {
+        "name": "lfdnr",
+        "role": "pk",
+        "meaning": "Primary key, unique identifier for the price list line."
+      },
+      {
+        "name": "nr",
+        "role": "identifier",
+        "meaning": "Line number or item number within the price list."
+      },
+      {
+        "name": "reihenfolge",
+        "role": "other",
+        "meaning": "Order of the line within a group or the overall list."
+      }
+    ],
+    "time_columns": [],
+    "status_columns": [],
+    "suggested_activity_events": [
+      {
+        "activity_name": "Create price list line",
+        "timestamp_column": null,
+        "trigger": "row"
+      }
+    ],
+    "synonyms": [
+      "Preislistezeile",
+      "price list line",
+      "price item",
+      "price list entry"
+    ],
+    "notes": [
+      "The table contains no explicit timestamp or status columns, limiting direct event extraction.",
+      "All numeric columns (gruppe, vr, sk, awvr) likely represent grouping, base price, discount, and adjusted price respectively.",
+      "Foreign keys are absent, so the table appears to be a standalone lookup or configuration table."
+    ],
+    "_table": "public.Preislistezeile"
+  },
+  {
+    "table_purpose": "Defines how a status moves from a source state (Quelle) to a target state (Ziel) within the ERP system, likely used for configuration or mapping of process steps.",
+    "business_entity": "status_transition",
+    "confidence": 0.7,
+    "key_columns": [
+      {
+        "name": "lfdnr",
+        "role": "pk",
+        "meaning": "unique row identifier"
+      },
+      {
+        "name": "Mandant",
+        "role": "identifier",
+        "meaning": "client or tenant id"
+      }
+    ],
+    "time_columns": [],
+    "status_columns": [
+      {
+        "name": "Status",
+        "meaning": "current status description for the transition"
+      }
+    ],
+    "suggested_activity_events": [
+      {
+        "activity_name": "Status transition",
+        "timestamp_column": null,
+        "trigger": "row"
+      }
+    ],
+    "synonyms": [
+      "status mapping",
+      "status transition table",
+      "status conversion",
+      "status transfer"
+    ],
+    "notes": [
+      "No timestamp column is present, so this table alone cannot provide event timestamps for process mining.",
+      "The table appears to be a configuration or lookup table rather than a log of actual events.",
+      "To use it for process mining, it would need to be joined with a transactional log that contains timestamps and actual status changes."
+    ],
+    "_table": "public.Statusumsetzen"
+  },
+  {
+    "table_purpose": "Lookup table that defines groups of hour types used in time tracking.",
+    "business_entity": "unknown",
+    "confidence": 0.95,
+    "key_columns": [
+      {
+        "name": "lfdnr",
+        "role": "pk",
+        "meaning": "Unique identifier for the hour type group"
+      }
+    ],
+    "time_columns": [],
+    "status_columns": [],
+    "suggested_activity_events": [],
+    "synonyms": [
+      "hour_type_group",
+      "time_category_group",
+      "Stundenartgruppe"
+    ],
+    "notes": [
+      "This table contains static reference data; it has no timestamp or status columns, so it cannot directly provide event logs for process mining.",
+      "The column \"Nr\" appears to be an internal numeric identifier, while \"Name\" holds the human‑readable group name.",
+      "Columns \"art\", \"mandant\", and \"externenr\" likely store additional classification or external linkage information.",
+      "Because the table has only three rows, it is probably used for configuration rather than operational data."
+    ],
+    "_table": "public.Stundenartgruppe"
+  },
+  {
+    "table_purpose": "Stores person records related to appointments, including identification, order, type, client, seller, login credentials, and an active/inactive flag.",
+    "business_entity": "person",
+    "confidence": 0.7,
+    "key_columns": [
+      {
+        "name": "lfdnr",
+        "role": "pk",
+        "meaning": "Local sequential identifier for the person record"
+      }
+    ],
+    "time_columns": [],
+    "status_columns": [
+      {
+        "name": "inaktiv",
+        "meaning": "Flag indicating whether the person record is inactive (1) or active (0)"
+      }
+    ],
+    "suggested_activity_events": [
+      {
+        "activity_name": "Create Terminperson",
+        "timestamp_column": null,
+        "trigger": "row"
+      },
+      {
+        "activity_name": "Update Terminperson",
+        "timestamp_column": null,
+        "trigger": "row"
+      }
+    ],
+    "synonyms": [
+      "Terminperson",
+      "AppointmentPerson",
+      "PersonRecord"
+    ],
+    "notes": [
+      "No timestamp columns are present, so event timestamps cannot be derived directly from this table.",
+      "The table appears to be a lookup or reference table rather than a transactional log, limiting its usefulness for process mining.",
+      "The 'inaktiv' column can be used to filter active vs. inactive person records."
+    ],
+    "_table": "public.Terminperson"
+  },
+  {
+    "table_purpose": "Stores configuration and connection details for the UGL integration used by the ERP system.",
+    "business_entity": "unknown",
+    "confidence": 0.6,
+    "key_columns": [
+      {
+        "name": "lfdnr",
+        "role": "pk",
+        "meaning": "Unique identifier for each configuration record"
+      },
+      {
+        "name": "Mandant",
+        "role": "identifier",
+        "meaning": "Client or tenant number"
+      },
+      {
+        "name": "UGLKundenNr",
+        "role": "identifier",
+        "meaning": "Customer number used in the UGL system"
+      }
+    ],
+    "time_columns": [],
+    "status_columns": [],
+    "suggested_activity_events": [],
+    "synonyms": [
+      "UGL configuration",
+      "UGL settings",
+      "UGL integration config"
+    ],
+    "notes": [
+      "The table appears to hold static configuration data rather than dynamic event data.",
+      "No timestamp or status columns are present, so it is unlikely to be useful for process mining directly.",
+      "If the ERP system logs changes to this table elsewhere, those logs would be more relevant for event-based analysis."
+    ],
+    "_table": "public.UGL"
+  },
+  {
+    "table_purpose": "Stores configuration or calibration parameters for equipment or processes, likely used as a reference table rather than an event log.",
+    "business_entity": "unknown",
+    "confidence": 0.4,
+    "key_columns": [
+      {
+        "name": "nr",
+        "role": "pk",
+        "meaning": "Primary key, unique identifier for each configuration record."
+      },
+      {
+        "name": "name",
+        "role": "identifier",
+        "meaning": "Human‑readable name or code for the configuration."
+      }
+    ],
+    "time_columns": [],
+    "status_columns": [],
+    "suggested_activity_events": [],
+    "synonyms": [
+      "Vorkalkeinstell",
+      "pre‑calibration settings",
+      "pre‑calibration configuration",
+      "equipment setup"
+    ],
+    "notes": [
+      "The table contains many numeric columns (md1‑md3, ing1‑ing5, konst1‑konst5, vvk1‑vvk4, etc.) that appear to be measurement or coefficient values.",
+      "No timestamp or status columns are present, so the table is unlikely to represent an event log suitable for process mining.",
+      "It is probably a reference or lookup table used by other transactional tables.",
+      "Without foreign keys or additional context, the exact business meaning of each column cannot be determined."
+    ],
+    "_table": "public.Vorkalkeinstell"
+  },
+  {
+    "table_purpose": "Stores payment terms and conditions for invoices, including discount windows, reminder periods, and descriptive text.",
+    "business_entity": "payment_terms",
+    "confidence": 0.7,
+    "key_columns": [
+      {
+        "name": "Nummer",
+        "role": "pk",
+        "meaning": "Unique identifier for a payment term record."
+      },
+      {
+        "name": "bez",
+        "role": "name",
+        "meaning": "Human‑readable name or description of the payment term."
+      }
+    ],
+    "time_columns": [
+      {
+        "name": "ts1",
+        "meaning": "Timestamp (likely epoch seconds) for the first relevant event, possibly creation or last update."
+      },
+      {
+        "name": "ts2",
+        "meaning": "Timestamp for a second relevant event, possibly due date or second update."
+      }
+    ],
+    "status_columns": [],
+    "suggested_activity_events": [
+      {
+        "activity_name": "Create Payment Term",
+        "timestamp_column": "ts1",
+        "trigger": "row"
+      },
+      {
+        "activity_name": "Update Payment Term",
+        "timestamp_column": "ts2",
+        "trigger": "row"
+      }
+    ],
+    "synonyms": [
+      "Zahlbed",
+      "payment_terms",
+      "invoice_terms",
+      "billing_conditions"
+    ],
+    "notes": [
+      "The columns `Mahnziel` and `Skontoziel` represent the number of days until a reminder or discount period ends, respectively.",
+      "`skonto` is a discount percentage applied if payment is made within the `Skontoziel` window.",
+      "`fibukuerzel` may refer to a financial account code, but its value is often null.",
+      "`ExterneNr`, `tkzue0`, `tkzue1`, `tkzue2`, and `filialnr` are likely foreign references or identifiers for external systems, tax codes, or branch numbers; they are not used for process mining.",
+      "The `Text` and `textrtf` columns contain descriptive or legal text; they are not relevant for event timestamps.",
+      "The double precision timestamps (`ts1`, `ts2`) are assumed to be epoch seconds; if they are not, further investigation is needed."
+    ],
+    "_table": "public.Zahlbed"
+  },
+  {
+    "table_purpose": "Stores individual time‑logging entries for employees, capturing the amount of time worked, the associated project, cost centre, pay type, and related metadata.",
+    "business_entity": "work_record",
+    "confidence": 0.8,
+    "key_columns": [
+      {
+        "name": "lfdnr",
+        "role": "pk",
+        "meaning": "Unique line number for the time entry"
+      },
+      {
+        "name": "Uebernahmenr",
+        "role": "identifier",
+        "meaning": "Transfer or assignment number (may link to a higher‑level task)"
+      },
+      {
+        "name": "projekt",
+        "role": "identifier",
+        "meaning": "Project identifier"
+      },
+      {
+        "name": "kostenstelle",
+        "role": "identifier",
+        "meaning": "Cost centre code"
+      },
+      {
+        "name": "Lohnart",
+        "role": "identifier",
+        "meaning": "Pay type identifier"
+      },
+      {
+        "name": "Monteur",
+        "role": "identifier",
+        "meaning": "Worker or employee identifier"
+      },
+      {
+        "name": "Mandant",
+        "role": "identifier",
+        "meaning": "Client or tenant identifier"
+      }
+    ],
+    "time_columns": [
+      {
+        "name": "datum",
+        "meaning": "Date and time when the work was performed or logged"
+      }
+    ],
+    "status_columns": [],
+    "suggested_activity_events": [
+      {
+        "activity_name": "Log Work",
+        "timestamp_column": "datum",
+        "trigger": "row"
+      }
+    ],
+    "synonyms": [
+      "time_entry",
+      "time_record",
+      "work_log",
+      "Zeitauswertung",
+      "time_accounting"
+    ],
+    "notes": [
+      "The 'datum' column is the only timestamp; it may be null in some rows, indicating missing or pending dates.",
+      "Columns like 'Lohnartkennzeichen' and 'bezlohnart' provide additional classification of the pay type but are not used as identifiers.",
+      "No foreign keys are declared, so relationships to projects, employees, or cost centres must be inferred from the identifier columns.",
+      "Given the small row count (70), this table likely represents a snapshot or a specific reporting period rather than a full transactional log."
+    ],
+    "_table": "public.Zeitauswert"
+  },
+  {
+    "table_purpose": "A lookup table that defines various labor or allowance categories, including pricing and metadata used in payroll or billing calculations.",
+    "business_entity": "unknown",
+    "confidence": 0.6,
+    "key_columns": [
+      {
+        "name": "lfdnr",
+        "role": "pk",
+        "meaning": "Sequential identifier for each allowance entry."
+      },
+      {
+        "name": "Name",
+        "role": "identifier",
+        "meaning": "Human‑readable name of the allowance or labor category."
+      },
+      {
+        "name": "Preis",
+        "role": "amount",
+        "meaning": "Standard price or rate associated with the allowance."
+      },
+      {
+        "name": "art",
+        "role": "identifier",
+        "meaning": "Type or classification code for the allowance."
+      },
+      {
+        "name": "reihenfolge",
+        "role": "identifier",
+        "meaning": "Ordering or priority of the allowance within a list."
+      },
+      {
+        "name": "proz",
+        "role": "identifier",
+        "meaning": "Percentage value related to the allowance (e.g., tax or commission)."
+      },
+      {
+        "name": "lohnkonto",
+        "role": "identifier",
+        "meaning": "Payroll account code linked to the allowance."
+      },
+      {
+        "name": "artikeltext",
+        "role": "name",
+        "meaning": "Extended description or text for the allowance."
+      },
+      {
+        "name": "mandant",
+        "role": "identifier",
+        "meaning": "Client or tenant identifier."
+      },
+      {
+        "name": "nichtinrechnung",
+        "role": "identifier",
+        "meaning": "Flag indicating whether the allowance is excluded from invoicing."
+      },
+      {
+        "name": "UebergabealsBetrag",
+        "role": "amount",
+        "meaning": "Amount transferred as part of the allowance."
+      },
+      {
+        "name": "lme",
+        "role": "identifier",
+        "meaning": "Unclear; possibly a code for a related ledger or cost center."
+      },
+      {
+        "name": "externenr",
+        "role": "identifier",
+        "meaning": "External reference number for the allowance."
+      },
+      {
+        "name": "preisvk",
+        "role": "amount",
+        "meaning": "Variable price or discount rate."
+      },
+      {
+        "name": "awsk",
+        "role": "amount",
+        "meaning": "Unclear; likely a numeric value related to wages or allowances."
+      },
+      {
+        "name": "awvk",
+        "role": "amount",
+        "meaning": "Unclear; likely a numeric value related to wages or allowances."
+      },
+      {
+        "name": "kuerzel",
+        "role": "name",
+        "meaning": "Abbreviation or short code for the allowance."
+      }
+    ],
+    "time_columns": [],
+    "status_columns": [],
+    "suggested_activity_events": [],
+    "synonyms": [
+      "allowance",
+      "labor_rate",
+      "Zulagen",
+      "payroll_category"
+    ],
+    "notes": [
+      "The table contains no timestamp or status columns, so it is likely a static reference table.",
+      "Columns such as 'awsk', 'awvk', and 'lme' have ambiguous meanings; they may be internal codes or numeric values used in payroll calculations.",
+      "Given the lack of clear business entity mapping, the entity is marked as 'unknown'."
+    ],
+    "_table": "public.Zulagen"
+  },
+  {
+    "table_purpose": "Lookup table that defines a display or query group, likely used for organizing or filtering UI elements in the ERP system.",
+    "business_entity": "unknown",
+    "confidence": 0.3,
+    "key_columns": [
+      {
+        "name": "lfdnr",
+        "role": "pk",
+        "meaning": "Unique identifier for the display group"
+      }
+    ],
+    "time_columns": [],
+    "status_columns": [],
+    "suggested_activity_events": [],
+    "synonyms": [
+      "display_group",
+      "query_display_group",
+      "abfrageanzeigegruppe"
+    ],
+    "notes": [
+      "No foreign keys or timestamps present, so the table is probably a static reference used for UI configuration rather than a transactional entity. The column \"mandant\" suggests a tenant or client identifier, indicating multi‑tenant usage."
+    ],
+    "_table": "public.abfrageanzeigegruppe"
+  },
+  {
+    "table_purpose": "Stores definitions of SQL queries (abfragen) used in the ERP system, including metadata such as name, SQL command, output settings, and grouping information.",
+    "business_entity": "query_definition",
+    "confidence": 0.7,
+    "key_columns": [
+      {
+        "name": "lfdnr",
+        "role": "pk",
+        "meaning": "Unique identifier for each query definition"
+      },
+      {
+        "name": "name",
+        "role": "name",
+        "meaning": "Human‑readable name of the query"
+      },
+      {
+        "name": "sqlbefehl",
+        "role": "other",
+        "meaning": "The actual SQL statement to be executed"
+      },
+      {
+        "name": "abfragegruppelfdnr",
+        "role": "fk",
+        "meaning": "Identifier of the query group this query belongs to (if any)"
+      }
+    ],
+    "time_columns": [],
+    "status_columns": [],
+    "suggested_activity_events": [
+      {
+        "activity_name": "define_query",
+        "timestamp_column": null,
+        "trigger": "row"
+      },
+      {
+        "activity_name": "execute_query",
+        "timestamp_column": null,
+        "trigger": "row"
+      }
+    ],
+    "synonyms": [
+      "queries",
+      "report_definitions",
+      "sql_queries"
+    ],
+    "notes": [
+      "No explicit timestamp or status columns are present, so activity events are inferred from row creation or updates.",
+      "The table appears to be a configuration table rather than a log of query executions.",
+      "Fields such as ausgabeart, abfragetyp, auswertung likely encode output type, query type, and evaluation flags, but their exact semantics are unclear without additional context."
+    ],
+    "_table": "public.abfragen"
+  },
+  {
+    "table_purpose": "Stores a mapping between a numeric identifier and a textual name for a group of queries or reports.",
+    "business_entity": "unknown",
+    "confidence": 0.4,
+    "key_columns": [
+      {
+        "name": "lfdnr",
+        "role": "identifier",
+        "meaning": "Sequential identifier for the query group"
+      },
+      {
+        "name": "abfragegruppe",
+        "role": "name",
+        "meaning": "Human‑readable name of the query group"
+      }
+    ],
+    "time_columns": [],
+    "status_columns": [],
+    "suggested_activity_events": [],
+    "synonyms": [
+      "query_group",
+      "abfragegruppe",
+      "query_grouping"
+    ],
+    "notes": [
+      "The table contains only an ID and a name, with no timestamps or status fields, so it is unlikely to represent an event log directly. It may be used as a lookup for grouping queries or reports in the ERP system."
+    ],
+    "_table": "public.abfragengruppe"
+  },
+  {
+    "table_purpose": "Stores scheduled maintenance or service orders, including details such as work description, technician, time, price, and various dates related to scheduling, outsourcing, and price changes.",
+    "business_entity": "maintenance_order",
+    "confidence": 0.7,
+    "key_columns": [
+      {
+        "name": "lfdnr",
+        "role": "pk",
+        "meaning": "internal sequential order number"
+      },
+      {
+        "name": "adnr",
+        "role": "identifier",
+        "meaning": "internal order reference number"
+      },
+      {
+        "name": "ExterneNr",
+        "role": "identifier",
+        "meaning": "external system reference number"
+      }
+    ],
+    "time_columns": [
+      {
+        "name": "Termin",
+        "meaning": "scheduled month/year for the maintenance"
+      },
+      {
+        "name": "Auslagerung",
+        "meaning": "date when the task was outsourced"
+      },
+      {
+        "name": "letzterg",
+        "meaning": "timestamp of the last change to the record"
+      },
+      {
+        "name": "preisgeaendert",
+        "meaning": "timestamp when the price was last updated"
+      },
+      {
+        "name": "preisdatum",
+        "meaning": "date of the price record"
+      }
+    ],
+    "status_columns": [
+      {
+        "name": "loeschen",
+        "meaning": "flag indicating whether the order is marked for deletion"
+      }
+    ],
+    "suggested_activity_events": [
+      {
+        "activity_name": "Order Created",
+        "timestamp_column": null,
+        "trigger": "row"
+      },
+      {
+        "activity_name": "Order Scheduled",
+        "timestamp_column": "Termin",
+        "trigger": "timestamp_column"
+      },
+      {
+        "activity_name": "Price Updated",
+        "timestamp_column": "preisgeaendert",
+        "trigger": "timestamp_column"
+      },
+      {
+        "activity_name": "Outsourced",
+        "timestamp_column": "Auslagerung",
+        "trigger": "timestamp_column"
+      },
+      {
+        "activity_name": "Order Deleted",
+        "timestamp_column": null,
+        "trigger": "status_change"
+      }
+    ],
+    "synonyms": [
+      "Auftrag",
+      "Service Order",
+      "Maintenance Order",
+      "Job Order"
+    ],
+    "notes": [
+      "Termin is stored as a string (e.g., '04.2014'), likely representing a month/year; it could be parsed into a date for event mining.",
+      "The table has no explicit foreign keys defined, but adnr and ExterneNr may reference other tables in the ERP system.",
+      "The column 'loeschen' is a boolean flag that probably marks a record as deleted; it can be used to detect deletion events.",
+      "Other columns such as 'checkliste', 'Qualifikation', 'kostenstelle', and 'projektnr' provide additional context but are not directly relevant to event mining unless combined with other tables."
+    ],
+    "_table": "public.adauftrag"
+  },
+  {
+    "table_purpose": "The table appears to store a sequence of events or actions related to a master record identified by lfdnr. Each row likely represents a single event or status change for that record, with descriptive codes and optional external references.",
+    "business_entity": "unknown",
+    "confidence": 0.4,
+    "key_columns": [
+      {
+        "name": "lfdnr",
+        "role": "pk",
+        "meaning": "Primary key, unique identifier for the master record (possibly a document or order)."
+      },
+      {
+        "name": "adnr",
+        "role": "identifier",
+        "meaning": "Reference to an 'Ad' entity (perhaps a customer or account)."
+      },
+      {
+        "name": "erwpos",
+        "role": "identifier",
+        "meaning": "Position or line number within the master record."
+      },
+      {
+        "name": "ExterneNr",
+        "role": "identifier",
+        "meaning": "External system number or reference."
+      },
+      {
+        "name": "vorlagelfdnr",
+        "role": "identifier",
+        "meaning": "Template or master record reference used when creating this event."
+      },
+      {
+        "name": "blocknummer",
+        "role": "identifier",
+        "meaning": "Block or batch number grouping related events."
+      },
+      {
+        "name": "combolfdnr",
+        "role": "identifier",
+        "meaning": "Combined identifier, possibly linking to another table."
+      }
+    ],
+    "time_columns": [
+      {
+        "name": "erwdat",
+        "meaning": "Date or timestamp of the event, stored as a string (e.g., '244' could be day of year)."
+      }
+    ],
+    "status_columns": [
+      {
+        "name": "sperre",
+        "meaning": "Lock or status flag (0 = unlocked, 1 = locked)."
+      },
+      {
+        "name": "erwkz3",
+        "meaning": "Status or code indicating the type of event or its current state."
+      }
+    ],
+    "suggested_activity_events": [
+      {
+        "activity": "erwbe",
+        "timestamp": "erwdat",
+        "trigger": "row",
+        "description": "Each row likely represents an event of type specified by erwbe (e.g., a status change, approval, or action)."
+      }
+    ],
+    "synonyms": [
+      "aderw",
+      "AdErw",
+      "AdErweiterung",
+      "AdEvent"
+    ],
+    "notes": [
+      "Column names such as erwkz1, erwkz2, erwkz3, and erwbe appear to be code fields; their exact meaning is unclear without the ERP's code dictionary.",
+      "erwdat is a varchar, suggesting dates may be stored in a non-standard format (possibly day-of-year).",
+      "The table has no explicit timestamp column of type DATE/TIMESTAMP; processability for event sequencing may require conversion of erwdat.",
+      "Without foreign key constraints or documentation, the exact business entity represented by lfdnr cannot be determined."
+    ],
+    "_table": "public.aderw"
+  },
+  {
+    "table_purpose": "A lookup or reference table that associates a primary key (lfdnr) with a numeric identifier (nummer) and a textual label (text). It likely serves as a simple index for another entity such as addresses, contacts, or items.",
+    "business_entity": "unknown",
+    "confidence": 0.4,
+    "key_columns": [
+      {
+        "name": "lfdnr",
+        "role": "pk",
+        "meaning": "Primary key, unique identifier for each record in the table."
+      },
+      {
+        "name": "nummer",
+        "role": "identifier",
+        "meaning": "Secondary numeric identifier, possibly a foreign key to another table or a sequential number."
+      },
+      {
+        "name": "text",
+        "role": "name",
+        "meaning": "Human‑readable label or name associated with the record."
+      }
+    ],
+    "time_columns": [],
+    "status_columns": [],
+    "suggested_activity_events": [],
+    "synonyms": [
+      "adindex",
+      "address_index",
+      "lookup_table",
+      "index_table"
+    ],
+    "notes": [
+      "The table contains no timestamp or status columns, so it is unlikely to represent an event log directly.",
+      "Without foreign key constraints or additional context, the exact business entity it indexes remains unclear.",
+      "The sample row suggests a mapping from lfdnr to a number and a name, typical of a lookup or reference table."
+    ],
+    "_table": "public.adindex"
+  },
+  {
+    "table_purpose": "Stores payment terms and related settings for creditors (e.g., payment deadlines, discount rates, direct debit flag, and optional website).",
+    "business_entity": "creditor",
+    "confidence": 0.7,
+    "key_columns": [
+      {
+        "name": "adnr",
+        "role": "pk",
+        "meaning": "Creditor number (unique identifier for a creditor)."
+      }
+    ],
+    "time_columns": [],
+    "status_columns": [],
+    "suggested_activity_events": [
+      {
+        "activity_name": "Update payment terms",
+        "timestamp_column": null,
+        "trigger": "row"
+      }
+    ],
+    "synonyms": [
+      "creditor_terms",
+      "vendor_payment_terms",
+      "adkred"
+    ],
+    "notes": [
+      "The table contains no explicit timestamps or status flags, so events are inferred from row updates.",
+      "Columns `zahlziel1/2/3` likely represent payment deadlines in days, while `skonto1/2` are discount percentages for early payment.",
+      "`bankeinzug` indicates whether direct debit is enabled (0 = no, 1 = yes).",
+      "The `www` column holds the creditor's website URL if available.",
+      "No foreign keys are defined, so the relationship to other tables (e.g., creditor master) is not explicit in this schema."
+    ],
+    "_table": "public.adkred"
+  },
+  {
+    "table_purpose": "Stores master data for customers/clients, including contact details, billing information, and marketing attributes.",
+    "business_entity": "customer",
+    "confidence": 0.6,
+    "key_columns": [
+      {
+        "name": "adnr",
+        "role": "pk",
+        "meaning": "Unique customer number (primary key)"
+      },
+      {
+        "name": "Debi",
+        "role": "identifier",
+        "meaning": "Debit account number used for billing"
+      },
+      {
+        "name": "eigenindex",
+        "role": "identifier",
+        "meaning": "Internal customer index"
+      },
+      {
+        "name": "kredit",
+        "role": "amount",
+        "meaning": "Credit limit or credit balance"
+      },
+      {
+        "name": "Umsatz",
+        "role": "amount",
+        "meaning": "Total sales or revenue associated with the customer"
+      }
+    ],
+    "time_columns": [
+      {
+        "name": "erfassdatum",
+        "meaning": "Date and time the customer record was created or last captured"
+      },
+      {
+        "name": "kundeseit",
+        "meaning": "Date the customer relationship started"
+      }
+    ],
+    "status_columns": [
+      {
+        "name": "stillgelegt",
+        "meaning": "Flag indicating whether the customer is deactivated (1) or active (0)"
+      }
+    ],
+    "suggested_activity_events": [
+      {
+        "activity_name": "Customer Created",
+        "timestamp_column": "erfassdatum",
+        "trigger": "row"
+      },
+      {
+        "activity_name": "Customer Updated",
+        "timestamp_column": null,
+        "trigger": "row"
+      }
+    ],
+    "synonyms": [
+      "adstamm",
+      "address master",
+      "customer master",
+      "client master",
+      "account master"
+    ],
+    "notes": [
+      "The table appears to be a customer master with no explicit status history or multiple event timestamps, limiting process mining granularity.",
+      "Only one reliable timestamp ('erfassdatum') is available; other date columns may represent business-specific dates but are not suitable for event sequencing.",
+      "Status changes could be inferred from the 'stillgelegt' flag, but no change history is stored.",
+      "If the ERP logs changes to this table elsewhere (e.g., audit tables), those would provide richer event data."
+    ],
+    "_table": "public.adstamm"
+  }
+]
