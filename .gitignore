@@ -3,4 +3,4 @@
 *.jpg
 *.jpeg
 *.csv
-./db_meta/*
+*.txt
