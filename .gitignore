@@ -4,3 +4,4 @@
 *.jpeg
 *.csv
 *.txt
+!requirements.txt
