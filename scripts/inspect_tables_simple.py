@@ -1,3 +1,9 @@
+#############################################################################################################
+# This script connects to the PostgreSQL database, retrieves the list of all tables along with their schemas,
+# counts the number of rows in each table, fetches the column names and a sample row, and then outputs this
+# information as a JSON array. The output can be redirected to a file (e.g., inspect_tables_simple.json) for further analysis.
+#############################################################################################################
+
 import json
 import pg8000
 

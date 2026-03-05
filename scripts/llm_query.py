@@ -1,3 +1,7 @@
+###################################################################################################
+# Thisscript is just for testing if the LLM
+# can be queried correctly. It sends a simple prompt to the specified model and prints the response.
+###################################################################################################
 import requests
 import json
 

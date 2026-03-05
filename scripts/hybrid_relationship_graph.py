@@ -17,7 +17,7 @@ Outputs:
 
 Usage:
   python hybrid_relationship_graph.py \
-    --inspect inspect_tables_output.json \
+    --inspect inspect_tables_detail.json \
     --out relationships_all.json \
     --validate-data \
     --max-distinct 20000 \

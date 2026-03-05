@@ -1,3 +1,12 @@
+#############################################################################################################
+# This script reads the output from inspect_tables_output_detail.json, which contains detailed metadata about 
+# the tables in the database, and generates a structured JSON description of each table's likely purpose, key 
+# columns, and relevance for process mining. The descriptions are generated using an LLM (e.g., Ollama) by 
+# sending the table metadata as a prompt and asking for a structured JSON response. The output is saved to 
+# table_descriptions.json. This is a more advanced version of summarize_tables.py, which only generated 
+# plain-text summaries.    
+#############################################################################################################
+
 #!/usr/bin/env python3
 import argparse
 import json

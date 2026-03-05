@@ -1,3 +1,9 @@
+############################################################################################################
+# This script reads the output from inspect_tables_output.json, which contains information about the tables in the database,
+# and generates a summary of each table's likely purpose based on its name, columns, and sample data.
+# The summaries are written to table_summaries.txt. This is a heuristic approach to quickly understand the contents of 
+# the database without detailed inspection of each table.
+############################################################################################################
 import json
 import re
 

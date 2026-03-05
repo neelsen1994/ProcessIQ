@@ -5,3 +5,4 @@
 *.csv
 *.txt
 !requirements.txt
+/server_fastapi

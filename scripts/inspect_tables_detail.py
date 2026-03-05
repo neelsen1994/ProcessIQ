@@ -1,3 +1,9 @@
+#############################################################################################################
+# This script connects to the Postgres database, retrieves metadata about all user tables (schemas, columns,
+# primary keys, foreign keys, unique constraints, indexes), and also fetches a sample row from each table.
+# The output is printed as a JSON array to stdout, which can be redirected to a file (e.g., inspect_tables_detail.json).
+# This is an enhanced version of inspect_tables.py, which only retrieved basic table and column info without samples or constraints.
+#############################################################################################################
 import json
 import pg8000
 import os
