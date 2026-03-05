@@ -1,0 +1,2027 @@
+"""FastAPI backend for process mining"""
+import os
+import pandas as pd
+import base64
+import glob
+from loguru import logger
+from fastapi import FastAPI, UploadFile, File, HTTPException, Form, Request
+import httpx
+import statistics
+from fastapi.responses import StreamingResponse
+import json
+import asyncio
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.middleware.cors import CORSMiddleware
+import pm4py as pm
+from pm4py.objects.conversion.log import converter as log_converter
+from pm4py.algo.discovery.heuristics import algorithm as heuristics_miner
+from pm4py.visualization.heuristics_net import visualizer as hn_visualizer
+from pm4py.algo.discovery.dfg import algorithm as dfg_discovery
+from pm4py.visualization.dfg import visualizer as dfg_visualization
+from pm4py.visualization.process_tree import visualizer as pt_visualizer
+from pm4py.visualization.bpmn import visualizer as bpmn_visualizer
+from pm4py.algo.discovery.heuristics.variants import classic
+import mysql.connector
+from typing import Dict, List, Optional
+from pydantic import BaseModel
+import tempfile
+import traceback
+import csv
+import re
+from datetime import datetime
+from collections import defaultdict
+import pytz
+import psycopg2
+import pprint
+from contextlib import asynccontextmanager
+from langchain_chroma import Chroma
+from chromadb import PersistentClient
+from langchain_core.prompts import ChatPromptTemplate
+#from transformers import pipeline, AutoTokenizer, AutoModelForSeq2SeqLM
+from transformers import AutoTokenizer, AutoModelForCausalLM, pipeline
+from app.rag.get_embedding_function import get_embedding_function
+import ollama
+
+OLLAMA_URL = "http://ollama:11434/api/generate"
+
+# Step 1: Save uploaded files and process them
+df_inv_1 = pd.DataFrame()
+invoice_1 = pd.DataFrame()
+df_paid_1 = pd.DataFrame()
+df_project_1 = pd.DataFrame()
+df_offer_1 = pd.DataFrame()
+df_work_1 = pd.DataFrame()
+for file in ['modul_invoice_important.csv', 'modul_invoice_paid_important.csv', 'modul_kostenkontrolle_buchungen_important.csv', 'modul_offer_important.csv', 'modul_project_important.csv']:
+    file_path = f"static/{file}"
+    if file == "modul_invoice_important.csv":
+        df_inv_1 = pd.read_csv(file_path, sep=';') #process_invoice_csv(file_path)
+        #invoice_1 = pd.read_csv(file_path, sep=';')
+    elif file == "modul_invoice_paid_important.csv":
+        df_paid_1 = pd.read_csv(file_path, sep=';') #process_paid_csv(file_path, invoice)
+    elif file == "modul_project_important.csv":
+        df_project_1 = pd.read_csv(file_path, sep=';') #process_project_csv(file_path)                
+    elif file == "modul_offer_important.csv":
+        df_offer_1 = pd.read_csv(file_path, sep=';') #process_offer_csv(file_path)  
+    elif file == "modul_kostenkontrolle_buchungen_important.csv":
+        df_work_1 = pd.read_csv(file_path, sep=';') #process_work_csv(file_path)
+
+def describe_df(name, df):
+    desc = f"{name} (rows={len(df)}):\n"
+    for col in df.columns:
+        desc += f"  - {col}: dtype={df[col].dtype}\n"
+    return desc + "\n"
+
+def route_llm_output(llm_output: str):
+    """
+    Determines if LLM output is text or python code.
+    Returns tuple: (mode, content)
+    """
+    code_block = re.findall(r"```python(.*?)```", llm_output, re.DOTALL)
+
+    # If code block found → Code mode
+    if code_block:
+        return "code", code_block[0].strip()
+
+    # If no code block → Text mode
+    return "text", llm_output.strip()
+
+def execute_generated_code(code: str):
+    env = {
+        "df_inv": df_inv_1.copy(),
+        "df_projects": df_project_1.copy(),
+        "df_work": df_work_1.copy(),
+        "df_paid": df_paid_1.copy(),
+        "df_offer": df_offer_1.copy(),
+        "pd": pd
+    }
+
+    try:
+        exec(code, {}, env)
+        result = env.get("result", None)
+
+        return {
+            "success": True,
+            "result": result,
+            "error": None,
+            "traceback": None,
+            #"executed_code": code,
+        }
+
+    except Exception as e:
+        tb = traceback.format_exc()
+
+        return {
+            "success": False,
+            "result": None,
+            "error": str(e),
+            "traceback": tb,
+            "executed_code": code,
+        }
+
+
+schema_text = json.dumps({
+    "df_inv": list(df_inv_1.dtypes.apply(lambda x: str(x)).to_dict().items()),
+    "df_paid": list(df_paid_1.dtypes.apply(lambda x: str(x)).to_dict().items()),
+    "df_project": list(df_project_1.dtypes.apply(lambda x: str(x)).to_dict().items()),
+    "df_offer": list(df_offer_1.dtypes.apply(lambda x: str(x)).to_dict().items()),
+    "df_work": list(df_work_1.dtypes.apply(lambda x: str(x)).to_dict().items())
+}, indent=2)
+
+few_shots = """
+Beispiel 1:
+Frage: Was ist der höchste Rechnungsbetrag?
+Antwort:
+```python
+result = df_inv['amount'].max()
+```
+
+Beispiel 2:
+Frage: Was sind alle Rechnungs-IDs, die teilweise bezahlt sind?
+Antwort:
+```python
+result = df_inv[(df_inv['paid_amount'] > 0) & (df_inv['paid_amount'] < df_inv['amount'])]['invoice_id'].tolist()
+```
+
+Beispiel 3:
+Frage: Wie viele Mitarbeiter arbeiten für das Projekt mit der ID 19010?
+Antwort:
+```python
+df_project_employees = df_work[df_work['projectid'] == 19010]
+employee_count = df_project_employees['mitarbeiternr'].nunique()
+result = employee_count
+```
+
+Beispiel 4:
+Frage: Was ist Geschäftsprozessmanagement?
+Antwort:
+BPM ist ein ganzheitlicher und systemischer Ansatz zur Ermittlung, Modellierung, Analyse, Messung, Verbesserung und Optimierung von End-to-End-Geschäftsprozessen. Das Ziel besteht darin, Prozesse an strategischen Geschäftszielen auszurichten und sie so effizienter und effektiver zu gestalten.
+
+Beispiel 5:
+Frage: Was ist Predictive Analytics für Process Mining?
+Antwort:
+Predictive Analytics für Process Mining nutzt historische Ereignisprotokolldaten, maschinelles Lernen und statistische Modelle, um die Zukunft laufender Geschäftsprozesse zu prognostizieren und Ergebnisse wie Fertigstellungszeiten, nächste Aktivitäten oder potenzielle Probleme (z. B. Verzögerungen, Ausfälle) vorherzusagen, bevor sie eintreten. Dies ermöglicht proaktive Eingriffe anstelle von reaktiven Korrekturen.
+
+"""
+
+SYSTEM_PROMPT = """
+Sie sind ein erfahrener Assistent, der sich auf Process Mining, PM4Py, Business Analytics und LLM-basierte Erkenntnisse spezialisiert hat.
+Seien Sie präzise, vermeiden Sie Halluzinationen und erklären Sie komplexe Ideen immer in einfachen Worten.
+"""
+
+def extract_code(text):
+    # Extract between triple backticks first
+    #pattern = r"```([\w+-]*)\s*([\s\S]*?)```" # for capturing (language,code) tuple
+    pattern = r"```(?:[\w+-]+)?\s*([\s\S]*?)```" # for capturing only code
+    #pattern = r"```python\s*([\s\S]*?)```" # for capturing only python code
+    code_block = re.findall(pattern, text)
+    if code_block:
+        return code_block[0].strip()
+    # If no backticks, assume entire text is code
+    return text.strip()
+
+def format_result_for_user(question: str, result):
+    """
+    Convert raw Python output into readable text based on the question.
+    """
+
+    # Case: list output
+    if isinstance(result, list):
+        return f"Hier sind die Ergebnisse für Ihre Anfrage:\n\n{result}"
+
+    # Case: pandas DataFrame
+    try:
+        import pandas as pd
+        if isinstance(result, pd.DataFrame):
+            return "Hier ist das Tabellenergebnis:\n\n" + result.to_string()
+    except Exception:
+        pass
+
+    # Case: dictionary
+    if isinstance(result, dict):
+        formatted = "\n".join([f"- {k}: {v}" for k, v in result.items()])
+        return f"Hier ist das Ergebnis:\n\n{formatted}"
+
+    # Case: scalar (int, float, str)
+    if isinstance(result, (int, float, str)):
+        return f"Die Antwort lautet: {result}"
+
+    # Fallback
+    return f"Das Ergebnis:\n\n{str(result)}"
+
+def llm_explain_result(question, result):
+    explanation_prompt = f"""
+Sie sind ein intelligenter Assistent. Der Benutzer hat gefragt:
+
+{question}
+
+Das berechnete Ergebnis lautet:
+
+{result}
+
+Schreiben Sie eine klare, einfache Erklärung.
+"""
+    response = ollama.chat(
+        model="gpt-oss:20b",
+        messages=[{"role": "user", "content": explanation_prompt}]
+    )
+    return response["message"]["content"]
+
+def build_hybrid_prompt(user_query, rag_results, schema_text, few_shots):
+    # Format RAG documents
+    rag_context = "\n\n".join([
+        f"[Document {i+1}]\n{doc.page_content}"
+        for i, (doc, score) in enumerate(rag_results)
+    ])
+
+    prompt = f"""
+Sie sind eine fortschrittliche hybride KI mit Schlussfolgerungsfähigkeit, die Folgendes kann:
+
+1. Direkt aus den bereitgestellten Dokumenten antworten (RAG-Kontext)
+2. ODER Python-Code generieren, der auf den bereitgestellten Pandas-DataFrames operiert.
+
+Sie MÜSSEN sich genau an die Routing-Regeln halten:
+
+===================== ROUTING-REGELN =====================
+
+A) **Wenn die Frage NUR anhand der RAG-Dokumente beantwortet werden kann**,  
+   gib eine **einfache Antwort in natürlicher Sprache** ohne **Python-Code** zurück. Wenn die Antwort nicht in den Dokumenten zu finden ist, gib keine falschen Antworten.
+
+   Beispiele:
+   - Definitionen
+   - Erklärungen
+   - Beschreibungen von Richtlinien oder Regeln
+   - Alles, was KEINE Berechnung erfordert
+
+B) **Wenn die Frage eine DATENANALYSE ERFORDERT**,  
+   geben Sie **Python-Code** zurück. Wenn Sie Code erstellen, schließen Sie den Code IMMER in dreifach mit Backticks umschlossene Code-Blöcke ein, wie z. B.:
+    ```python
+     # Code hier
+    ```
+   - Geben Sie keinen Code außerhalb der umschlossenen Code-Blöcke aus.
+
+   Der Code MUSS:
+   - Die endgültige Antwort IMMER einer Variablen namens „result” zuweisen.
+   - Die unten aufgeführten DataFrames genau wie angegeben verwenden.
+   - NICHTS ausgeben.
+   - KEINE Bibliotheken importieren.
+   - NICHT auf nicht vorhandene Spalten verweisen.
+
+=========================================================
+
+### DATAFRAME-SCHEMA (SPALTEN NICHT ERRATEN)
+{schema_text}
+
+### RAG-DOKUMENTE (ZUR SEMANTISCHEN VERSTÄNDNISVERMITTLUNG VERWENDEN)
+{rag_context}
+
+### FEW-SHOT-BEISPIELE
+{few_shots}
+
+=========================================================
+
+### BENUTZERFRAGE
+{user_query}
+
+### IHRE ANTWORT (halten Sie sich strikt an die Routing-Regeln)
+"""
+
+    return prompt
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # STARTUP: run before server starts handling requests
+    try:
+        async with httpx.AsyncClient(timeout=None) as client:
+            await client.post(
+                OLLAMA_URL,
+                json={"model": "llama3", "prompt": "Hello!", "stream": False},
+            )
+        print("Ollama warm-up done ✅")
+    except Exception as e:
+        print(f"Failed to warm up Ollama: {e}")
+    
+    yield  # here the app starts serving requests
+
+    # SHUTDOWN: cleanup code can go here if needed
+    print("Shutting down FastAPI app...")
+
+app = FastAPI(lifespan=lifespan)
+#app = FastAPI()
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173"],  # your React dev server
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+class RequestModel(BaseModel):
+    start_date: Optional[str] = None
+    end_date: Optional[str] = None
+    start_activity: Optional[str] = None
+    end_activity: Optional[str] = None
+    output_format: str = Form("png")
+    vis_type: str = Form("hnet")
+
+CHROMA_PATH = "chroma_2" #"chroma"
+COLLECTION_NAME = "Bottlenecks_Deutch"
+
+#PROMPT_TEMPLATE = """
+#Answer the question based only on the following context:
+#
+#{context}
+#
+#---
+#
+#Answer the question based on the above context: {question}
+#"""
+
+PROMPT_TEMPLATE = """
+Beantworten Sie die Frage ausschließlich anhand des folgenden Kontextes:
+
+{context}
+
+---
+
+Beantworten Sie die Frage auf Deutsch anhand des obigen Kontextes: {question}
+"""
+
+# Load DB + Embeddings once at startup
+embedding_function = get_embedding_function("huggingface") #OpenAIEmbeddings()
+db = Chroma(
+    collection_name=COLLECTION_NAME,
+    persist_directory=CHROMA_PATH,
+    embedding_function=embedding_function,
+)
+client = PersistentClient(path="./chroma_2")
+print("Available collections:", client.list_collections())
+
+# Loguru basic configuration
+logger.add("logs/debug.log", rotation="1 MB", retention="7 days", level="DEBUG")
+#logger.add("logs/debug.log", format="{time} | {level} | {message}", level="DEBUG")
+logger.info("Logging is configured!")
+
+# Ensure the static directory exists for storing generated graphs
+os.makedirs("static", exist_ok=True)
+os.makedirs("temp", exist_ok=True)
+
+######################################### LLM model initialization #######################################################
+### This can be moved into a separate utility module or cache the model at app startup for performance.
+##########################################################################################################################
+
+# Load model and tokenizer
+#tokenizer = AutoTokenizer.from_pretrained("google/flan-t5-base")
+#model = AutoModelForSeq2SeqLM.from_pretrained("google/flan-t5-base")
+#
+## Create inference pipeline
+#llm = pipeline("text2text-generation", model=model, tokenizer=tokenizer)
+
+# Load Mistral-7B-Instruct (make sure you have enough GPU memory or use 4-bit quantization)
+#model_name = "mistralai/Mistral-7B-Instruct-v0.2"
+
+#tokenizer = AutoTokenizer.from_pretrained(model_name)
+#model = AutoModelForCausalLM.from_pretrained(
+#    model_name,
+#    device_map="auto",
+#    torch_dtype="auto",  # Automatically choose float16 if supported
+#    load_in_4bit=True    # Optional: saves VRAM if using bitsandbytes
+#)
+#
+## Create a generation pipeline
+#generator = pipeline("text-generation", model=model, tokenizer=tokenizer)
+
+
+######################################### MYSQL #######################################################
+# Database connection details
+host = "mysql_server"
+user = "root"
+password = "YourPassword"
+database = "procmine"
+
+# Connect to MySQL server and select the database
+conn = mysql.connector.connect(
+    host=host,
+    user=user,
+    password=password,
+    database=database
+)
+
+def get_connection():
+    try:
+        conn.ping(reconnect=True, attempts=3, delay=2)
+        return conn
+    except Exception as e:
+        logger.warning(f"Lost MySQL connection. Attempting reconnection... {e}")
+        try:
+            return mysql.connector.connect(
+                host=host,
+                user=user,
+                password=password,
+                database=database
+            )
+        except Exception as conn_error:
+            logger.error(f"Failed to reconnect to MySQL: {conn_error}")
+            return None
+
+def load_table_to_dataframe(table_name):
+    try:
+        connection = get_connection()
+        if not connection:
+            raise Exception("MySQL Connection not available. Failed to connect to the database.")
+        
+        query = f"SELECT * FROM {table_name}"
+        df = pd.read_sql(query, connection)
+        return df
+    except Exception as e:
+        logger.error(f"Error loading table '{table_name}': {e}")
+        return None
+
+# Function to load a table into a Pandas DataFrame
+#def load_table_to_dataframe(table_name):
+#    try:
+#        # Query to select all data from the table
+#        query = f"SELECT * FROM {table_name}"
+#        
+#        # Use Pandas to execute the query and load the data into a DataFrame
+#        df = pd.read_sql(query, conn)
+#        
+#        return df
+#    except Exception as e:
+#        print(f"Error loading table '{table_name}': {e}")
+#        return None
+#####################################################################################################
+
+# PostgreSQL connection details
+#host = "141.79.232.130"
+#port = 5433
+#user = "postgres"
+#password = "postgres"
+#database = "ai_database"
+#
+## Connect to PostgreSQL server and select the database
+#conn = psycopg2.connect(
+#    host=host,
+#    port=port,
+#    user=user,
+#    password=password,
+#    dbname=database
+#)
+
+# Function to load a table into a Pandas DataFrame
+#def load_table_to_dataframe(table_name):
+#    try:
+#        # Query to select all data from the table
+#        query = f"SELECT * FROM {table_name}"
+#        
+#        # Use Pandas to execute the query and load the data into a DataFrame
+#        df = pd.read_sql(query, conn)
+#        
+#        return df
+#    except Exception as e:
+#        print(f"Error loading table '{table_name}': {e}")
+#        return None
+    
+@app.post("/upload-csv/")
+async def upload_csv(files: list[UploadFile] = File(...)):
+    """
+    Accepts multiple CSV files for storing on the server side.
+
+    Args:
+    - files: List of uploaded CSV files.
+
+    Returns:
+    - JSONResponse: Return a success message with status code for successful upload.
+    """
+
+    try:
+        # Log the start of the process
+        logger.info("Received request for uploading csv")
+        logger.debug(f"Files received: {[file.filename for file in files]}")
+        # Step 1: Save uploaded files
+        for file in files:
+            if not file.filename.endswith(".csv"):
+                raise HTTPException(status_code=400, \
+                                    detail=f"Invalid file type: \
+                                    {file.filename}. Only CSV is allowed.")
+            file_path = f"static/{file.filename}"
+            with open(file_path, "wb") as f:
+                f.write(await file.read())
+        return JSONResponse(content={"message": "Upload successful"}, status_code=200)
+    except Exception as e:
+        logger.error(f"An error occurred: {e}")
+        raise HTTPException(status_code=500, detail=str(e)) from e
+
+@app.delete("/delete-all/")
+async def delete_all_files():
+    """
+    Deletes all files in the server backend.
+
+    Returns:
+    - JSONResponse: Success message or error if the folder/files don't exist.
+    """
+    try:
+        if not os.path.exists('static'):
+            raise HTTPException(status_code=404, detail="Static folder not found.")
+
+        file_list = [f for f in os.listdir('static') if os.path.isfile(os.path.join('static', f))]
+        
+        if not file_list:
+            return JSONResponse(content={"message": "No files to delete."}, status_code=200)
+
+        for file in file_list:
+            os.remove(os.path.join('static', file))
+            logger.info(f"Deleted file: {file}")
+
+        return JSONResponse(content={"message": "All files deleted successfully."}, status_code=200)
+
+    except Exception as e:
+        logger.error(f"An error occurred while deleting files: {e}")
+        raise HTTPException(status_code=500, detail=str(e)) from e
+
+@app.delete("/delete-file/")
+async def delete_file(filename: str = Form("")):
+    """
+    Deletes a specific file in the server backend.
+
+    Args:
+    - filename (str): Name of the file to delete.
+
+    Returns:
+    - JSONResponse: Success message or error if the file does not exist.
+    """
+    try:
+        file_path = os.path.join('static', filename)
+        
+        if not os.path.exists(file_path) or not os.path.isfile(file_path):
+            raise HTTPException(status_code=404, detail=f"File '{filename}' not found.")
+
+        os.remove(file_path)
+        logger.info(f"Deleted file: {filename}")
+        return JSONResponse(content={"message": f"File '{filename}' deleted successfully."}, status_code=200)
+
+    except Exception as e:
+        logger.error(f"An error occurred while deleting file '{filename}': {e}")
+        raise HTTPException(status_code=500, detail=str(e)) from e
+
+@app.post("/pmserver-visualization/")
+async def process_mining_visualization_server(output_format: str = Form("png"), vis_type: str = Form("hnet")): 
+    """
+    Accepts requests for process mining and generating visualization based on the type of process models.
+
+    Args:
+    - output_format: Output file format ('png' or 'svg' or 'jpg').
+    - model_type: Type of process model for visualization ('hnet', 'dfg', 'bpmn', 'pt').
+
+    Returns:
+    - FileResponse: Path to the generated graph file.
+    """
+    if output_format not in ["png", "svg", "jpg"]:
+        raise HTTPException(status_code=400, detail="Invalid output format. Choose 'png' or 'svg'.")
+
+    if vis_type not in ["hnet", "dfg", "bpmn", "pt"]:
+        raise HTTPException(status_code=400, detail="Invalid model type. Choose 'hnet', 'dfg', 'bpmn' or 'pt'.")
+
+    try:
+        # Log the start of the process
+        logger.info("Received request for process mining")
+        logger.debug(f"Process model type requested: {vis_type}")
+        logger.debug(f"Output format requested: {output_format}")
+        # Step 1: Save uploaded files and process them
+        df_inv = pd.DataFrame()
+        invoice = pd.DataFrame()
+        df_paid = pd.DataFrame()
+        df_project = pd.DataFrame()
+        df_offer = pd.DataFrame()
+        df_work = pd.DataFrame()
+        for file in ['modul_invoice_important.csv', 'modul_invoice_paid_important.csv', 'modul_kostenkontrolle_buchungen_important.csv', 'modul_offer_important.csv', 'modul_project_important.csv']:
+            file_path = f"static/{file}"
+            if file == "modul_invoice_important.csv":
+                df_inv = process_invoice_csv(file_path)
+                invoice = pd.read_csv(file_path, sep=';')
+            elif file == "modul_invoice_paid_important.csv":
+                df_paid = process_paid_csv(file_path, invoice)
+            elif file == "modul_project_important.csv":
+                df_project = process_project_csv(file_path)                
+            elif file == "modul_offer_important.csv":
+                df_offer = process_offer_csv(file_path)  
+            elif file == "modul_kostenkontrolle_buchungen_important.csv":
+                df_work = process_work_csv(file_path)
+        
+        # Step 2: Combine processed logs
+        event_log = pd.concat([df_offer, df_project, df_work, df_inv, df_paid], ignore_index=True)
+
+        invalid_timestamps = event_log[event_log['timestamp'].isna()]
+        if not invalid_timestamps.empty:
+            print("Invalid timestamps found:")
+            print(invalid_timestamps)
+        else:
+            print("No invalid TMSMPPPS")
+
+        event_log = pm.format_dataframe(
+            event_log, case_id="project_id", activity_key="activity", 
+            timestamp_key="timestamp", timest_format="%Y-%m-%d %H:%M:%S%z"
+        )
+        # Step 3: Filter and discover the process model
+        start_activities = pm.get_start_activities(event_log)
+        #df_start = pm.filter_start_activities(event_log, ["offer create"])
+        end_activities = pm.get_end_activities(event_log)
+        df_end = pm.filter_end_activities(event_log, ["invoice paid"])  
+        print(f"Start Activities: {start_activities}\n End Activites: {end_activities}\n")
+        log = log_converter.apply(df_end)
+        heu_net = heuristics_miner.apply_heu(log, parameters={heuristics_miner.Variants.CLASSIC.value.Parameters.DEPENDENCY_THRESH: 0.5})
+
+        # Step 4: Generate visualization
+
+         # Heuristics Net
+        if vis_type == "hnet":           
+            gviz = hn_visualizer.apply(heu_net)
+            with tempfile.NamedTemporaryFile(delete=False, suffix=f".{output_format}") as temp_file:
+                hn_visualizer.save(gviz, temp_file.name)
+                return FileResponse(temp_file.name, media_type=f"image/{output_format}", filename=f"hn_model.{output_format}")
+        
+        # DFG
+        if vis_type == "dfg":            
+            dfg = dfg_discovery.apply(log)
+            gviz = dfg_visualization.apply(dfg, log=log, variant=dfg_visualization.Variants.FREQUENCY)
+            with tempfile.NamedTemporaryFile(delete=False, suffix=f".{output_format}") as temp_file:
+                dfg_visualization.save(gviz, temp_file.name)
+                return FileResponse(temp_file.name, media_type=f"image/{output_format}", filename=f"dfg_model.{output_format}")
+
+        # BPMN
+        if vis_type == "bpmn": 
+            graph_path = f"temp/bpmn_graph.{output_format}"
+            bpmn_model = pm.discover_bpmn_inductive(event_log)
+            gviz = bpmn_visualizer.apply(bpmn_model)
+            with tempfile.NamedTemporaryFile(delete=False, suffix=f".{output_format}") as temp_file:
+                bpmn_visualizer.save(gviz, temp_file.name)
+                return FileResponse(temp_file.name, media_type=f"image/{output_format}", filename=f"bpmn_model.{output_format}")
+        
+        # Process Tree
+        if vis_type == "pt": 
+            graph_path = f"temp/pt_graph.{output_format}"
+            process_tree = pm.discover_process_tree_inductive(event_log)
+            gviz = pt_visualizer.apply(process_tree)
+            with tempfile.NamedTemporaryFile(delete=False, suffix=f".{output_format}") as temp_file:
+                pt_visualizer.save(gviz, temp_file.name)
+                return FileResponse(temp_file.name, media_type=f"image/{output_format}", filename=f"pt_model.{output_format}")
+        
+    except Exception as e:
+        logger.error(f"An error occurred: {e}")
+        raise HTTPException(status_code=500, detail=str(e)) from e
+
+
+@app.post("/pm-visualization/")
+async def process_mining_visualization(files: list[UploadFile] = File(...), output_format: str = Form("png"), vis_type: str = Form("hnet")): 
+    """
+    Accepts multiple CSV files for process mining and generates graphs.
+
+    Args:
+    - files: List of uploaded CSV files.
+    - output_format: Output file format ('png' or 'svg' or 'jpg').
+    - model_type: Type of process model for visualization ('hnet', 'dfg', 'bpmn', 'pt').
+
+    Returns:
+    - FileResponse: Path to the generated graph file.
+    """
+    if output_format not in ["png", "svg", "jpg"]:
+        raise HTTPException(status_code=400, detail="Invalid output format. Choose 'png' or 'svg'.")
+
+    if vis_type not in ["hnet", "dfg", "bpmn", "pt"]:
+        raise HTTPException(status_code=400, detail="Invalid model type. Choose 'hnet', 'dfg', 'bpmn' or 'pt'.")
+
+    try:
+        # Log the start of the process
+        logger.info("Received request for process mining")
+        logger.debug(f"Files received: {[file.filename for file in files]}")
+        logger.debug(f"Output format requested: {output_format}")
+        # Step 1: Save uploaded files and process them
+        df_inv = pd.DataFrame()
+        invoice = pd.DataFrame()
+        df_paid = pd.DataFrame()
+        df_project = pd.DataFrame()
+        df_offer = pd.DataFrame()
+        df_work = pd.DataFrame()
+        for file in files:
+            if not file.filename.endswith(".csv"):
+                raise HTTPException(status_code=400, \
+                                    detail=f"Invalid file type: \
+                                    {file.filename}. Only CSV is allowed.")
+            file_path = f"temp/{file.filename}"
+            with open(file_path, "wb") as f:
+                f.write(await file.read())
+        for file in ['modul_invoice_important.csv', 'modul_invoice_paid_important.csv', 'modul_kostenkontrolle_buchungen_important.csv', 'modul_offer_important.csv', 'modul_project_important.csv']:
+            file_path = f"temp/{file}"
+            if file == "modul_invoice_important.csv":
+                df_inv = process_invoice_csv(file_path)
+                invoice = pd.read_csv(file_path, sep=';')
+            elif file == "modul_invoice_paid_important.csv":
+                df_paid = process_paid_csv(file_path, invoice)
+            elif file == "modul_project_important.csv":
+                df_project = process_project_csv(file_path)                
+            elif file == "modul_offer_important.csv":
+                df_offer = process_offer_csv(file_path)  
+            elif file == "modul_kostenkontrolle_buchungen_important.csv":
+                df_work = process_work_csv(file_path)
+        
+        # Step 2: Combine processed logs
+        event_log = pd.concat([df_offer, df_project, df_work, df_inv, df_paid], ignore_index=True)
+
+        invalid_timestamps = event_log[event_log['timestamp'].isna()]
+        if not invalid_timestamps.empty:
+            print("Invalid timestamps found:")
+            print(invalid_timestamps)
+        else:
+            print("No invalid TMSMPPPS")
+
+        event_log = pm.format_dataframe(
+            event_log, case_id="project_id", activity_key="activity", 
+            timestamp_key="timestamp", timest_format="%Y-%m-%d %H:%M:%S%z"
+        )
+        # Step 3: Filter and discover the process model
+        start_activities = pm.get_start_activities(event_log)
+        #df_start = pm.filter_start_activities(event_log, ["offer create"])
+        end_activities = pm.get_end_activities(event_log)
+        df_end = pm.filter_end_activities(event_log, ["invoice paid"])  
+        print(f"Start Activities: {start_activities}\n End Activites: {end_activities}\n")
+        log = log_converter.apply(df_end)
+        heu_net = heuristics_miner.apply_heu(log, parameters={heuristics_miner.Variants.CLASSIC.value.Parameters.DEPENDENCY_THRESH: 0.5})
+
+        # Step 4: Generate visualization
+
+        # Heuristics Net
+        if vis_type == "hnet":           
+            gviz = hn_visualizer.apply(heu_net)
+            with tempfile.NamedTemporaryFile(delete=False, suffix=f".{output_format}") as temp_file:
+                hn_visualizer.save(gviz, temp_file.name)
+                [os.remove(os.path.join('temp', f)) for f in os.listdir('temp') if os.path.isfile(os.path.join('temp', f))]
+                return FileResponse(temp_file.name, media_type=f"image/{output_format}", filename=f"hn_model.{output_format}")
+        
+        # DFG
+        if vis_type == "dfg":            
+            dfg = dfg_discovery.apply(log)
+            gviz = dfg_visualization.apply(dfg, log=log, variant=dfg_visualization.Variants.FREQUENCY)
+            with tempfile.NamedTemporaryFile(delete=False, suffix=f".{output_format}") as temp_file:
+                dfg_visualization.save(gviz, temp_file.name)
+                [os.remove(os.path.join('temp', f)) for f in os.listdir('temp') if os.path.isfile(os.path.join('temp', f))]
+                return FileResponse(temp_file.name, media_type=f"image/{output_format}", filename=f"dfg_model.{output_format}")
+
+        # BPMN
+        if vis_type == "bpmn": 
+            graph_path = f"temp/bpmn_graph.{output_format}"
+            bpmn_model = pm.discover_bpmn_inductive(event_log)
+            gviz = bpmn_visualizer.apply(bpmn_model)
+            with tempfile.NamedTemporaryFile(delete=False, suffix=f".{output_format}") as temp_file:
+                bpmn_visualizer.save(gviz, temp_file.name)
+                [os.remove(os.path.join('temp', f)) for f in os.listdir('temp') if os.path.isfile(os.path.join('temp', f))]
+                return FileResponse(temp_file.name, media_type=f"image/{output_format}", filename=f"bpmn_model.{output_format}")
+        
+        # Process Tree
+        if vis_type == "pt": 
+            graph_path = f"temp/pt_graph.{output_format}"
+            process_tree = pm.discover_process_tree_inductive(event_log)
+            gviz = pt_visualizer.apply(process_tree)
+            with tempfile.NamedTemporaryFile(delete=False, suffix=f".{output_format}") as temp_file:
+                pt_visualizer.save(gviz, temp_file.name)
+                [os.remove(os.path.join('temp', f)) for f in os.listdir('temp') if os.path.isfile(os.path.join('temp', f))]
+                return FileResponse(temp_file.name, media_type=f"image/{output_format}", filename=f"pt_model.{output_format}")
+        
+    except Exception as e:
+        logger.error(f"An error occurred: {e}")
+        raise HTTPException(status_code=500, detail=str(e)) from e
+
+@app.post("/chat")
+async def chat(request: Request):
+    body = await request.json()
+    query_text = body.get("question")
+
+    rag_results = db.similarity_search_with_score(query=query_text, k=10)
+    logger.info(f"SYSTEM Prompt: {SYSTEM_PROMPT}\n\n")
+    #print("SCHEMA", schema_text)
+    logger.info(f"RAG Context: {rag_results}\n\n")
+    prompt = build_hybrid_prompt(
+        user_query=query_text,
+        rag_results=rag_results,
+        schema_text=schema_text,
+        few_shots=few_shots
+    )
+    logger.info(f"Final PROMPT: {prompt}\n\n")
+    #print("Final Prompt:", prompt)
+    response = ollama.chat(
+        model="gpt-oss:20b",
+        messages=[
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": prompt}
+        ]
+    )
+
+    llm_output = response['message']['content']
+    #print("\n=== RAW LLM OUTPUT ===")
+    logger.info(f"=== RAW LLM OUTPUT ===:\n\n {llm_output}")
+    #print(llm_output)
+
+    # Step 4: Decide if it's code or text
+    mode, content = route_llm_output(llm_output)
+
+    if mode == "text":
+        # Pure RAG answer → return directly
+        #print("ONLY TEXT ANSWER DETECTED -------------")
+        logger.info("ONLY TEXT ANSWER DETECTED -------------\n\n")
+        
+        async def text_stream_generator():
+            answer = content
+            # Stream the answer character by character for smooth UI experience
+            for char in answer:
+                yield f"data: {char}"
+                await asyncio.sleep(0.05)
+            yield "data: [DONE]\n\n"
+    
+        return StreamingResponse(
+            text_stream_generator(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+            },
+        )
+    elif mode == "code":
+        #print("ONLY CODE ANSWER DETECTED -------------")
+        logger.info("ONLY CODE ANSWER DETECTED -------------\n\n")
+        try:
+            result = execute_generated_code(content)
+
+            if not result["success"]:
+                # Build a clean text message for the user
+                error_text = (
+                    "❌ Execution Error in Generated Code\n\n"
+                    f"Error: {result['error']}\n\n"
+                    f"Traceback:\n```\n{result['traceback']}\n```\n"
+                    f"Generated Code:\n```python\n{result['executed_code']}\n```"
+                )
+        
+                async def error_stream():
+                    for char in error_text:
+                        yield f"data: {char}"
+                        await asyncio.sleep(0.01)
+                    yield "data: [DONE]\n\n"
+        
+                return StreamingResponse(
+                    error_stream(),
+                    media_type="text/event-stream",
+                    headers={"Cache-Control": "no-cache", "Connection": "keep-alive"}
+                )
+            #print("Result", result)
+            logger.info(f"=== Code Executed, Results ===: {result['result']} \n\n")
+            simple_text = format_result_for_user(query_text, result["result"])
+            natural_text = llm_explain_result(query_text, simple_text)
+            async def code_result_stream_generator():
+                answer = natural_text
+                
+                # Stream the answer
+                for char in answer:
+                    yield f"data: {char}"
+                    await asyncio.sleep(0.05)
+                yield "data: [DONE]\n\n"
+            
+            return StreamingResponse(
+                code_result_stream_generator(),
+                media_type="text/event-stream",
+                headers={
+                    "Cache-Control": "no-cache",
+                    "Connection": "keep-alive",
+                },
+            )
+        except Exception as e:
+            return {"error": str(e), "generated_code": content}
+    
+    else:
+        #print("Fallback streaming detected -------------")
+        logger.info("Fallback streaming detected -------------\n\n")
+        # Fallback to original streaming method if needed
+        async def event_generator():
+            try:
+                # Get RAG results
+                results = db.similarity_search_with_score(query=query_text, k=3)
+                schema_dict = {
+                    "df_inv": list(df_inv_1.dtypes.apply(lambda x: str(x)).to_dict().items()),
+                    "df_paid": list(df_paid_1.dtypes.apply(lambda x: str(x)).to_dict().items()),
+                    "df_project": list(df_project_1.dtypes.apply(lambda x: str(x)).to_dict().items()),
+                    "df_offer": list(df_offer_1.dtypes.apply(lambda x: str(x)).to_dict().items()),
+                    "df_work": list(df_work_1.dtypes.apply(lambda x: str(x)).to_dict().items())
+                }
+                schema_text_dynamic = json.dumps(schema_dict, indent=2)
+                
+                prompt = build_hybrid_prompt(
+                    user_query=query_text,
+                    rag_results=results,
+                    schema_text=schema_text_dynamic,
+                    few_shots=""
+                )
+                
+                async with httpx.AsyncClient(timeout=None) as client:
+                    async with client.stream(
+                        "POST",
+                        OLLAMA_URL,
+                        json={"model": "llama3", "prompt": prompt, "stream": True, 
+                              "options": {"keep_alive": "10m"}},
+                    ) as response:
+                        async for line in response.aiter_lines():
+                            if line.strip():
+                                try:
+                                    data = json.loads(line)
+                                    if "response" in data and not data.get("done", False):
+                                        yield f"data: {data['response']}"
+                                        await asyncio.sleep(0.05)
+                                    elif data.get("done", False):
+                                        yield "data: [DONE]\n\n"
+                                except json.JSONDecodeError:
+                                    continue
+            except Exception as e:
+                yield f"data: [ERROR] {str(e)}\n\n"
+        
+        return StreamingResponse(
+            event_generator(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+            },
+        )
+
+
+#@app.post("/chat")
+#async def chat(request: Request):
+#    body = await request.json()
+#    query_text = body.get("question")
+#
+#    # Step 1: Search DB
+#    results = db.similarity_search_with_score(query=query_text, k=10)
+#    prompt = format_prompt(query_text, results)
+#
+#    # Step 2: Stream response from Ollama Docker
+#    async def event_generator():
+#        try:
+#            async with httpx.AsyncClient(timeout=None) as client:
+#                async with client.stream(
+#                    "POST",
+#                    OLLAMA_URL,
+#                    json={"model": "llama3", "prompt": prompt, "stream": True, "options": {"keep_alive": "10m"}},
+#                ) as response:
+#                    async for line in response.aiter_lines():
+#                        if line.strip():
+#                            try:
+#                                data = json.loads(line)
+#                                if "response" in data and not data.get("done", False):
+#                                    yield f"data: {data['response']}"
+#                                    print(data['response'], end='', flush=True)
+#                                    await asyncio.sleep(0.08)
+#                                elif data.get("done", False):
+#                                    yield "data: [DONE]\n\n"
+#                            except json.JSONDecodeError:
+#                                # If a malformed line arrives, skip it
+#                                continue
+#        except Exception as e:
+#            print(f"Streaming error: {e}")
+#            yield f"data: [ERROR] {str(e)}\n\n"
+#
+#    return StreamingResponse(
+#        event_generator(),
+#        media_type="text/event-stream",
+#        headers={
+#            "Cache-Control": "no-cache",
+#            "Connection": "keep-alive",
+#        },
+#    )
+    
+@app.post("/generate_old")
+async def generate(request: Request):
+    body = await request.json()
+    prompt = body.get("prompt", "")
+
+    payload = {
+        "model": "mistral:latest",
+        "prompt": prompt,
+        "stream": True
+    }
+
+    async def stream_ollama():
+        async with httpx.AsyncClient(timeout=None) as client:
+            async with client.stream("POST", OLLAMA_URL, json=payload) as response:
+                async for line in response.aiter_lines():
+                    if line:
+                        try:
+                            #print("OLLLAMAMAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+                            json_data = json.loads(line)
+                            content = json_data.get("response", "")
+                            yield content
+                            await asyncio.sleep(0)  # Give control back to event loop
+                        except json.JSONDecodeError:
+                            continue
+
+    return StreamingResponse(stream_ollama(), media_type="text/plain")
+
+@app.post("/generate")
+async def generate(request: Request):
+    body = await request.json()
+    prompt = body.get("prompt", "")
+
+    payload = {
+        "model": "gpt-oss:20b",
+        "prompt": prompt,
+        "stream": True
+    }
+
+    async def event_generator():
+        try:
+            async with httpx.AsyncClient(timeout=None) as client:
+                async with client.stream("POST", OLLAMA_URL, json=payload) as response:
+                    async for line in response.aiter_lines():
+                        if line.strip():
+                            try:
+                                data = json.loads(line)
+                                if "response" in data and not data.get("done", False):
+                                    escaped_response = data['response'].replace('\n', '\\n')
+                                    yield f"data: {escaped_response}\n\n"
+                                    print(data['response'], end='', flush=True)
+                                    #await asyncio.sleep(0.08)
+                                elif data.get("done", False):
+                                    yield "data: [DONE]\n\n"
+                            except json.JSONDecodeError:
+                                # Skip malformed lines
+                                continue
+        except Exception as e:
+            print(f"Streaming error in /generate: {e}")
+            yield f"data: [ERROR] {str(e)}\n\n"
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+        },
+    )
+
+@app.post("/pm-db-visualization/")
+async def process_mining_db(request: RequestModel):
+    """
+    Fetches 5 tables from MySQL, processes them, and generates a graph.
+
+    Args:
+    - output_format: Output file format ('png' or 'svg' or 'jpg').
+
+    Returns:
+    - FileResponse: Path to the generated graph file.
+    """
+    if request.output_format not in ["png", "svg", "jpg"]:
+        raise HTTPException(status_code=400, detail="Invalid output format. Choose 'png' or 'svg' or 'jpg'.")
+
+    if request.vis_type not in ["hnet", "dfg", "bpmn", "pt"]:
+        raise HTTPException(status_code=400, detail="Invalid model type. Choose 'hnet', 'dfg', 'bpmn' or 'pt'.")
+
+    try:
+        logger.info("Starting process mining from MySQL database")
+        logger.debug(f"Output format requested: {request.output_format}")
+        logger.debug(f"VisType requested: {request.vis_type}")
+
+        # Fetch tables from the database
+        df_inv = process_invoice_db(load_table_to_dataframe("modul_invoice_important"))
+        invoice = load_table_to_dataframe("modul_invoice_important")
+        df_paid = process_paid_db(load_table_to_dataframe("modul_invoice_paid_important"), invoice)
+        df_project = process_project_db(load_table_to_dataframe("modul_project_important"))
+        df_offer = process_offer_db(load_table_to_dataframe("modul_offer_important"))
+        df_work = process_work_db(load_table_to_dataframe("modul_kostenkontrolle_buchungen_important"))
+
+        # Combine processed logs into a single event log
+        event_log = pd.concat([df_offer, df_project, df_work, df_inv, df_paid], ignore_index=True)
+
+        event_log = pm.format_dataframe(
+            event_log, case_id="project_id", activity_key="activity",
+            timestamp_key="timestamp", timest_format="%Y-%m-%d %H:%M:%S%z"
+        )
+
+        print("LENGTH of EVENTLOG Before date filter----", len(event_log))
+        if request.start_date:
+            print("START DATE SPECIFIED -**************************")
+            start_date = datetime.strptime(request.start_date, "%Y-%m-%d")
+            start_date = start_date.replace(tzinfo=pytz.UTC) 
+            print("converted startdate format---", start_date)
+            event_log = event_log[event_log['time:timestamp'] >= start_date]
+        
+        if request.end_date:
+            print("END DATE SPECIFIED -**************************")
+            end_date = datetime.strptime(request.end_date, "%Y-%m-%d")
+            end_date = end_date.replace(tzinfo=pytz.UTC) 
+            print("converted enddate format---", end_date)
+            event_log = event_log[event_log['time:timestamp'] <= end_date]
+        print("LENGTH of EVENTLOG AFTER date filter----", len(event_log))
+
+        # Filter the event log for start and end activities
+        start_activities = pm.get_start_activities(event_log)
+        end_activities = pm.get_end_activities(event_log)
+        logger.debug(f"Start Activities: {start_activities}")
+        logger.debug(f"End Activities: {end_activities}")
+
+        # Apply activity filters
+        if request.start_activity and request.start_activity.lower() != "all":
+            print("START ACT SPECIFIED -**************************")
+            df_start = pm.filter_start_activities(event_log, [request.start_activity])
+        else:
+            print("START ACT NOTTT SPECIFIED -**************************")
+            df_start = pm.filter_start_activities(event_log, start_activities)
+        
+        if request.end_activity and request.end_activity.lower() != "all":
+            print("END ACT SPECIFIED -**************************")
+            df_end = pm.filter_end_activities(df_start, [request.end_activity])
+        else:
+            print("END ACT NOTT SPECIFIED -**************************")
+            df_end = pm.filter_end_activities(df_start, end_activities)
+        
+
+        #df_start = pm.filter_start_activities(event_log, ["offer create"])
+        #df_end = pm.filter_end_activities(df_start, ["invoice paid"])    #df_start event_log
+        
+    #    logger.debug(f"Complete Event Log: {event_log}")
+    #    logger.debug(f"Start Activities in df_start: {df_start}")
+    #    logger.debug(f"End Activities in df_end: {df_end}")
+
+    #    event_log.to_csv("event_log.csv", index=False)
+    #    print("Event log saved as complete_event_log.csv")
+
+    #    df_result_no_start = event_log[~event_log['@@index'].isin(df_start['@@index'])]
+    #    unique_no_start = df_result_no_start["project_id"].nunique()
+    #    logger.debug(f"Number of events which doesnt have OfferCreate: {unique_no_start}")
+    #    count_inv_paid = df_result_no_start.loc[df_result_no_start["activity"]=="invoice paid", 'project_id'].nunique()
+    #    df_result_no_start.to_csv("filtered_log_start.csv", index=False)
+        #count_inv_paid = (df_result_no_start["activity"] == "invoice paid").sum()
+   #     logger.debug(f"1111Number of end activity which doesnt have start: {count_inv_paid}")
+    #    print(df_result_no_start)
+        
+
+    #    df_result_no_end = df_start[~df_start['@@index'].isin(df_end['@@index'])]
+    #    unique_no_end = df_result_no_end["project_id"].nunique()
+    #    logger.debug(f"Number of events which doesnt have an end but starts with OfferCreate: {unique_no_end}")
+    #    count_inv_paid = df_result_no_end.loc[df_result_no_end["activity"]=="invoice paid", 'project_id'].nunique()
+    #    df_result_no_end.to_csv("filtered_log_end.csv", index=False)
+    #    logger.debug(f"2222Number of end activity which doesnt have start: {count_inv_paid}")
+
+
+        #df_result_have_end = event_log[~event_log['@@index'].isin(df_end['@@index'])]
+    #    unique_have_end = df_end["project_id"].nunique()
+        #count_inv_paid = (df_end["activity"] == "invoice paid").sum()
+    #    count_inv_paid = df_end.loc[df_end["activity"]=="invoice paid", 'project_id'].nunique()
+    #    logger.debug(f"XXXXNumber of events which does have end but no OfferCreate: {count_inv_paid}")
+
+    #    print(df_result_no_start.loc[df_result_no_start["activity"]=="invoice paid", ('project_id','activity')])
+        
+
+    #    # Save the filtered log to a CSV file
+    #    df_end.to_csv("filtered_log_before_mining.csv", index=False)
+    #    logger.info("Filtered log saved to 'filtered_log_before_mining.csv'.")
+    #    
+    #    unique_all = event_log["project_id"].nunique()
+    #    logger.info(f"Number of unique project_id (processes) in the filtered log ALL: {unique_all}")
+    #    # Count unique project_id in the filtered log
+    #    unique_project_ids_start = df_start["project_id"].nunique()
+    #    logger.info(f"Number of unique project_id (processes) in the filtered log START: {unique_project_ids_start}")
+
+    #    unique_project_ids = df_end["project_id"].nunique()
+    #    logger.info(f"Number of unique project_id (processes) in the filtered log END: {unique_project_ids}")
+
+        log = log_converter.apply(df_end)
+
+        #heu_net = heuristics_miner.apply_heu(
+        #    log,  # your event log
+        #    parameters={
+        #        heuristics_miner.Variants.CLASSIC.value.Parameters.DEPENDENCY_THRESH: 0.0,  # Include all dependencies
+        #        heuristics_miner.Variants.CLASSIC.value.Parameters.AND_THRESH: 0.0,        # Include all AND relations
+        #        heuristics_miner.Variants.CLASSIC.value.Parameters.LOOP_THRESH: 0.0,        # Include all loops
+        #        heuristics_miner.Variants.CLASSIC.value.Parameters.MIN_ACT_COUNT: 1,        # Minimum activity count = 1 (no filtering)
+        #        heuristics_miner.Variants.CLASSIC.value.Parameters.MIN_DFG_OCCURRENCES: 1,  # Keep all edges in DFG
+        #        heuristics_miner.Variants.CLASSIC.value.Parameters.DFG_PRE_CLEANING_NOISE_THRESH: 0.0,  # Disable DFG cleaning
+        #    }
+        #)
+
+        # Discover process model using Heuristics Miner
+        heu_net = heuristics_miner.apply_heu(log, parameters={
+            heuristics_miner.Variants.CLASSIC.value.Parameters.DEPENDENCY_THRESH: 0.5
+        })
+
+        perf_df = calculate_performance_metrics(log)
+
+        bottleneck_dict = find_bottlenecks(perf_df["waiting_time_df"])
+        # Make the bottleneck dictionary a dataframe with the keys as headers
+        bt_df = pd.DataFrame(bottleneck_dict)
+        bt_df.to_csv("waiting_time_activity.csv", index=False)
+
+        insights = {
+            "bottlenecks": find_bottlenecks(perf_df["waiting_time_df"]),
+            "connections": analyze_connections(heu_net),
+            "loops": find_loops(heu_net),
+            # set the perf_df in performance_metrics with all the keys and values except for 'waiting_time_df'
+            "performance_metrics": {
+                key: value for key, value in perf_df.items() if key != "waiting_time_df"
+            }
+        }
+
+        ####################################### HNET Analytics ######################################################
+
+    #    heuristics_summary = """
+    #    Aktivitäten: ['angebot erstellen', 'projekt anlegen', 'in arbeit', 'rechnung erstellen', 'rechnung bezahlt']
+    #    Abhängigkeiten:
+    #    - 'angebot erstellen' -> 'projekt anlegen' (confidence: 0.89)
+    #    - 'projekt anlegen' -> 'in arbeit' (confidence: 0.92)
+    #    - 'in arbeit' -> 'rechnung erstellen' (confidence: 0.87)
+    #    - 'rechnung erstellen' -> 'rechnung bezahlt' (confidence: 0.75)
+    #    Schleifen: Keine
+    #    Parallelität: Keine
+    #    Bottlenecks: 'rechnung erstellen' hat im Durchschnitt eine höhere Dauer
+    #    """
+    #    activities = heu_net.activities
+    #    dependencies = heu_net.dependency_matrix
+        #input_conns = heu_net.input_connections
+        #output_conns = heu_net.output_connections
+
+     ##   pprint.pprint(vars(heu_net))
+
+        # Extract loops
+        #l1_loops = classic.get_loop_two(heu_net)
+        #l2_loops = classic.get_loop_three(heu_net)
+
+    #    print("Activity Frequencies:", activities)
+    #    print("Dependencies:", dependencies)
+        #print("Input Connections:", input_conns)
+        #print("Output Connections:", output_conns)
+        #print("L1 Loops:", l1_loops)
+        #print("L2 Loops:", l2_loops)
+
+        # Prompt to the LLM
+    #   prompt = f"""
+    #   Analysiere folgendes Prozessmodell und gib verständliche Erkenntnisse für einen Geschäftsinhaber:
+    #   
+    #   {heuristics_summary}
+    #   
+    #   Erkläre in einfachen Worten, wie gut die Aktivitäten zusammenarbeiten, ob es Engpässe gibt und wie der Prozess verbessert werden kann.
+    #   """
+        
+        # Create a prompt summarizing the process insights
+        #prompt = f"""
+        #write a poem about the process mining insights from the Heuristics Net.
+        #"""
+        
+    #    print("Prompt for LLM ----------------------:", prompt)
+
+        # Generate output
+        #response = generator(prompt, max_new_tokens=300, do_sample=True, temperature=0.7)[0]['generated_text']
+        
+        #print("LLM Insight:-----------------\n", response)
+        #llm_response = llm(prompt, max_new_tokens=300)[0]['generated_text']
+        #print("LLM Response GENERATEDDDD ------------:", llm_response)
+        #############################################################################################
+        # Wiederholungen (Loops):
+        # {l1_loops}
+        #############################################################################################
+
+        
+
+
+        dfg_raw = dfg_discovery.apply(log)
+
+        # Get filtered DFG from Heuristics Net
+        #dfg_filtered = heu_net.dfg
+        #print("Heuristics Net DFG:", heu_net.dfg)
+        #print("Heuristics Net Nodes:", heu_net.nodes)
+        
+        hnet_node = heu_net.nodes     
+
+        transitions = []
+        for node in heu_net.nodes:
+            #print(hnet_node[node])
+            input_string=hnet_node[node]
+            pattern = r'{([^}]*)}'
+
+            # Search for the pattern in the input string
+            match = re.search(pattern, str(input_string))
+            
+            if match:
+                # Extract the matched content
+                content = match.group(1)
+                
+                # Split the content by commas to get key-value pairs
+                pairs = content.split(', ')
+                
+                # Extract the keys and convert them to a list
+                keys = [pair.split(':')[0].strip() for pair in pairs]
+                
+                # Print the resulting list
+                print(keys)
+            else:
+                print("No match found.")
+            for target_node in keys:
+                transitions.append((node, target_node))
+
+        print("Complete Transitions Node.--------", set(transitions))  
+        #print("Complete Transitions DFG.--------", set(dfg_filtered.keys()))
+
+        # Find transitions removed by the Heuristics Miner
+        filtered_transitions = set(dfg_raw.keys()) - set(transitions)
+        #print("DFG RAW------", dfg_raw.keys())
+        #print("HNET graph------", set(dfg_filtered.keys()))
+        #print("AAAAAFILTERED--------", filtered_transitions)
+        
+        # Collect case IDs, timestamps, and activities for filtered transitions
+        filtered_data = []
+        cnt = 0
+        #print("VVVVVVVVVVVVV", len(log))
+        for trace in log:  # Iterate through PM4Py EventLog
+            case_id = trace.attributes.get("concept:name")  # Match your case ID column
+            #print("Case ID", case_id)
+            cnt += 1
+            for i in range(len(trace) - 1):
+                current_event = trace[i]
+                next_event = trace[i + 1]
+                current_act = current_event["concept:name"]  # Use "concept:name" for activity
+                next_act = next_event["concept:name"]
+                transition = (current_act, next_act)
+                #print("CCCCCCCCCCC", current_event)
+                if transition in filtered_transitions:
+                    current_act = current_act.replace(' ', '_')
+                    next_act = next_act.replace(' ', '_')
+                    filtered_data.append({
+                        "project_id": case_id,
+                        "timestamp": current_event["time:timestamp"].strftime("%Y-%m-%d"),
+                        "transition": f"{current_act} → {next_act}"
+                    })
+
+        print(f"Number of processes: {cnt}")
+        # Save filtered transitions to CSV (in temp directory)
+        #print("SSSSS", filtered_data)
+        #with tempfile.NamedTemporaryFile(delete=False, suffix=".csv", mode="w") as tmp_csv:
+        #    writer = csv.DictWriter(tmp_csv, fieldnames=["case_id", "timestamp", "from_activity", "to_activity", "transition"])
+        #    writer.writeheader()
+        #    writer.writerows(filtered_data)
+        #    csv_path = tmp_csv.name
+        #    logger.info(f"Filtered transitions saved to {csv_path}")
+
+        # Define the CSV file path
+        csv_path = 'filtered_transitions.csv'
+
+        # Define the header
+        header = ["project_id", "timestamp", "transition"]
+        
+        # Write data to CSV file
+        # The visualization sums will include frequencies from both retained and filtered transitions
+        with open(csv_path, mode='w', newline='') as file:
+            writer = csv.DictWriter(file, fieldnames=header)
+            writer.writeheader()
+            writer.writerows(filtered_data)
+        
+        print(f"Filtered transitions saved to {csv_path}")
+
+        # Generate visualization
+        # Heuristics Net
+        if request.vis_type == "hnet":           
+            gviz = hn_visualizer.apply(heu_net)
+            with tempfile.NamedTemporaryFile(delete=False, suffix=f".{request.output_format}") as temp_file:
+                hn_visualizer.save(gviz, temp_file.name)
+                temp_main = temp_file.name
+
+            # Collect additional images
+            image_paths = [temp_main] + glob.glob("imgs/output_*.png")  # e.g. temp/extra_1.png, temp/extra_2.png
+
+            # Read image and encode to base64
+            images_base64 = []
+            for path in image_paths:
+                with open(path, "rb") as img_file:
+                    images_base64.append(base64.b64encode(img_file.read()).decode("utf-8"))
+                
+            analytics = insights
+            # Return both image and analytics
+            return JSONResponse(content={
+                "images": images_base64,
+                "analytics": analytics
+            })
+                #return FileResponse(temp_file.name, media_type=f"image/{request.output_format}", filename=f"hn_model.{request.output_format}")
+
+        # DFG
+        if request.vis_type == "dfg":            
+            dfg = dfg_discovery.apply(log)
+            if request.start_activity and request.start_activity.lower() != "all" and request.end_activity and request.end_activity.lower() != "all":
+                print("START ACT DFGGG -**************************")
+                gviz = dfg_visualization.apply(dfg, log=log, variant=dfg_visualization.Variants.FREQUENCY, parameters={
+                    "start_activities": {request.start_activity.lower(): start_activities[request.start_activity.lower()]},  #start_activities, #{'offer create': start_activities['offer create']},  # Specify start activities
+                    "end_activities": {request.end_activity.lower(): end_activities[request.end_activity.lower()]}   # Specify end activities
+                })
+            elif request.start_activity and request.start_activity.lower() != "all":
+                print("START ACT 2ndd DFGGG -**************************")
+                gviz = dfg_visualization.apply(dfg, log=log, variant=dfg_visualization.Variants.FREQUENCY, parameters={
+                    "start_activities": {request.start_activity.lower(): start_activities[request.start_activity.lower()]}  #start_activities, #{'offer create': start_activities['offer create']},  # Specify start activities
+                })
+            elif request.end_activity and request.end_activity.lower() != "all":
+                print("START ACT 3rddd DFGGG -**************************")
+                gviz = dfg_visualization.apply(dfg, log=log, variant=dfg_visualization.Variants.FREQUENCY, parameters={  #start_activities, #{'offer create': start_activities['offer create']},  # Specify start activities
+                    "end_activities": {request.end_activity.lower(): end_activities[request.end_activity.lower()]}   # Specify end activities
+                })
+            else:
+                gviz = dfg_visualization.apply(dfg, log=log, variant=dfg_visualization.Variants.FREQUENCY, parameters={})            
+            with tempfile.NamedTemporaryFile(delete=False, suffix=f".{request.output_format}") as temp_file:
+                dfg_visualization.save(gviz, temp_file.name)
+                temp_main = temp_file.name
+
+            # Collect additional images
+            image_paths = [temp_main] + glob.glob("imgs/output_*.png")  # e.g. temp/extra_1.png, temp/extra_2.png
+
+            # Read image and encode to base64
+            images_base64 = []
+            for path in image_paths:
+                with open(path, "rb") as img_file:
+                    images_base64.append(base64.b64encode(img_file.read()).decode("utf-8"))
+                
+            analytics = insights
+            # Return both image and analytics
+            return JSONResponse(content={
+                "images": images_base64,
+                "analytics": analytics
+            })
+            #return FileResponse(temp_file.name, media_type=f"image/{request.output_format}", filename=f"dfg_model.{request.output_format}")
+
+        # BPMN
+        if request.vis_type == "bpmn": 
+            graph_path = f"temp/bpmn_graph.{request.output_format}"
+            bpmn_model = pm.discover_bpmn_inductive(log)
+            gviz = bpmn_visualizer.apply(bpmn_model)
+            with tempfile.NamedTemporaryFile(delete=False, suffix=f".{request.output_format}") as temp_file:
+                bpmn_visualizer.save(gviz, temp_file.name)
+                temp_main = temp_file.name
+            
+            # Collect additional images
+            image_paths = [temp_main] + glob.glob("imgs/output_*.png")  # e.g. temp/extra_1.png, temp/extra_2.png
+
+            # Read image and encode to base64
+            images_base64 = []
+            for path in image_paths:
+                with open(path, "rb") as img_file:
+                    images_base64.append(base64.b64encode(img_file.read()).decode("utf-8"))
+                
+            analytics = insights
+            # Return both image and analytics
+            return JSONResponse(content={
+                "images": images_base64,
+                "analytics": analytics
+            })
+            #return FileResponse(temp_file.name, media_type=f"image/request.{request.output_format}", filename=f"bpmn_model.{request.output_format}")
+        
+        # Process Tree
+        if request.vis_type == "pt": 
+            graph_path = f"temp/pt_graph.{request.output_format}"
+            process_tree = pm.discover_process_tree_inductive(log)
+            gviz = pt_visualizer.apply(process_tree)
+            with tempfile.NamedTemporaryFile(delete=False, suffix=f".{request.output_format}") as temp_file:
+                pt_visualizer.save(gviz, temp_file.name)
+                temp_main = temp_file.name
+
+            # Collect additional images
+            image_paths = [temp_main] + glob.glob("imgs/output_*.png")  # e.g. temp/extra_1.png, temp/extra_2.png
+
+            # Read image and encode to base64
+            images_base64 = []
+            for path in image_paths:
+                with open(path, "rb") as img_file:
+                    images_base64.append(base64.b64encode(img_file.read()).decode("utf-8"))
+                
+            analytics = insights
+            # Return both image and analytics
+            return JSONResponse(content={
+                "images": images_base64,
+                "analytics": analytics
+            })
+            #return FileResponse(temp_file.name, media_type=f"image/{request.output_format}", filename=f"pt_model.{request.output_format}")       
+
+   
+
+        logger.info(f"Process graph generated at {graph_path}")
+        return FileResponse(graph_path, media_type=f"image/{request.output_format}", filename=os.path.basename(graph_path))
+    
+    except Exception as e:
+        logger.error(f"An error occurred: {e}")
+        raise HTTPException(status_code=500, detail=str(e)) from e
+
+def process_invoice_csv(file_path: str) -> pd.DataFrame:
+    """Processes the invoice CSV file and returns a DataFrame."""
+    invoice = pd.read_csv(file_path, sep=';')    #, encoding='latin-1'
+    df_inv = pd.DataFrame()
+    df_inv['project_id']=invoice['project_id']
+    df_inv['activity']='rechnung erstellen'
+    invoice['invoice_date']=pd.to_datetime(invoice['invoice_date'])  
+    invoice['invoice_date'] = invoice['invoice_date'].apply(lambda x: x if x.time() != pd.Timestamp.min.time() else x.replace(hour=0, minute=0, second=0))    
+    df_inv['timestamp'] = invoice['invoice_date'].dt.strftime('%Y-%m-%d %H:%M:%S') + '+0000'
+    return df_inv
+
+def process_paid_csv(file_path: str, invoice: pd.DataFrame) -> pd.DataFrame:
+    """Processes the Paid CSV file and returns a DataFrame."""
+    paid = pd.read_csv(file_path, sep=';')     #, encoding='latin-1'
+    # Merge the tables on 'invoice_id'
+    paid = pd.merge(paid, invoice[['invoice_id', 'project_id']], on='invoice_id', how='left')
+    df_paid = pd.DataFrame()
+    
+    df_paid['project_id']=paid['project_id']
+    df_paid['activity'] = 'rechnung bezahlt'
+    paid['paid_date']=pd.to_datetime(paid['paid_date'], errors='coerce')
+    last_valid_date = None
+    for i in range(len(paid)):
+        if pd.isna(paid.loc[i, 'paid_date']):  # If the date is NaT (invalid or blank)
+            if last_valid_date is not None:
+                # Add one day to the last valid date
+                paid.loc[i, 'paid_date'] = last_valid_date + pd.Timedelta(days=1)
+            last_valid_date = paid.loc[i, 'paid_date']  # Update the last valid date
+        else:
+            # If date is valid, update the last_valid_date to current date
+            last_valid_date = paid.loc[i, 'paid_date']    
+    paid['paid_date'] = paid['paid_date'].apply(lambda x: x if x.time() != pd.Timestamp.min.time() else x.replace(hour=0, minute=0, second=0))    
+    # Step 3: Convert to the desired format '%Y-%m-%d %H:%M:%S%z'
+    # Assuming you want to add UTC timezone (or modify based on your requirement)
+    df_paid['timestamp'] = paid['paid_date'].dt.strftime('%Y-%m-%d %H:%M:%S') + '+0000'
+    return df_paid
+
+
+def process_offer_csv(file_path: str) -> pd.DataFrame:
+    """Processes the Offer CSV file and returns a DataFrame."""
+    # read in all our data
+    offer = pd.read_csv(file_path, sep=';')    #, encoding='latin-1'
+    df_offer = pd.DataFrame()
+    df_offer['project_id']=offer['project_id']
+    df_offer['activity']='angebot erstellen'
+    # Data Cleaning
+    offer.loc[offer['offer_date']=='0022-10-13', 'offer_date'] = '2023-01-13' 
+    # Feature Engineering
+    offer['offer_date']=pd.to_datetime(offer['offer_date'], errors='coerce')
+    offer['offer_date'] = offer['offer_date'].apply(lambda x: x if x.time() != pd.Timestamp.min.time() else x.replace(hour=0, minute=0, second=0))
+    df_offer['timestamp'] = offer['offer_date'].dt.strftime('%Y-%m-%d %H:%M:%S') + '+0000'
+    return df_offer
+
+def process_project_csv(file_path: str) -> pd.DataFrame:
+    """Processes the project CSV file and returns a DataFrame."""
+    project = pd.read_csv(file_path, sep=';')    #, encoding='latin-1'
+    df_project = pd.DataFrame()
+    df_project['project_id']=project['project_id']
+    df_project['activity']='projekt anlegen'
+    # Feature Engineering
+    project['project_date']=pd.to_datetime(project['project_date'])
+    project['project_date'] = project['project_date'].apply(lambda x: x if x.time() != pd.Timestamp.min.time() else x.replace(hour=0, minute=0, second=0))
+    # Step 3: Convert to the desired format '%Y-%m-%d %H:%M:%S%z'
+    # Assuming you want to add UTC timezone (or modify based on your requirement)
+    df_project['timestamp'] = project['project_date'].dt.strftime('%Y-%m-%d %H:%M:%S') + '+0000'
+    return df_project
+
+
+def process_work_csv(file_path: str) -> pd.DataFrame:
+    """Processes the Work CSV file and returns a DataFrame."""
+    # read in all our data
+    work = pd.read_csv(file_path, sep=';')     #, encoding='latin-1'
+    df_work = pd.DataFrame()
+    df_work['project_id']=work['projectid']
+    df_work['activity']='in arbeit'    
+    # Feature Engineering
+    work['datum']=pd.to_datetime(work['datum'])
+    work['datum'] = work['datum'].apply(lambda x: x if x.time() != pd.Timestamp.min.time() else x.replace(hour=0, minute=0, second=0))
+    # Step 3: Convert to the desired format '%Y-%m-%d %H:%M:%S%z'
+    # Assuming you want to add UTC timezone (or modify based on your requirement)
+    df_work['timestamp'] = work['datum'].dt.strftime('%Y-%m-%d %H:%M:%S') + '+0000'
+    return df_work
+
+def process_invoice_db(invoice: pd.DataFrame) -> pd.DataFrame:
+    """Processes the invoice table and returns a DataFrame."""
+    df_inv = pd.DataFrame()
+    df_inv['project_id'] = invoice['project_id']
+    df_inv['activity'] = 'rechnung erstellen'
+    invoice['invoice_date'] = pd.to_datetime(invoice['invoice_date'])
+    invoice['invoice_date'] = invoice['invoice_date'].apply(
+        lambda x: x if x.time() != pd.Timestamp.min.time() else x.replace(hour=0, minute=0, second=0)
+        #lambda x: x if pd.notnull(x) and x.time() != pd.Timestamp.min.time() else x.replace(hour=0, minute=0, second=0) if pd.notnull(x) else pd.Timestamp.min
+    )
+    df_inv['timestamp'] = invoice['invoice_date'].dt.strftime('%Y-%m-%d %H:%M:%S') + '+0000'
+    return df_inv
+
+
+def process_paid_db(paid: pd.DataFrame, invoice: pd.DataFrame) -> pd.DataFrame:
+    """Processes the paid table and returns a DataFrame."""
+    paid = pd.merge(paid, invoice[['invoice_id', 'project_id']], on='invoice_id', how='left')
+    df_paid = pd.DataFrame()
+    df_paid['project_id'] = paid['project_id']
+    df_paid['activity'] = 'rechnung bezahlt'
+    paid['paid_date'] = pd.to_datetime(paid['paid_date'], errors='coerce')
+    last_valid_date = None
+    for i in range(len(paid)):
+        if pd.isna(paid.loc[i, 'paid_date']):  # If the date is NaT (invalid or blank)
+            if last_valid_date is not None:
+                # Add one day to the last valid date
+                paid.loc[i, 'paid_date'] = last_valid_date + pd.Timedelta(days=1)
+            last_valid_date = paid.loc[i, 'paid_date']  # Update the last valid date
+        else:
+            # If date is valid, update the last_valid_date to current date
+            last_valid_date = paid.loc[i, 'paid_date'] 
+    paid['paid_date'] = paid['paid_date'].apply(
+        lambda x: x if x.time() != pd.Timestamp.min.time() else x.replace(hour=0, minute=0, second=0)
+        #lambda x: x if pd.notnull(x) and x.time() != pd.Timestamp.min.time() else x.replace(hour=0, minute=0, second=0) if pd.notnull(x) else pd.Timestamp.min
+    )
+    df_paid['timestamp'] = paid['paid_date'].dt.strftime('%Y-%m-%d %H:%M:%S') + '+0000'
+    return df_paid
+
+
+def process_offer_db(offer: pd.DataFrame) -> pd.DataFrame:
+    """Processes the offer table and returns a DataFrame."""
+    df_offer = pd.DataFrame()
+    df_offer['project_id'] = offer['project_id']
+    df_offer['activity'] = 'angebot erstellen'
+    # Data Cleaning
+    offer.loc[offer['offer_date']=='0022-10-13', 'offer_date'] = '2023-01-13'
+    offer['offer_date'] = pd.to_datetime(offer['offer_date'], errors='coerce')
+    offer['offer_date'] = offer['offer_date'].apply(
+        lambda x: x if x.time() != pd.Timestamp.min.time() else x.replace(hour=0, minute=0, second=0)
+        #lambda x: x if pd.notnull(x) and x.time() != pd.Timestamp.min.time() else x.replace(hour=0, minute=0, second=0) if pd.notnull(x) else pd.Timestamp.min
+    )
+    df_offer['timestamp'] = offer['offer_date'].dt.strftime('%Y-%m-%d %H:%M:%S') + '+0000'
+    return df_offer
+
+
+def process_project_db(project: pd.DataFrame) -> pd.DataFrame:
+    """Processes the project table and returns a DataFrame."""
+    df_project = pd.DataFrame()
+    df_project['project_id'] = project['project_id']
+    df_project['activity'] = 'projekt anlegen'
+    project['project_date'] = pd.to_datetime(project['project_date'])
+    project['project_date'] = project['project_date'].apply(
+        lambda x: x if x.time() != pd.Timestamp.min.time() else x.replace(hour=0, minute=0, second=0)
+        #lambda x: x if pd.notnull(x) and x.time() != pd.Timestamp.min.time() else x.replace(hour=0, minute=0, second=0) if pd.notnull(x) else pd.Timestamp.min
+    )
+    df_project['timestamp'] = project['project_date'].dt.strftime('%Y-%m-%d %H:%M:%S') + '+0000'
+    return df_project
+
+
+def process_work_db(work: pd.DataFrame) -> pd.DataFrame:
+    """Processes the work table and returns a DataFrame."""
+    df_work = pd.DataFrame()
+    df_work['project_id'] = work['projectid']
+    df_work['activity'] = 'in arbeit'
+    work['datum'] = pd.to_datetime(work['datum'])
+    work['datum'] = work['datum'].apply(
+        lambda x: x if x.time() != pd.Timestamp.min.time() else x.replace(hour=0, minute=0, second=0)
+        #lambda x: x if pd.notnull(x) and x.time() != pd.Timestamp.min.time() else x.replace(hour=0, minute=0, second=0) if pd.notnull(x) else pd.Timestamp.min
+    )
+    df_work['timestamp'] = work['datum'].dt.strftime('%Y-%m-%d %H:%M:%S') + '+0000'
+    return df_work
+
+def calculate_performance_metrics(log):
+    """Calculate performance metrics compatible with PM4Py 2.7"""
+
+    # Get activity durations (fixed approach)
+    #transition_gaps = {}
+    #pid_dict = {}
+    case_duration_dict = {}
+    activities = pm.get_event_attribute_values(log, 'concept:name')
+    #cnt = 0
+
+    print("ACT freq_",activities)
+    avg_waiting_after_activity = defaultdict(list)
+
+    rows = []
+
+    # New timestamp-based duration calculation
+    for case in log:
+        case_id = case[0]['project_id']
+        #cnt += 1
+        #print("CASSSSSSSSSSEE ID-----------", case[0]['project_id'])
+        #print("TIMESTSMPS-----------", case[0]['time:timestamp'], case[len(case) - 1]['time:timestamp'])
+        casedur = (case[len(case) - 1]['time:timestamp'] - case[0]['time:timestamp']).total_seconds() / 86400 
+        #print("Case Duration in days:", casedur)
+        case_duration_dict[str(case[0]['project_id'])] = casedur
+        for i in range(len(case) - 1):
+            src = case[i]['concept:name']
+            tgt = case[i+1]['concept:name']
+            gap = (case[i+1]['time:timestamp'] - case[i]['time:timestamp']).total_seconds() / 86400
+    
+            # Store as: (src, tgt) -> list of {case_id, gap}
+            #transition_gaps.setdefault((src, tgt), []).append({
+            #    "case_id": case_id,
+            #    "waiting_time_days": gap
+            #})
+
+            rows.append({
+                "case_id": case_id,
+                "src": src,
+                "tgt": tgt,
+                "waiting_time_days": gap
+            })
+
+            avg_waiting_after_activity[src].append(gap)
+
+
+
+            ##current_act = case[i]['concept:name']
+            ###current_pid = case[i]['project_id']
+            ##next_time = case[i+1]['time:timestamp']
+            ##current_time = case[i]['time:timestamp']
+            ##duration = (next_time - current_time).total_seconds() / 86400  # 3600 hours
+            ##
+            ##if current_act not in activity_durations:
+            ##    activity_durations[current_act] = []
+            ##activity_durations[current_act].append(duration)
+
+            #if current_act not in pid_dict:
+            #    pid_dict[current_act] = []
+            #pid_dict[current_act].append(current_pid)
+    #srt_dur = dict(sorted(case_duration_dict.items(), key=lambda item: item[1]))
+    #print("Case DURATIONS DETAIL_________", srt_dur)
+    #print("Case CNTTTTTT_________", cnt)
+    
+    # Calculate averages
+    #avg_activity_durations = {
+    #    act: statistics.mean(durs) if durs else 0
+    #    for act, durs in activity_durations.items()
+    #}
+    #print("AVG ACT Durations  ------", avg_activity_durations)
+
+    df = pd.DataFrame(rows)
+    # Save this dataframe to a csv file so that I can load it later for chromadb and other analytics
+    #df.to_csv("waiting_time_df.csv", index=False)
+    #print(df)
+
+    # Compute averages
+    #avg_waiting_after_activity = {
+    #    act: sum(times)/len(times) for act, times in avg_waiting_after_activity.items()
+    #}
+    avg_waiting_after_activity = (
+    df.groupby("src")["waiting_time_days"]
+      .mean()
+      .to_dict()
+)
+    
+    avg_duration = statistics.mean(case_duration_dict.values()) if case_duration_dict.values() else 0   # in seconds
+    #avg_duration /= 3600
+    print("AVG CASE DURATION   ------", avg_duration)
+    #print("Transition Gaps:", transition_gaps)
+    return {
+        "average_case_duration": avg_duration,              # hours
+        "waiting_times": avg_waiting_after_activity,       # hours
+        "activity_frequencies": {k: v for k, v in activities.items()},
+        "total_cases": len(log),
+        "waiting_time_df": df
+    }
+
+def find_bottlenecks_dyna(
+    df: pd.DataFrame, 
+    thresholds: dict = None, 
+    global_threshold: float = 3.0, 
+    mode: str = "static",   # "static" or "dynamic"
+    std_factor: float = 1.0 # multiplier for std in dynamic mode
+):             # Dynamic way to set the threshold
+    """
+    Find bottlenecked cases per activity.
+
+    Args:
+        df: DataFrame with columns [case_id, src, tgt, waiting_time_days]
+        thresholds: dict of {activity: threshold_days}, optional (for static mode)
+        global_threshold: default threshold if activity not in thresholds (static mode)
+        mode: "static" or "dynamic"
+        std_factor: threshold = mean + std_factor * std (dynamic mode)
+
+    Returns:
+        List[dict] with bottleneck details
+    """
+    results = []
+
+    # Precompute thresholds per activity if dynamic
+    activity_thresholds = {}
+    if mode == "dynamic":
+        stats = df.groupby("src")["waiting_time_days"].agg(["mean", "std"]).fillna(0)
+        for activity, row in stats.iterrows():
+            activity_thresholds[activity] = row["mean"] + std_factor * row["std"]
+
+    for _, row in df.iterrows():
+        activity = row["src"]
+        case_id = row["case_id"]
+        waiting = row["waiting_time_days"]
+
+        # Determine threshold
+        if mode == "dynamic":
+            th = activity_thresholds.get(activity, global_threshold)
+        else:  # static
+            th = thresholds.get(activity, global_threshold) if thresholds else global_threshold
+
+        # Check bottleneck
+        if waiting >= th:
+            results.append({
+                "case_id": case_id,
+                "activity": activity,
+                "waiting_days": round(waiting, 2),
+                "threshold": round(th, 2),
+                "tgt": row["tgt"],
+                "impact_factor": round(waiting, 2)  # could refine
+            })
+
+    return results
+
+def find_bottlenecks(df: pd.DataFrame, thresholds: dict = None, global_threshold: float = 100.0): # Logic for Project specific Bottlenecks
+    """
+    Find bottlenecked cases per activity.
+    
+    Args:
+        df: DataFrame with columns [case_id, src, tgt, waiting_time_days]
+        thresholds: dict of {activity: threshold_days}, optional
+        global_threshold: default threshold if activity not in thresholds
+    
+    Returns:
+        List[dict] with bottleneck details
+    """
+    results = []
+
+    for _, row in df.iterrows():
+        activity = row["src"]
+        case_id = row["case_id"]
+        waiting = row["waiting_time_days"]
+
+        # pick threshold
+        th = thresholds.get(activity, global_threshold) if thresholds else global_threshold
+
+        if waiting >= th:
+            results.append({
+                "case_id": case_id,
+                "activity": activity,
+                "waiting_days": round(waiting, 2),
+                "tgt": row["tgt"],   # useful for context
+                "impact_factor": round(waiting, 2),  # could refine (waiting * frequency, etc.)
+            })
+    
+    return results
+
+def find_bottlenecks_3(df: pd.DataFrame, threshold: float = 3.0): # Logic for overall Activity Bottlenecks
+    """
+    Finds bottleneck activities based on waiting time threshold.
+    
+    Args:
+        df: Flattened waiting-time DataFrame
+        threshold: min average waiting time in days for bottleneck
+    
+    Returns:
+        List[dict] with bottleneck activity details
+    """
+    results = []
+
+    grouped = (
+        df.groupby("src")["waiting_time_days"]
+          .agg(["mean", "count", "max"])
+          .reset_index()
+    )
+
+    for _, row in grouped.iterrows():
+        if row["mean"] >= threshold:  # mark as bottleneck
+            results.append({
+                "activity": row["src"],
+                "avg_waiting_days": round(row["mean"], 2),
+                "frequency": int(row["count"]),
+                "max_waiting_days": round(row["max"], 2),
+                "impact_factor": round(row["mean"] * row["count"], 2)  # simple proxy
+            })
+    
+    return results
+
+def find_bottlenecks_x(df: pd.DataFrame) -> List[Dict]: # Old Logic
+    """Identify bottlenecks using modern PM4Py"""
+    bottlenecks = []
+    avg_duration = df["average_case_duration"]
+    waiting_times = df["waiting_times"]
+    
+    if avg_duration <= 0:
+        return []
+    
+    # Find activities with duration > 1.5x average
+    for activity, waiting in waiting_times.items():
+        if waiting > avg_duration * 1.5:
+            impact = waiting / avg_duration
+            bottlenecks.append({
+                "activity": activity,
+                "duration_hours": round(waiting, 2),
+                "impact_factor": round(impact, 1),
+                "frequency": df["activity_frequencies"].get(activity, 0)
+            })
+    
+    return sorted(bottlenecks, key=lambda x: x["duration_hours"], reverse=True)[:3]
+
+def analyze_connections(heu_net) -> Dict:
+    """Analyze strong and weak connections in PM4Py 2.7"""
+    
+    transitions = []
+     
+    for node in heu_net.nodes:
+        print("NODE STRUCTURE----", heu_net.nodes[node])
+        print("NODE Origin----", node)
+        input_string=heu_net.nodes[node]
+        pattern = r'{([^}]*)}'
+
+        # Search for the pattern in the input string
+        match = re.search(pattern, str(input_string))
+        
+        if match:
+            # Extract the matched content
+            content = match.group(1)
+            
+            # Split the content by commas to get key-value pairs
+            pairs = content.split(', ')
+            print("PAIRS___", pairs)
+            # Extract the keys and convert them to a list
+            keys = [pair.split(':')[0].strip() for pair in pairs]
+            
+            # Print the resulting list
+            print("KEY STRUCTURE -----", keys)
+        else:
+            print("No match found.")
+        for target_node in keys:
+            transitions.append((node, target_node))
+    
+    connections = {
+        "strong": [],  # dependency_strength >= 0.7
+        "medium": [],  # 0.3 < dependency_strength < 0.7
+        "weak": []     # dependency_strength <= 0.3
+    }
+
+    for source_node in heu_net.nodes:
+        # Get the string representation of the node
+        node_str = str(heu_net.nodes[source_node])
+        
+        # Extract connections part
+        connections_str = node_str.split("connections:")[1].strip("{}()")
+        print("CCCCCCCCCCC", connections_str)
+        
+        # Parse each connection
+        for connection in connections_str.split(", "):
+            if not connection:  # Skip empty
+                continue
+            
+            target_node, values = connection.split(":[")
+            target_node = target_node.strip()
+            strength = float(values.split("]")[0])
+            
+            # Create connection entry
+            conn_data = {
+                "from": source_node,
+                "to": target_node,
+                "strength": round(strength, 4),
+                "label": f"{source_node} → {target_node}"
+            }
+            
+            # Categorize
+            if strength >= 0.7:
+                connections["strong"].append(conn_data)
+            elif strength <= 0.3:
+                connections["weak"].append(conn_data)
+            else:
+                connections["medium"].append(conn_data)
+    
+    # Sort each category by strength
+    for category in connections.values():
+        category.sort(key=lambda x: x["strength"], reverse=True)
+    
+    print("nectionssssss-------", connections)
+    return connections
+
+def find_loops(heu_net) -> List[Dict]:
+    """Identify loops in PM4Py 2.7 heuristics net"""
+    loops = []
+    
+    for node in heu_net.nodes:
+        input_string=heu_net.nodes[node]
+        pattern = r'{([^}]*)}'
+
+        # Search for the pattern in the input string
+        match = re.search(pattern, str(input_string))
+        
+        if match:
+            # Extract the matched content
+            content = match.group(1)
+            
+            # Split the content by commas to get key-value pairs
+            pairs = content.split(', ')
+            
+            # Extract the keys and convert them to a list
+            keys = [pair.split(':')[0].strip() for pair in pairs]
+            val = [pair.split(':')[1].strip() for pair in pairs]
+            mdict = dict(zip(keys, val))
+            if node in keys:  # Self-loop exists
+                str_strength = mdict[node]
+                strength  = float(str_strength.strip("[]"))
+                print("SELF LOOOPSSSS", strength)
+                if strength > 0.2:
+                    loops.append({
+                        "activity": node,
+                        "strength": round(strength, 4),
+                        "label": f"Repeats {round(strength*100)}%"
+                    })
+    
+    return sorted(loops, key=lambda x: x["strength"], reverse=True)
+
+def format_prompt(query_text: str, results):
+    context_text = "\n\n---\n\n".join([doc.page_content for doc, _score in results])
+    prompt_template = ChatPromptTemplate.from_template(PROMPT_TEMPLATE)
+    return prompt_template.format(context=context_text, question=query_text)
+
+

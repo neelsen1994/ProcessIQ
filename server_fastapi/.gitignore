@@ -1,0 +1,10 @@
+*__pycache__/
+*.pyc
+*.pyo
+*.log
+/chroma
+/chroma_2
+/csv_files
+/data
+/data_de
+.env.example
