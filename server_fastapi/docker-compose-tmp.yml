@@ -1,0 +1,15 @@
+services:
+  script_runner:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: script_runner_container
+    image: script_runner:latest
+    networks:
+      - my_network       # same network as your MySQL container
+    volumes:
+      - .:/app           # mount current directory
+
+networks:
+  my_network:
+    external: true
