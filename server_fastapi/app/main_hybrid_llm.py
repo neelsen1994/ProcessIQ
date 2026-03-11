@@ -363,7 +363,7 @@ B) **If the question REQUIRES DATA ANALYSIS**,
 event_log = pd.concat([df_offer, df_project, df_work, df_inv, df_paid], ignore_index=True)
 
 # --- Ollama API endpoint ---
-OLLAMA_URL = "http://ollama:11434/api/generate" # default Ollama REST API port
+OLLAMA_URL = "http://localhost:1143/api/generate" # default Ollama REST API port
 MODEL_NAME = "llama2:13b"
 
 def ask_llm(question):

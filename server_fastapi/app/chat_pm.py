@@ -15,7 +15,7 @@ import json
 
 load_dotenv()
 
-OLLAMA_URL = "http://127.0.0.1:11434/api/generate"
+OLLAMA_URL = "http://127.0.0.1:1143/api/generate"
 
 CHROMA_PATH = "chroma"
 

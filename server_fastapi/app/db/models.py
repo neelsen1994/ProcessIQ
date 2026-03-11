@@ -192,6 +192,7 @@ class PreprocessingRunRequest(BaseModel):
     db_user: Optional[str] = None
     db_password: Optional[str] = None
     run_relationship_inference: bool = True
+    relationship_mode: str = "inferred"   # "declared_only" | "inferred" | "validated"
     run_table_descriptions: bool = True
     run_recipes: bool = True
     run_bi_metadata: bool = True

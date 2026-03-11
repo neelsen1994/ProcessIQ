@@ -4,7 +4,7 @@ import json
 def generate_llm_insight(prompt: str, model: str = "mistral:latest") -> str:      #llama2:7b-chat
     print("Prompt start ----------------------:")
     try:
-        response = requests.post("http://ollama:11434/api/generate", json={
+        response = requests.post("http://localhost:1143/api/generate", json={
             "model": model,
             "prompt": prompt,
             "stream": False

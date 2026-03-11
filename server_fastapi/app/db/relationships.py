@@ -400,42 +400,72 @@ def _apply_data_validation(
 
 # ─── Public API ───────────────────────────────────────────────────────────────
 
+INFERENCE_MODES = ("declared_only", "inferred", "validated")
+
+
 def infer_relationships(
     tables: List[Dict[str, Any]],
-    validate_data: bool = False,
+    mode: str = "inferred",
     conn=None,
     min_similarity: float = 0.84,
     max_distinct: int = 20000,
     sample_rows: int = 200000,
 ) -> Dict[str, Any]:
     """
-    Run all relationship-inference techniques and return a graph payload dict.
+    Return a relationship graph for the given tables.
+
+    Mode controls how relationships are discovered:
+
+      "declared_only" — Step 1 only: use FK constraints already declared in
+                        PostgreSQL.  Fast and exact, but returns nothing if the
+                        DB has no FK constraints defined.
+
+      "inferred"      — Steps 1-3: declared FKs + name-based column matching +
+                        fuzzy/pattern matching.  Works even when the DB has zero
+                        declared constraints.  No DB queries beyond what
+                        introspection already ran.  (default)
+
+      "validated"     — Steps 1-4: everything above, then each candidate edge is
+                        confirmed by sampling actual row values and checking
+                        overlap between the child column and the parent PK.
+                        Requires ``conn`` (a live psycopg2/pg8000 connection).
+                        Slowest but highest-confidence results.
 
     Args:
         tables:         Output of schema.introspect_schema().
-        validate_data:  If True, run data-level overlap validation (needs conn).
-        conn:           psycopg2 connection for data validation.
-        min_similarity: Min fuzzy score for pattern matching.
-        max_distinct:   Max distinct values checked in validation.
-        sample_rows:    Max rows sampled for validation.
+        mode:           One of "declared_only" | "inferred" | "validated".
+        conn:           DB connection — only required for mode="validated".
+        min_similarity: Min fuzzy score for pattern matching (mode inferred/validated).
+        max_distinct:   Max distinct values sampled per edge (mode validated).
+        sample_rows:    Max rows sampled per edge (mode validated).
 
     Returns:
-        {nodes, edges, adjacency}  — same format as hybrid_relationship_graph.py
+        {nodes, edges, adjacency}
     """
+    if mode not in INFERENCE_MODES:
+        raise ValueError(f"mode must be one of {INFERENCE_MODES}, got {mode!r}")
+    if mode == "validated" and conn is None:
+        raise ValueError("mode='validated' requires a live DB connection (conn=)")
+
     tables_idx = _build_table_index(tables)
     edges: Dict[str, Dict[str, Any]] = {}
 
-    logger.info("Step 1/4: Declared FK edges...")
+    logger.info("Relationship inference mode: %s", mode)
+
+    logger.info("Step 1: Declared FK edges...")
     _add_declared_fk_edges(edges, tables_idx)
 
-    logger.info("Step 2/4: Name-based matching...")
-    _infer_name_based_edges(edges, tables_idx)
+    if mode == "declared_only":
+        logger.info("Mode=declared_only — skipping inference steps.")
+    else:
+        logger.info("Step 2: Name-based matching...")
+        _infer_name_based_edges(edges, tables_idx)
 
-    logger.info("Step 3/4: Pattern/fuzzy matching (min_similarity=%.2f)...", min_similarity)
-    _infer_pattern_edges(edges, tables_idx, min_similarity=min_similarity)
+        logger.info("Step 3: Pattern/fuzzy matching (min_similarity=%.2f)...", min_similarity)
+        _infer_pattern_edges(edges, tables_idx, min_similarity=min_similarity)
 
-    logger.info("Step 4/4: Data-level validation (enabled=%s)...", validate_data)
-    if validate_data and conn is not None:
+    if mode == "validated":
+        logger.info("Step 4: Data-level validation...")
         _apply_data_validation(
             edges,
             tables_idx,
@@ -443,6 +473,8 @@ def infer_relationships(
             max_distinct=max_distinct,
             sample_rows=sample_rows,
         )
+    else:
+        logger.info("Step 4: Data-level validation skipped (mode=%s).", mode)
 
     # Build final graph payload
     nodes = set()
