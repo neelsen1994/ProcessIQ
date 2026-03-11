@@ -50,7 +50,7 @@ try:
 except Exception:
     _HAS_FASTMCP = False
 
-OLLAMA_URL = "http://ollama:11434/api/generate"
+OLLAMA_URL = "http://localhost:1143/api/generate"
 
 # Step 1: Save uploaded files and process them
 df_inv_1 = pd.DataFrame()

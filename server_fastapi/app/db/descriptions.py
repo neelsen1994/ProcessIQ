@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import time
 from typing import Any, Dict, List, Optional
 
@@ -39,27 +40,29 @@ _OUTPUT_SCHEMA = {
 }
 
 
-def _compact_payload(t: Dict[str, Any], max_cols: int = 60) -> Dict[str, Any]:
+def _compact_payload(t: Dict[str, Any], max_cols: int = 30) -> Dict[str, Any]:
     cols_meta = t.get("columns_meta", [])[:max_cols]
     cols = [
         {
             "name": c.get("name"),
             "data_type": c.get("data_type"),
-            "udt_name": c.get("udt_name"),
             "nullable": c.get("nullable"),
-            "default": c.get("default"),
         }
         for c in cols_meta
     ]
+    # Omit sample rows for wide tables to keep prompt within context window
+    include_sample = len(t.get("columns_meta", [])) <= 40
     return {
         "schema": t.get("schema"),
         "table": t.get("table"),
         "row_count": t.get("row_count"),
         "primary_key": t.get("primary_key", []),
-        "foreign_keys": t.get("foreign_keys", []),
-        "unique_constraints": t.get("unique_constraints", []),
+        "foreign_keys": [
+            {"column": fk.get("column"), "ref_table": fk.get("ref_table"), "ref_column": fk.get("ref_column")}
+            for fk in t.get("foreign_keys", [])
+        ],
         "columns": cols,
-        "sample": t.get("sample"),
+        "sample": t.get("sample") if include_sample else None,
     }
 
 
@@ -92,31 +95,63 @@ def _ollama_generate(
     prompt: str,
     base_url: str,
     temperature: float = 0.2,
+    top_p: Optional[float] = None,
+    top_k: Optional[int] = None,
+    num_predict: Optional[int] = None,
+    seed: Optional[int] = None,
+    repeat_penalty: Optional[float] = None,
     timeout: int = 300,
 ) -> str:
     """Non-streaming Ollama generate call."""
-    url = base_url.rstrip("/") + "/api/generate"
+    options = {"temperature": temperature}
+    if top_p is not None:
+        options["top_p"] = top_p
+    if top_k is not None:
+        options["top_k"] = top_k
+    if num_predict is not None:
+        options["num_predict"] = num_predict
+    if seed is not None:
+        options["seed"] = seed
+    if repeat_penalty is not None:
+        options["repeat_penalty"] = repeat_penalty
+    
     payload = {
         "model": model,
         "prompt": prompt,
         "stream": False,
         "keep_alive": "10m",
-        "options": {"temperature": temperature},
+        "options": options,
     }
+    url = base_url.rstrip("/") + "/api/generate"
     r = requests.post(url, json=payload, timeout=timeout)
     r.raise_for_status()
     return r.json()["response"]
 
 
+def _strip_trailing_commas(s: str) -> str:
+    """Remove trailing commas before ] or } — common llama3.1 JSON quirk."""
+    return re.sub(r",\s*([}\]])", r"\1", s)
+
+
 def _parse_json_strict(s: str) -> Dict[str, Any]:
     s = s.strip()
+    # Strip markdown code fences
     if s.startswith("```"):
-        s = s.strip("`")
+        s = re.sub(r"^```[a-zA-Z]*\n?", "", s)
+        s = re.sub(r"\n?```$", "", s.rstrip())
     start = s.find("{")
     end = s.rfind("}")
     if start == -1 or end == -1 or end <= start:
         raise ValueError("No JSON object found in model output")
-    return json.loads(s[start : end + 1])
+    candidate = s[start : end + 1]
+    # First attempt: strict parse
+    try:
+        return json.loads(candidate)
+    except json.JSONDecodeError:
+        pass
+    # Second attempt: strip trailing commas
+    cleaned = _strip_trailing_commas(candidate)
+    return json.loads(cleaned)
 
 
 # ─── Public API ───────────────────────────────────────────────────────────────
@@ -127,6 +162,11 @@ def describe_tables(
     ollama_base_url: Optional[str] = None,
     sleep_between: float = 0.0,
     temperature: float = 0.2,
+    top_p: Optional[float] = None,
+    top_k: Optional[int] = None,
+    num_predict: Optional[int] = None,
+    seed: Optional[int] = None,
+    repeat_penalty: Optional[float] = None,
     timeout: int = 300,
 ) -> List[Dict[str, Any]]:
     """

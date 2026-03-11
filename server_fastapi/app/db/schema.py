@@ -64,25 +64,33 @@ def fetch_primary_key(cur, schema: str, table: str) -> List[str]:
 
 
 def fetch_foreign_keys(cur, schema: str, table: str) -> List[Dict[str, Any]]:
+    # Use pg_catalog instead of information_schema — information_schema's
+    # constraint_column_usage view does not reliably return the referenced
+    # table/column when the FK was defined without a named constraint on the
+    # referenced side (common in older or migration-generated schemas).
     cur.execute(
         """
         SELECT
-            tc.constraint_name,
-            kcu.column_name,
-            ccu.table_schema  AS foreign_table_schema,
-            ccu.table_name    AS foreign_table_name,
-            ccu.column_name   AS foreign_column_name
-        FROM information_schema.table_constraints tc
-        JOIN information_schema.key_column_usage kcu
-          ON tc.constraint_name = kcu.constraint_name
-         AND tc.table_schema    = kcu.table_schema
-        JOIN information_schema.constraint_column_usage ccu
-          ON ccu.constraint_name = tc.constraint_name
-         AND ccu.table_schema   = tc.table_schema
-        WHERE tc.constraint_type = 'FOREIGN KEY'
-          AND tc.table_schema    = %s
-          AND tc.table_name      = %s
-        ORDER BY tc.constraint_name, kcu.ordinal_position
+            con.conname                        AS constraint_name,
+            a.attname                          AS column_name,
+            nf.nspname                         AS ref_schema,
+            cf.relname                         AS ref_table,
+            af.attname                         AS ref_column
+        FROM pg_catalog.pg_constraint con
+        JOIN pg_catalog.pg_class c   ON c.oid  = con.conrelid
+        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        JOIN pg_catalog.pg_class cf  ON cf.oid  = con.confrelid
+        JOIN pg_catalog.pg_namespace nf ON nf.oid = cf.relnamespace
+        JOIN pg_catalog.pg_attribute a
+          ON a.attrelid = con.conrelid
+         AND a.attnum   = ANY(con.conkey)
+        JOIN pg_catalog.pg_attribute af
+          ON af.attrelid = con.confrelid
+         AND af.attnum   = ANY(con.confkey)
+        WHERE con.contype = 'f'
+          AND n.nspname   = %s
+          AND c.relname   = %s
+        ORDER BY con.conname
         """,
         (schema, table),
     )

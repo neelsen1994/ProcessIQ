@@ -8,6 +8,7 @@ Endpoints:
   POST /preprocessing/describe-tables
   POST /preprocessing/generate-recipes
   POST /preprocessing/generate-bi-metadata
+  POST /preprocessing/detect-perspectives
   POST /preprocessing/run-all          — run full pipeline
   GET  /preprocessing/artifacts        — list past runs
   GET  /preprocessing/artifacts/{run_id}/{filename}  — retrieve artifact
@@ -27,6 +28,7 @@ from pathlib import Path
 
 from app.db import artifacts as art
 from app.db import descriptions as desc_mod
+from app.db import perspectives as persp_mod
 from app.db import recipes as rec_mod
 from app.db import relationships as rel_mod
 from app.db import schema as schema_mod
@@ -70,7 +72,7 @@ class IntrospectRequest(_DSNMixin):
 
 class RelationshipsRequest(_DSNMixin):
     run_id: Optional[str] = None          # use a previous introspect run
-    validate_data: bool = False
+    mode: str = "inferred"                # "declared_only" | "inferred" | "validated"
     min_similarity: float = 0.84
 
 
@@ -86,6 +88,11 @@ class RecipesRequest(BaseModel):
 
 class BIMetadataRequest(BaseModel):
     run_id: Optional[str] = None
+
+
+class PerspectivesRequest(BaseModel):
+    run_id: Optional[str] = None     # uses existing introspect + descriptions artifacts
+    min_coverage: int = 3            # minimum tables a column must appear in
 
 
 # ─── Endpoints ────────────────────────────────────────────────────────────────
@@ -140,26 +147,33 @@ def introspect(req: IntrospectRequest):
 @router.post("/infer-relationships")
 def infer_relationships(req: RelationshipsRequest):
     """
-    Infer foreign-key relationships (4 techniques).
-    Uses `run_id` artifact from a previous introspect call (or runs introspect inline).
+    Infer foreign-key relationships.
+
+    mode="declared_only" — only FK constraints already in PostgreSQL.
+    mode="inferred"      — declared FKs + name-based + fuzzy matching (default).
+    mode="validated"     — all of the above + data-level overlap validation.
     """
-    # Load tables
+    if req.mode not in rel_mod.INFERENCE_MODES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"mode must be one of {rel_mod.INFERENCE_MODES}",
+        )
+
     tables = _load_or_introspect(req, "introspect.json")
 
-    # Data validation needs its own live connection
     conn = None
-    if req.validate_data:
+    if req.mode == "validated":
         try:
             conn = get_connection(**_dsn_kwargs(req))
         except Exception as exc:
             raise HTTPException(
-                status_code=400, detail=f"DB connection required for validation: {exc}"
+                status_code=400, detail=f"DB connection required for mode=validated: {exc}"
             ) from exc
 
     try:
         graph = rel_mod.infer_relationships(
             tables,
-            validate_data=req.validate_data,
+            mode=req.mode,
             conn=conn,
             min_similarity=req.min_similarity,
             max_distinct=int(os.getenv("VALIDATION_MAX_DISTINCT", "20000")),
@@ -253,6 +267,30 @@ def generate_bi_metadata(req: BIMetadataRequest):
     }
 
 
+@router.post("/detect-perspectives")
+def detect_perspectives(req: PerspectivesRequest):
+    """
+    Detect candidate process perspectives (case_id columns + activity tables).
+    Each perspective represents a different way to slice the data as an event log,
+    e.g. by project, customer, vendor, or employee.
+    """
+    tables = _load_artifact_or_raise(req.run_id, "introspect.json")
+    descriptions = _try_load_artifact(req.run_id, "descriptions.json")
+
+    perspectives = persp_mod.detect_perspectives(
+        tables, descriptions, min_coverage=req.min_coverage
+    )
+    run_id = req.run_id or art.new_run_id()
+    artifact_path = art.save_artifact(run_id, "perspectives.json", perspectives)
+
+    return {
+        "run_id": run_id,
+        "perspective_count": len(perspectives),
+        "perspectives": perspectives,
+        "artifact_path": artifact_path,
+    }
+
+
 @router.post("/run-all")
 def run_all(req: PreprocessingRunRequest):
     """
@@ -262,6 +300,7 @@ def run_all(req: PreprocessingRunRequest):
       3. describe-tables
       4. generate-recipes
       5. generate-bi-metadata
+      6. detect-perspectives
 
     All artifacts saved under the same run_id.
     """
@@ -288,8 +327,15 @@ def run_all(req: PreprocessingRunRequest):
 
         # Step 2: Relationship inference
         if req.run_relationship_inference:
-            logger.info("[%s] Step 2: Inferring relationships...", run_id)
-            graph = rel_mod.infer_relationships(tables)
+            logger.info("[%s] Step 2: Inferring relationships (mode=%s)...", run_id, req.relationship_mode)
+            rel_conn = None
+            if req.relationship_mode == "validated":
+                rel_conn = get_connection(**dsn)
+            try:
+                graph = rel_mod.infer_relationships(tables, mode=req.relationship_mode, conn=rel_conn)
+            finally:
+                if rel_conn:
+                    rel_conn.close()
             art.save_artifact(run_id, "relationships.json", graph)
             steps_completed.append("infer_relationships")
 
@@ -316,6 +362,12 @@ def run_all(req: PreprocessingRunRequest):
             bi = rec_mod.generate_bi_metadata(tables, descriptions or None)
             art.save_artifact(run_id, "bi_metadata.json", bi)
             steps_completed.append("generate_bi_metadata")
+
+        # Step 6: Process perspectives
+        logger.info("[%s] Step 6: Detecting process perspectives...", run_id)
+        perspectives = persp_mod.detect_perspectives(tables, descriptions or None)
+        art.save_artifact(run_id, "perspectives.json", perspectives)
+        steps_completed.append("detect_perspectives")
 
     except Exception as exc:
         error = str(exc)

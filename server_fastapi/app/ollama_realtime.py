@@ -18,7 +18,7 @@ payload = {
 }
 
 # Start the streamed request
-response = requests.post("http://ollama:11434/api/generate", json=payload, stream=True)
+response = requests.post("http://localhost:1143/api/generate", json=payload, stream=True)
 
 # Read each streamed line in real-time
 print("AI Response:\n")

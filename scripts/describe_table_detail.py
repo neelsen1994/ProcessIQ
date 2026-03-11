@@ -144,7 +144,7 @@ def main():
     ap.add_argument("--inspect", required=True, help="inspect JSON from your inspect script")
     ap.add_argument("--out", default="table_descriptions.json")
     ap.add_argument("--model", default=os.getenv("OLLAMA_MODEL", "llama3"))
-    ap.add_argument("--base-url", default=os.getenv("OLLAMA_URL", "http://localhost:11434"))
+    ap.add_argument("--base-url", default=os.getenv("OLLAMA_URL", "http://localhost:1143"))
     ap.add_argument("--limit", type=int, default=0, help="limit number of tables (0 = all)")
     ap.add_argument("--sleep", type=float, default=0.0, help="sleep seconds between calls")
     args = ap.parse_args()
