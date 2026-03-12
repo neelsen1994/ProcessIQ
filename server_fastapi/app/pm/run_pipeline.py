@@ -1,15 +1,47 @@
 """
-Event log assembly for process mining.
+Full process mining pipeline: DB → event log → process graphs.
 
-Given a chosen perspective (case_id_column + activity_tables from perspectives.json),
-queries the live DB, unions all events into a single DataFrame, and optionally
-discovers a heuristics net with pm4py.
+This is the entry point for a complete run against the live database.
+It does three things in sequence:
 
-Usage (standalone):
-    conda run -n fastapi python -m app.pm.build_eventlog \
-        --artifacts /path/to/run_id \
-        --perspective ExterneNr \
-        --dsn "host=... port=... dbname=... user=... password=..."
+  1. BUILD event log  — queries the DB for a chosen perspective
+                        (case_id_column + activity_tables from perspectives.json),
+                        unions all timestamp columns into a standard
+                        case/activity/timestamp DataFrame, and saves it to
+                        event_log.csv.gz for offline reuse.
+
+  2. DISCOVER graphs  — runs pm4py's heuristics miner on the event log and
+                        saves heuristics_net.png + heuristics_net_stats.json.
+
+  3. CACHE output     — writes everything under --output so tune_process_map.py
+                        can iterate on graph parameters without re-querying the DB.
+
+Run this script once per perspective.  Afterwards use tune_process_map.py to
+experiment with graph parameters without touching the database.
+
+Usage
+-----
+# Minimal (uses env vars for DB credentials):
+    conda run -n fastapi python -m app.pm.run_pipeline \\
+        --artifacts /path/to/run_id \\
+        --perspective projektnr \\
+        --output /path/to/run_id/projektnr
+
+# All perspectives in a loop:
+    for P in projektnr rgnr adnr; do
+        conda run -n fastapi python -m app.pm.run_pipeline \\
+            --artifacts /path/to/run_id \\
+            --perspective $P \\
+            --output /path/to/run_id/$P
+    done
+
+Parameters
+----------
+--artifacts   Directory containing perspectives.json (produced by the DB scan step).
+--perspective case_id_column value from perspectives.json, e.g. projektnr, rgnr, adnr.
+--output      Directory where PNG, stats JSON, and event_log.csv.gz are written.
+--max-cases   Cap on number of cases loaded (default 5000, increase for full analysis).
+--host/--port/--dbname/--user/--password  DB credentials (default: env vars or hardcoded dev values).
 """
 from __future__ import annotations
 
@@ -380,7 +412,11 @@ if __name__ == "__main__":
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")
 
-    parser = argparse.ArgumentParser(description="Build event log + heuristics net")
+    parser = argparse.ArgumentParser(
+        description="Full pipeline: DB → event log → heuristics net (run once per perspective).",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=__doc__,
+    )
     parser.add_argument("--artifacts", required=True, help="Path to run artifact dir")
     parser.add_argument("--perspective", default="ExterneNr", help="case_id_column to use")
     parser.add_argument("--output",   default=".", help="Output directory for PNG + stats")
@@ -428,6 +464,12 @@ if __name__ == "__main__":
     print(f"\n  Activity breakdown:")
     for act, cnt in log_df["concept:name"].value_counts().items():
         print(f"    {cnt:6d}  {act}")
+
+    # Cache event log as CSV so tune_process_map.py can reload without DB
+    csv_path = os.path.join(args.output, "event_log.csv.gz")
+    os.makedirs(args.output, exist_ok=True)
+    log_df.to_csv(csv_path, index=False)
+    print(f"Event log cached : {csv_path}")
 
     print(f"\nDiscovering heuristics net ...")
     png_path = discover_heuristics_net(log_df, output_dir=args.output)
