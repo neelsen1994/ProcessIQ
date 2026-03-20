@@ -50,7 +50,8 @@ try:
 except Exception:
     _HAS_FASTMCP = False
 
-OLLAMA_URL = "http://localhost:1143/api/generate"
+_OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://localhost:1143")
+OLLAMA_URL = f"{_OLLAMA_HOST.rstrip('/')}/api/generate"
 
 # Step 1: Save uploaded files and process them
 df_inv_1 = pd.DataFrame()
@@ -61,17 +62,22 @@ df_offer_1 = pd.DataFrame()
 df_work_1 = pd.DataFrame()
 for file in ['modul_invoice_important.csv', 'modul_invoice_paid_important.csv', 'modul_kostenkontrolle_buchungen_important.csv', 'modul_offer_important.csv', 'modul_project_important.csv']:
     file_path = f"static/{file}"
-    if file == "modul_invoice_important.csv":
-        df_inv_1 = pd.read_csv(file_path, sep=';') #process_invoice_csv(file_path)
-        #invoice_1 = pd.read_csv(file_path, sep=';')
-    elif file == "modul_invoice_paid_important.csv":
-        df_paid_1 = pd.read_csv(file_path, sep=';') #process_paid_csv(file_path, invoice)
-    elif file == "modul_project_important.csv":
-        df_project_1 = pd.read_csv(file_path, sep=';') #process_project_csv(file_path)                
-    elif file == "modul_offer_important.csv":
-        df_offer_1 = pd.read_csv(file_path, sep=';') #process_offer_csv(file_path)  
-    elif file == "modul_kostenkontrolle_buchungen_important.csv":
-        df_work_1 = pd.read_csv(file_path, sep=';') #process_work_csv(file_path)
+    try:
+        if file == "modul_invoice_important.csv":
+            df_inv_1 = pd.read_csv(file_path, sep=';') #process_invoice_csv(file_path)
+            #invoice_1 = pd.read_csv(file_path, sep=';')
+        elif file == "modul_invoice_paid_important.csv":
+            df_paid_1 = pd.read_csv(file_path, sep=';') #process_paid_csv(file_path, invoice)
+        elif file == "modul_project_important.csv":
+            df_project_1 = pd.read_csv(file_path, sep=';') #process_project_csv(file_path)
+        elif file == "modul_offer_important.csv":
+            df_offer_1 = pd.read_csv(file_path, sep=';') #process_offer_csv(file_path)
+        elif file == "modul_kostenkontrolle_buchungen_important.csv":
+            df_work_1 = pd.read_csv(file_path, sep=';') #process_work_csv(file_path)
+    except FileNotFoundError:
+        logger.warning(f"Static CSV not found: {file_path} — legacy DataFrame will be empty")
+    except Exception as _csv_err:
+        logger.warning(f"Failed to load {file_path}: {_csv_err}")
 
 def describe_df(name, df):
     desc = f"{name} (rows={len(df)}):\n"
@@ -368,15 +374,21 @@ Beantworten Sie die Frage ausschließlich anhand des folgenden Kontextes:
 Beantworten Sie die Frage auf Deutsch anhand des obigen Kontextes: {question}
 """
 
-# Load DB + Embeddings once at startup
-embedding_function = get_embedding_function("huggingface") #OpenAIEmbeddings()
-db = Chroma(
-    collection_name=COLLECTION_NAME,
-    persist_directory=CHROMA_PATH,
-    embedding_function=embedding_function,
-)
-client = PersistentClient(path="./chroma_2")
-print("Available collections:", client.list_collections())
+# Load DB + Embeddings once at startup (optional — /chat RAG context degrades gracefully if missing)
+try:
+    embedding_function = get_embedding_function("huggingface") #OpenAIEmbeddings()
+    db = Chroma(
+        collection_name=COLLECTION_NAME,
+        persist_directory=CHROMA_PATH,
+        embedding_function=embedding_function,
+    )
+    client = PersistentClient(path="./chroma_2")
+    logger.info(f"RAG/Chroma initialized. Collections: {client.list_collections()}")
+except Exception as _rag_err:
+    embedding_function = None
+    db = None
+    client = None
+    logger.warning(f"RAG/Chroma initialization failed — /chat RAG context unavailable: {_rag_err}")
 
 # Loguru basic configuration
 logger.add("logs/debug.log", rotation="1 MB", retention="7 days", level="DEBUG")
@@ -386,6 +398,9 @@ logger.info("Logging is configured!")
 # Ensure the static directory exists for storing generated graphs
 os.makedirs("static", exist_ok=True)
 os.makedirs("temp", exist_ok=True)
+os.makedirs("imgs", exist_ok=True)
+
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "gpt-oss:120b")
 
 ######################################### LLM model initialization #######################################################
 ### This can be moved into a separate utility module or cache the model at app startup for performance.
@@ -413,22 +428,30 @@ os.makedirs("temp", exist_ok=True)
 #generator = pipeline("text-generation", model=model, tokenizer=tokenizer)
 
 
-######################################### MYSQL #######################################################
-# Database connection details
+######################################### MYSQL (LEGACY — PostgreSQL is the active DB) #######################################################
+# These credentials and connection are kept for backward compatibility with /pm-db-visualization/ (MySQL mode).
+# The active backend uses PostgreSQL via app.db.connection.
 host = "mysql_server"
 user = "root"
 password = "YourPassword"
 database = "procmine"
 
-# Connect to MySQL server and select the database
-conn = mysql.connector.connect(
-    host=host,
-    user=user,
-    password=password,
-    database=database
-)
+try:
+    conn = mysql.connector.connect(
+        host=host,
+        user=user,
+        password=password,
+        database=database
+    )
+    logger.info("MySQL connection established (legacy mode)")
+except Exception as _mysql_err:
+    conn = None
+    logger.warning(f"MySQL unavailable — legacy /pm-db-visualization/ endpoint will return 503: {_mysql_err}")
 
 def get_connection():
+    if conn is None:
+        logger.error("MySQL connection unavailable (legacy mode disabled at startup)")
+        return None
     try:
         conn.ping(reconnect=True, attempts=3, delay=2)
         return conn
@@ -816,7 +839,7 @@ async def chat(request: Request):
     body = await request.json()
     query_text = body.get("question")
 
-    rag_results = db.similarity_search_with_score(query=query_text, k=10)
+    rag_results = db.similarity_search_with_score(query=query_text, k=10) if db is not None else []
     logger.info(f"SYSTEM Prompt: {SYSTEM_PROMPT}\n\n")
     #print("SCHEMA", schema_text)
     logger.info(f"RAG Context: {rag_results}\n\n")
@@ -828,8 +851,9 @@ async def chat(request: Request):
     )
     logger.info(f"Final PROMPT: {prompt}\n\n")
     #print("Final Prompt:", prompt)
-    response = ollama.chat(
-        model="gpt-oss:120b",
+    response = await asyncio.to_thread(
+        ollama.chat,
+        model=OLLAMA_MODEL,
         messages=[
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": prompt}
@@ -922,7 +946,7 @@ async def chat(request: Request):
         async def event_generator():
             try:
                 # Get RAG results
-                results = db.similarity_search_with_score(query=query_text, k=3)
+                results = db.similarity_search_with_score(query=query_text, k=3) if db is not None else []
                 schema_dict = {
                     "df_inv": list(df_inv_1.dtypes.apply(lambda x: str(x)).to_dict().items()),
                     "df_paid": list(df_paid_1.dtypes.apply(lambda x: str(x)).to_dict().items()),
@@ -1047,7 +1071,7 @@ async def generate(request: Request):
     prompt = body.get("prompt", "")
 
     payload = {
-        "model": "gpt-oss:20b",
+        "model": OLLAMA_MODEL,
         "prompt": prompt,
         "stream": True
     }
