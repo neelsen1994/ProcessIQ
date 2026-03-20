@@ -163,8 +163,25 @@ DB: PostgreSQL 16.11 at `141.79.71.206:5433/kotyza` (ERP database, German table 
 - Key tables for PM: `zeiterfassung` (time tracking), `kd` (customers), `rgausgang` (invoices), `Personal`
 - PM model in `main.py` uses `offer→project→work→invoice→paid` flow from CSV files
 
+### M5: Docker + Startup fixes (2026-03-20)
+- Fixed `OLLAMA_URL` to read from `OLLAMA_HOST` env var (was hardcoded `localhost:1143`)
+- Added `OLLAMA_MODEL` env var; fixed `/generate` model name (`gpt-oss:20b` → env-driven)
+- Fixed `/chat` blocking call: wrapped `ollama.chat()` in `asyncio.to_thread()`
+- Created `.env` / `.env.example`; updated `docker-compose.yml` with `env_file: .env`
+- Fixed `.gitignore` to track `.env.example`, ignore `.env`
+- `imgs/` dir created at startup (was missing, glob was silently returning [])
+
+### M6: Frontend wired to /chat/v2 with structured rendering (2026-03-20)
+- `ChatbotBox.jsx` rewritten: calls `/chat/v2` (JSON POST, no SSE stream)
+- `StructuredContent` component renders: markdown (marked.js), MUI Table, Plotly charts
+- `vizSpecToPlotly()` converts `{type,x,y,series,data}` spec → Plotly traces
+- Fixed `chat_v2.py` bug: `ollama.chat(host=...)` invalid kwarg → now uses `ollama.Client(host=...)`
+- Removed 3 dead handler functions from ChatbotBox
+- Build tested: ✅ `vite build` passes (Node v22 via VS Code server)
+- `/chat/v2` smoke tested: returns valid `{type,content,visualization_spec}` JSON
+
 ## Next steps (not yet implemented)
-- Remaining: wire descriptions artifact into RAG (replace/augment Chroma with DB descriptions)
+- Wire descriptions artifact into RAG (replace/augment Chroma with DB descriptions)
 - Add `/preprocessing/run-all` with `run_table_descriptions=true` end-to-end test
-- Add relationship data-level validation endpoint test
-- Frontend: consume `/chat/v2` structured responses and render viz specs
+- Render additional PM analytics charts (waiting time, throughput histograms) in `imgs/` slot
+- Frontend: add `/chat/v2/context` debug panel to show what DB context LLM receives
