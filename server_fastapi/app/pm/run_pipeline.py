@@ -63,11 +63,21 @@ _EXCLUDE_ACTIVITY_PREFIXES = (
     "Wartungvon",
     "Wartungbis",
     "Maxbis",
+    "Modiat",       # DB last-modified timestamp — not a business event
+    "Gewaehrfaellig",  # Warranty due date — rarely actionable in process view
+    "Geplant",      # Scheduled-date variants (Geplant, Geplant1 … Geplant5)
 )
 
 
 def _is_noise(activity: str) -> bool:
     return any(activity.startswith(p) for p in _EXCLUDE_ACTIVITY_PREFIXES)
+
+
+# ─── German → English activity label translations ─────────────────────────────
+_ACTIVITY_RENAME: dict[str, str] = {
+    "Ausfuehrung": "Work Performed",
+    "Faellig":     "Invoice Due",
+}
 
 
 # ─── SQL quoting ──────────────────────────────────────────────────────────────
@@ -108,10 +118,15 @@ def build_event_log(
     cur = conn.cursor()
 
     # Build unified list: (schema, table, case_id_col_in_table, events)
+    # Each activity_table may carry its own "case_id_column" (the exact column name
+    # in that table) when the perspective scanner grouped variants like Projektnr /
+    # projektnummer / projekt under one normalised key.  Fall back to the
+    # perspective-level case_col when the field is absent (old perspectives.json).
     table_specs = []
     for at in perspective["activity_tables"]:
         schema, table = at["table"].split(".", 1)
-        table_specs.append((schema, table, case_col, at["events"]))
+        id_col = at.get("case_id_column") or case_col
+        table_specs.append((schema, table, id_col, at["events"]))
     for at in (extra_tables or []):
         schema, table = at["table"].split(".", 1)
         alias_col = at.get("case_id_column", case_col)
@@ -124,6 +139,7 @@ def build_event_log(
 
             if _is_noise(activity):
                 continue
+            activity = _ACTIVITY_RENAME.get(activity, activity)
 
             sql = f"""
                 SELECT
@@ -285,6 +301,7 @@ def discover_process_map(
     top_n_edges: int = 5,
     min_edge_pct_of_source: float = 0.10,
     min_edge_count: int = 0,
+    pct_view: bool = False,
 ) -> str:
     """
     Build a clean, filtered Directly-Follows Graph (DFG) process map:
@@ -359,34 +376,117 @@ def discover_process_map(
     # Only pass counts for kept activities — prevents pm4py rendering orphan nodes
     activity_counts_filtered = {a: c for a, c in activity_counts.items() if a in kept_activities}
 
-    # Visualize with frequency (edge thickness ∝ count)
+    # Percentage view: for each edge (a→b), count how many DISTINCT cases include that
+    # transition at least once, then express as % of total cases.  This gives real 0-100
+    # percentages — e.g. "42" means 42% of cases go through this edge at some point.
+    # (Simply dividing total-transition-counts by n_cases is wrong because one case can
+    # repeat the same transition many times, producing values > 100%.)
+    dfg_render = dfg_filtered
+    acts_render = activity_counts_filtered
+    start_render = start_filtered
+    end_render   = end_filtered
+    if pct_view:
+        # Build per-case edge sets from the filtered log
+        from collections import defaultdict
+        case_edge_sets: dict = defaultdict(set)
+        case_act_sets:  dict = defaultdict(set)
+        case_start_acts: dict = {}
+        case_end_acts:   dict = {}
+
+        for case_id, grp in log_filtered.groupby("case:concept:name"):
+            acts_seq = grp.sort_values("time:timestamp")["concept:name"].tolist()
+            case_act_sets[case_id].update(acts_seq)
+            for a, b in zip(acts_seq[:-1], acts_seq[1:]):
+                if a != b:
+                    case_edge_sets[case_id].add((a, b))
+            if acts_seq:
+                case_start_acts[case_id] = acts_seq[0]
+                case_end_acts[case_id]   = acts_seq[-1]
+
+        # Count distinct cases that include each edge / activity
+        edge_case_counts: dict = defaultdict(int)
+        for edges in case_edge_sets.values():
+            for e in edges:
+                edge_case_counts[e] += 1
+
+        act_case_counts: dict = defaultdict(int)
+        for acts in case_act_sets.values():
+            for a in acts:
+                act_case_counts[a] += 1
+
+        start_case_counts: dict = defaultdict(int)
+        for a in case_start_acts.values():
+            start_case_counts[a] += 1
+
+        end_case_counts: dict = defaultdict(int)
+        for a in case_end_acts.values():
+            end_case_counts[a] += 1
+
+        # Convert to integer percentages (0-100); keep edge structure from dfg_filtered
+        dfg_render   = {k: max(1, round(edge_case_counts.get(k, 0) * 100 / n_cases))
+                        for k in dfg_filtered}
+        acts_render  = {a: max(1, round(act_case_counts.get(a, 0) * 100 / n_cases))
+                        for a in activity_counts_filtered}
+        start_render = {a: max(1, round(start_case_counts.get(a, 0) * 100 / n_cases))
+                        for a in start_filtered}
+        end_render   = {a: max(1, round(end_case_counts.get(a, 0) * 100 / n_cases))
+                        for a in end_filtered}
+
+    # Visualize with frequency (edge thickness ∝ count; labels show % when pct_view=True)
     gviz = dfg_vis.apply(
-        dfg_filtered,
+        dfg_render,
         log=event_log,
         variant=dfg_vis.Variants.FREQUENCY,
-        activities_count=activity_counts_filtered,
+        activities_count=acts_render,
         parameters={
-            Parameters.START_ACTIVITIES: start_filtered,
-            Parameters.END_ACTIVITIES:   end_filtered,
+            Parameters.START_ACTIVITIES: start_render,
+            Parameters.END_ACTIVITIES:   end_render,
             "format": "png",
             "bgcolor": "white",
         },
     )
 
-    png_path = os.path.join(output_dir, "process_map.png")
+    png_suffix = "_pct.png" if pct_view else ".png"
+    png_path = os.path.join(output_dir, "process_map" + png_suffix)
     dfg_vis.save(gviz, png_path)
 
-    # Stats
+    # Stats — always include both raw counts and case-level percentages
     case_lengths = log_df.groupby("case:concept:name").size()
+
+    # Compute case-level edge percentages for stats (reuse edge_case_counts if pct_view
+    # already computed it; otherwise compute fresh from log_filtered)
+    if not pct_view:
+        from collections import defaultdict as _dd
+        _edge_case: dict = _dd(int)
+        for _cid, _grp in log_filtered.groupby("case:concept:name"):
+            _seq = _grp.sort_values("time:timestamp")["concept:name"].tolist()
+            for _e in set(zip(_seq[:-1], _seq[1:])):
+                if _e[0] != _e[1]:
+                    _edge_case[_e] += 1
+        edge_case_counts = _edge_case  # type: ignore[assignment]
+
+    if pct_view:
+        logger.info(
+            "Pct-view edge labels (case %%): %s",
+            {f"{s}→{t}": v for (s, t), v in
+             sorted(dfg_render.items(), key=lambda x: x[1], reverse=True)[:5]},
+        )
+
     stats = {
         "total_events":        int(len(log_df)),
         "total_cases":         int(log_df["case:concept:name"].nunique()),
+        "pct_view":            pct_view,
         "activities_kept":     sorted(kept_activities),
         "activities_dropped":  sorted(set(activity_counts) - kept_activities),
         "edges_before_filter": len(dfg),
         "edges_after_filter":  len(dfg_filtered),
         "top_transitions": [
-            {"from": s, "to": t, "count": int(c)}
+            {
+                "from": s, "to": t,
+                "count": int(c),
+                "cases_with_edge": int(edge_case_counts.get((s, t), 0)),
+                "pct_of_cases": round(edge_case_counts.get((s, t), 0) * 100 / n_cases, 1),
+            }
             for (s, t), c in sorted(dfg_filtered.items(), key=lambda x: x[1], reverse=True)[:20]
         ],
         "case_length_stats": {
@@ -397,7 +497,8 @@ def discover_process_map(
         },
     }
 
-    stats_path = os.path.join(output_dir, "process_map_stats.json")
+    stats_suffix = "_pct_stats.json" if pct_view else "_stats.json"
+    stats_path = os.path.join(output_dir, "process_map" + stats_suffix)
     with open(stats_path, "w") as f:
         json.dump(stats, f, indent=2)
 

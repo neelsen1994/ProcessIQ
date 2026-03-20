@@ -18,7 +18,7 @@ load_dotenv()
 
 logger = logging.getLogger(__name__)
 
-OLLAMA_HOST_DEFAULT = os.getenv("OLLAMA_HOST", "http://localhost:11434")
+OLLAMA_HOST_DEFAULT = os.getenv("OLLAMA_HOST", "http://localhost:1143")
 OLLAMA_MODEL_DEFAULT = os.getenv("OLLAMA_MODEL", "gpt-oss:20b")
 
 # ─── Prompt construction ──────────────────────────────────────────────────────

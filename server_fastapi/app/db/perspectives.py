@@ -26,6 +26,26 @@ from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
+# ID suffixes stripped when normalising column names for grouping
+_NORM_SUFFIXES = ("nummer", "number", "num", "nr", "_id", "id", "_no", "no")
+
+
+def _normalize_col(name: str) -> str:
+    """
+    Normalise a column name for case-insensitive, suffix-tolerant grouping.
+
+    Examples that all map to "projekt":
+        projektnr, Projektnr, PROJEKTNR → projekt
+        projektnummer                   → projekt
+        projekt                         → projekt
+    """
+    s = name.lower().strip()
+    for suf in _NORM_SUFFIXES:
+        if s.endswith(suf) and len(s) > len(suf):
+            s = s[: -len(suf)]
+            break
+    return s.rstrip("_")
+
 # ─── Heuristics ───────────────────────────────────────────────────────────────
 
 # Column names that are strong case-ID candidates.
@@ -42,8 +62,9 @@ _CASE_ID_PATTERNS = re.compile(
     r"lfd|extern|nummer)"
     r".*(nr|id|_id|num|number|no)$"
     r"|"
-    # Bare abbreviations: any token that IS just Xnr or Xid (2-12 chars total)
-    r"^[a-z]{2,10}(nr|id)$"
+    # Bare abbreviations: Xnr, Xid, or Xnummer (1-8 char prefix)
+    # Catches e.g. rnummer (invoice ref), bnummer, gnummer, sfid, kinchiid
+    r"^[a-z]{1,8}(nr|id|nummer)$"
     r")",
     re.I,
 )
@@ -82,6 +103,7 @@ _PERSPECTIVE_LABEL_MAP = [
     (re.compile(r"liefer|vendor|supplier",    re.I), "vendor",     "Vendor / Supplier Process"),
     (re.compile(r"mitarbeiter|employee|personal", re.I), "employee","Employee Process"),
     (re.compile(r"rechnung|invoice",          re.I), "invoice",    "Invoice Process"),
+    (re.compile(r"^rnummer$",                 re.I), "invoice",    "Invoice / Reference Number Process"),
     (re.compile(r"bestellung|purchase",       re.I), "purchase",   "Purchase Process"),
     (re.compile(r"mandant",                   re.I), "client",     "Client / Mandant Process"),
     (re.compile(r"filial",                    re.I), "branch",     "Branch / Filiale Process"),
@@ -121,34 +143,191 @@ def _perspective_meta(col_name: str) -> tuple[str, str]:
     return col_name.rstrip("_idnr").lower() or "unknown", f"{col_name} Process"
 
 
+# ─── Shared helper: build event list from timestamp columns ───────────────────
+
+def _build_activity_table_entry(
+    full_table: str,
+    actual_col: str,
+    ts_cols: List[str],
+    desc_map: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Build a single activity_tables entry with LLM-enriched event labels."""
+    desc = desc_map.get(full_table, {})
+    llm_events = desc.get("suggested_activity_events") or []
+    llm_ts_map = {
+        ev["timestamp_column"]: ev["activity_name"]
+        for ev in llm_events
+        if ev.get("timestamp_column") and ev.get("activity_name")
+    }
+    events = []
+    for ts_col in ts_cols:
+        label = llm_ts_map.get(ts_col) or _activity_label(ts_col, full_table)
+        events.append({
+            "activity": label,
+            "timestamp_column": ts_col,
+            "source": "llm" if ts_col in llm_ts_map else "heuristic",
+        })
+    return {
+        "table": full_table,
+        "case_id_column": actual_col,
+        "timestamp_columns": ts_cols,
+        "events": events,
+    }
+
+
+# ─── FK-based perspective detection ───────────────────────────────────────────
+
+def _detect_fk_perspectives(
+    tables: List[Dict[str, Any]],
+    desc_map: Dict[str, Any],
+    relationships: Dict[str, Any],
+    min_child_tables: int = 2,
+) -> List[Dict[str, Any]]:
+    """
+    Derive perspectives from declared FK constraints.
+
+    Algorithm
+    ---------
+    1. Build reverse FK index: for each (anchor_table, pk_col) pair, collect
+       all child tables that reference it via declared FK.
+    2. For each anchor + pk_col that matches an ID pattern, child tables with
+       timestamp columns become activity tables.
+    3. case_id_column in each activity table is resolved as:
+         a. Use case_col directly if the child table has that column (most
+            reliable — ERP schemas typically share column names across FK).
+         b. Fall back to the FK from_column only if case_col is absent.
+       NOTE: relationships.py may generate cross-product edges for composite
+       FKs (from_column is unreliable when multiple cols share a constraint).
+       Strategy (a) avoids that issue entirely.
+    4. A perspective is emitted only when at least min_child_tables activity
+       tables are found.
+    """
+    # Build table metadata: full_name → {pk, col_names, ts_cols}
+    table_meta: Dict[str, Dict] = {}
+    for t in tables:
+        full = f"{t['schema']}.{t['table']}"
+        pk_set = set(t.get("primary_key") or [])
+        cols_meta = t.get("columns_meta") or []
+        col_names = {c["name"] for c in cols_meta}
+        ts_cols = [c["name"] for c in cols_meta if _is_timestamp_col(c)]
+        table_meta[full] = {"pk": pk_set, "col_names": col_names, "ts_cols": ts_cols}
+
+    # Reverse FK index: (to_table, to_column) → set of from_tables
+    # We only need to know WHICH child tables reference each anchor column,
+    # not the exact from_column (which is unreliable for composite FKs).
+    fk_children: Dict[tuple, set] = defaultdict(set)
+    for edge in relationships.get("edges", []):
+        if edge.get("type") != "declared_fk":
+            continue
+        fk_children[(edge["to_table"], edge["to_column"])].add(edge["from_table"])
+
+    candidates: List[Dict[str, Any]] = []
+
+    # Group FK-referenced columns by anchor table
+    anchor_cols: Dict[str, List[str]] = defaultdict(list)
+    for (to_table, to_col) in fk_children:
+        anchor_cols[to_table].append(to_col)
+
+    for anchor_table, pk_cols in anchor_cols.items():
+        if anchor_table not in table_meta:
+            continue
+        anchor_pk = table_meta[anchor_table]["pk"]
+
+        for case_col in pk_cols:
+            if case_col not in anchor_pk:
+                continue
+            if not _CASE_ID_PATTERNS.search(case_col):
+                continue
+
+            child_tables = fk_children[(anchor_table, case_col)]
+            activity_tables: List[Dict[str, Any]] = []
+
+            for child_table in child_tables:
+                meta = table_meta.get(child_table)
+                if not meta or not meta["ts_cols"]:
+                    continue
+
+                # Resolve the case_id_column in this child table.
+                # Prefer the same column name (reliable), fall back to first
+                # declared FK from_column (unreliable for composite FKs).
+                if case_col in meta["col_names"]:
+                    actual_col = case_col
+                else:
+                    # Find the from_column for this specific child → anchor edge
+                    fallback = next(
+                        (e["from_column"] for e in relationships.get("edges", [])
+                         if e.get("type") == "declared_fk"
+                         and e["to_table"] == anchor_table
+                         and e["to_column"] == case_col
+                         and e["from_table"] == child_table),
+                        None,
+                    )
+                    if fallback is None:
+                        continue
+                    actual_col = fallback
+
+                activity_tables.append(
+                    _build_activity_table_entry(
+                        child_table, actual_col, meta["ts_cols"], desc_map
+                    )
+                )
+
+            if len(activity_tables) < min_child_tables:
+                continue
+
+            perspective_id, label = _perspective_meta(case_col)
+            n_children = len(child_tables)
+
+            candidates.append({
+                "perspective_id": f"fk_{perspective_id}",
+                "label": label,
+                "case_id_column": case_col,
+                "anchor_table": anchor_table,
+                "coverage": n_children + 1,
+                "activity_table_count": len(activity_tables),
+                "activity_tables": activity_tables,
+                "confidence": 0.95,
+                "notes": [
+                    f"FK-based: {n_children} tables have declared FK → {anchor_table}.{case_col}",
+                    "Derived from declared FK constraints — high confidence",
+                ],
+                "_detection_method": "fk",
+            })
+
+    return candidates
+
+
 # ─── Public API ───────────────────────────────────────────────────────────────
 
 def detect_perspectives(
     tables: List[Dict[str, Any]],
     descriptions: Optional[List[Dict[str, Any]]] = None,
     min_coverage: int = _MIN_COVERAGE,
+    relationships: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
     """
     Detect candidate process perspectives from the introspected schema.
 
     Args:
-        tables:       Output of schema.introspect_schema().
-        descriptions: Optional LLM table descriptions to enrich activity labels.
-        min_coverage: Minimum number of tables a column must appear in.
+        tables:        Output of schema.introspect_schema().
+        descriptions:  Optional LLM table descriptions to enrich activity labels.
+        min_coverage:  Minimum number of tables a column must appear in
+                       (column-name strategy only).
+        relationships: Optional output of relationships.infer_relationships()
+                       (mode='declared_only' recommended).  When provided,
+                       FK-based detection runs first and overrides column-name
+                       detection for the same case_id_column.  FK-based
+                       perspectives are more accurate because they follow
+                       actual DB constraints rather than name similarity.
 
     Returns:
-        List of perspective dicts, sorted by coverage (descending):
+        List of perspective dicts sorted by activity_table_count desc:
         {
           perspective_id, label, case_id_column,
-          anchor_table,       # table where column is PK (master entity)
-          coverage,           # number of tables containing this column
-          activity_tables: [
-            {
-              table, timestamp_columns,
-              events: [{activity, timestamp_column}]
-            }
-          ],
-          confidence, notes
+          anchor_table, coverage, activity_table_count,
+          activity_tables: [{table, case_id_column, timestamp_columns,
+                             events: [{activity, timestamp_column, source}]}],
+          confidence, notes, _detection_method ('fk' | 'column')
         }
     """
     desc_map: Dict[str, Dict[str, Any]] = {}
@@ -158,7 +337,7 @@ def detect_perspectives(
             if key:
                 desc_map[key] = d
 
-    # Index: col_name → list of (full_table_name, is_pk, has_timestamps, ts_cols)
+    # ── Column-name based detection ────────────────────────────────────────────
     col_index: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
 
     for t in tables:
@@ -167,73 +346,54 @@ def detect_perspectives(
         full = f"{schema}.{table}"
         pk_set = set(t.get("primary_key") or [])
         cols_meta = t.get("columns_meta") or []
-
         col_names = {c["name"] for c in cols_meta}
         ts_cols = [c["name"] for c in cols_meta if _is_timestamp_col(c)]
 
         for col in col_names:
-            col_index[col].append({
+            norm = _normalize_col(col)
+            col_index[norm].append({
                 "full_table": full,
+                "actual_col": col,
                 "is_pk": col in pk_set,
                 "ts_cols": ts_cols,
                 "has_timestamps": len(ts_cols) > 0,
             })
 
-    # Score candidate case-ID columns
-    candidates: List[Dict[str, Any]] = []
+    column_candidates: List[Dict[str, Any]] = []
 
     for col_name, entries in col_index.items():
-        # Must match a known ID pattern
-        if not _CASE_ID_PATTERNS.search(col_name):
+        actual_names = [e["actual_col"] for e in entries]
+        if not any(_CASE_ID_PATTERNS.search(n) for n in actual_names):
             continue
 
         coverage = len(entries)
         if coverage < min_coverage:
             continue
 
-        # Find anchor table (where column is PK)
+        from collections import Counter
+        canonical_col = Counter(actual_names).most_common(1)[0][0]
+
         anchor_tables = [e["full_table"] for e in entries if e["is_pk"]]
         anchor_table = anchor_tables[0] if anchor_tables else None
 
-        # Activity tables: column appears as non-PK AND table has timestamp cols
         activity_table_entries = [
             e for e in entries if not e["is_pk"] and e["has_timestamps"]
         ]
-
         if not activity_table_entries:
-            continue  # No tables can produce events for this case_id
+            activity_table_entries = [
+                e for e in entries if e["is_pk"] and e["has_timestamps"]
+            ]
+        if not activity_table_entries:
+            continue
 
-        # Build per-table event mappings
         activity_tables: List[Dict[str, Any]] = []
         for e in activity_table_entries:
-            full_table = e["full_table"]
-            ts_cols = e["ts_cols"]
+            activity_tables.append(
+                _build_activity_table_entry(
+                    e["full_table"], e["actual_col"], e["ts_cols"], desc_map
+                )
+            )
 
-            # Use LLM suggested_activity_events if available
-            desc = desc_map.get(full_table, {})
-            llm_events = desc.get("suggested_activity_events") or []
-            llm_ts_map = {
-                ev["timestamp_column"]: ev["activity_name"]
-                for ev in llm_events
-                if ev.get("timestamp_column") and ev.get("activity_name")
-            }
-
-            events = []
-            for ts_col in ts_cols:
-                label = llm_ts_map.get(ts_col) or _activity_label(ts_col, full_table)
-                events.append({
-                    "activity": label,
-                    "timestamp_column": ts_col,
-                    "source": "llm" if ts_col in llm_ts_map else "heuristic",
-                })
-
-            activity_tables.append({
-                "table": full_table,
-                "timestamp_columns": ts_cols,
-                "events": events,
-            })
-
-        # Confidence scoring
         confidence = 0.5
         notes: List[str] = []
 
@@ -243,7 +403,6 @@ def detect_perspectives(
         else:
             notes.append("No anchor table found — column may be a surrogate key")
 
-        # Boost if coverage is high relative to total tables
         coverage_ratio = coverage / max(len(tables), 1)
         if coverage_ratio >= 0.3:
             confidence += 0.2
@@ -260,28 +419,54 @@ def detect_perspectives(
             notes.append(f"LLM enriched {llm_enriched} activity table(s)")
 
         notes.append(
-            f"{col_name} appears in {coverage} tables, "
+            f"{canonical_col} appears in {coverage} tables, "
             f"{len(activity_table_entries)} with timestamps"
         )
 
-        perspective_id, perspective_label = _perspective_meta(col_name)
+        perspective_id, perspective_label = _perspective_meta(canonical_col)
 
-        candidates.append({
+        column_candidates.append({
             "perspective_id": perspective_id,
             "label": perspective_label,
-            "case_id_column": col_name,
+            "case_id_column": canonical_col,
             "anchor_table": anchor_table,
             "coverage": coverage,
             "activity_table_count": len(activity_table_entries),
             "activity_tables": activity_tables,
             "confidence": round(min(1.0, confidence), 3),
             "notes": notes,
+            "_detection_method": "column",
         })
 
-    # Sort by coverage descending, then confidence
-    candidates.sort(key=lambda x: (x["coverage"], x["confidence"]), reverse=True)
+    # ── FK-based detection (overrides column-based for same case_id_column) ───
+    if relationships:
+        fk_candidates = _detect_fk_perspectives(tables, desc_map, relationships)
 
-    logger.info(
-        "Detected %d process perspectives from %d tables", len(candidates), len(tables)
-    )
+        # Merge: FK-based wins for same case_id_column because it's more precise.
+        # Column-based perspectives with no FK equivalent are kept as-is.
+        merged: Dict[str, Dict] = {p["case_id_column"]: p for p in column_candidates}
+        fk_count = 0
+        for p in fk_candidates:
+            merged[p["case_id_column"]] = p
+            fk_count += 1
+
+        candidates = sorted(
+            merged.values(),
+            key=lambda x: (x["activity_table_count"], x["confidence"]),
+            reverse=True,
+        )
+        logger.info(
+            "Detected %d perspectives: %d FK-based, %d column-based (from %d tables)",
+            len(candidates), fk_count, len(column_candidates) - fk_count, len(tables),
+        )
+    else:
+        candidates = sorted(
+            column_candidates,
+            key=lambda x: (x["coverage"], x["confidence"]),
+            reverse=True,
+        )
+        logger.info(
+            "Detected %d process perspectives from %d tables", len(candidates), len(tables)
+        )
+
     return candidates
