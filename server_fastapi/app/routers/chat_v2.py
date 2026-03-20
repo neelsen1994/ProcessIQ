@@ -189,17 +189,16 @@ def chat_v2(req: ChatV2Request):
     model = req.ollama_model or OLLAMA_MODEL
 
     try:
-        ollama_kwargs: Dict[str, Any] = {
-            "model": model,
-            "messages": [
+        # ollama SDK reads OLLAMA_HOST from env automatically;
+        # create a Client explicitly only when OLLAMA_HOST is set to avoid default localhost fallback.
+        client = ollama.Client(host=OLLAMA_HOST) if OLLAMA_HOST else ollama
+        response = client.chat(
+            model=model,
+            messages=[
                 {"role": "system", "content": _SYSTEM_PROMPT},
                 {"role": "user", "content": prompt},
             ],
-        }
-        if OLLAMA_HOST:
-            ollama_kwargs["host"] = OLLAMA_HOST
-
-        response = ollama.chat(**ollama_kwargs)
+        )
         raw = response["message"]["content"]
     except Exception as exc:
         logger.error("Ollama call failed: %s", exc)
