@@ -1,8 +1,15 @@
 *.json
+!package.json
+!package-lock.json
 *.png
 *.jpg
 *.jpeg
 *.csv
 *.txt
 !requirements.txt
+*__pycache__/
+Notes
+reitervogt_komplett_report_20.md
+*.gz
+*artifacts/
 

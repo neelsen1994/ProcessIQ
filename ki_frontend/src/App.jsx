@@ -1,0 +1,549 @@
+import React, { useState, useEffect } from "react";
+import axios from "axios";
+import {
+  AppBar,
+  Toolbar,
+  CircularProgress,
+  IconButton,
+  Drawer,
+  List,
+  ListItem,
+  ListItemIcon,
+  ListItemText,
+  Box,
+  Card,
+  CardContent,
+  Typography,
+  TextField,
+  MenuItem,
+  Select,
+  Grid,
+  Paper,
+  Divider,
+  Container,
+  Button,
+  ListItemButton,
+} from "@mui/material";
+import MenuIcon from "@mui/icons-material/Menu";
+import HomeIcon from "@mui/icons-material/Home";
+
+import AccountTreeIcon from "@mui/icons-material/AccountTree";
+import AnalyticsIcon from "@mui/icons-material/Analytics";
+import FilterAltIcon from "@mui/icons-material/FilterAlt";
+import MuiAppBar from './components/MuiAppBar'
+import MuiDatePicker from './components/MuiDatePicker'
+import MuiDateEnd from './components/MuiDateEnd'
+import MuiBreadcrumbs from './components/MuiBreadcrumbs'
+import ChatbotBox from "./components/ChatbotBox";
+import GraphCarousel from "./components/GraphCarousel";
+import FormControl from "@mui/material/FormControl";
+import InputLabel from "@mui/material/InputLabel";
+import { AnalyticsTables } from "./components/AnalyticsTable";
+
+const markdownToHtml = (text) => {
+  if (!text) return text;
+  
+  let html = text;
+  
+  // Process code blocks first (triple backticks)
+  html = html.replace(/```([\s\S]*?)```/g, '<pre><code>$1</code></pre>');
+  
+  // Process other markdown elements
+  html = html
+    // Headers
+    .replace(/^###### (.*$)/gim, '<h6>$1</h6>')
+    .replace(/^##### (.*$)/gim, '<h5>$1</h5>')
+    .replace(/^#### (.*$)/gim, '<h4>$1</h4>')
+    .replace(/^### (.*$)/gim, '<h3>$1</h3>')
+    .replace(/^## (.*$)/gim, '<h2>$1</h2>')
+    .replace(/^# (.*$)/gim, '<h1>$1</h1>')
+    // Bold and Italic combinations
+    .replace(/\*\*\*(.*?)\*\*\*/g, '<strong><em>$1</em></strong>')
+    .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
+    .replace(/\*(.*?)\*/g, '<em>$1</em>')
+    // Inline code
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    // Line breaks (preserve for pre-wrap)
+    .replace(/\n/g, '\n');
+
+  return html;
+};
+
+const ProcessMiningDashboard = () => {
+  const [images, setImages] = useState([]);
+  const [graphUrl, setGraphUrl] = useState("");
+  const [prompt, setPrompt] = useState("What is earth");
+  const [analytics, setAnalytics] = useState(null);
+  const [logStats, setLogStats] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [parameterCards, setParameterCards] = useState([
+    { title: "Gesamtfälle", value: "--" },
+    { title: "Durchschn Dauer", value: "--" },
+    { title: "Engpässe", value: "--" },
+    { title: "Gefilterte Pfade", value: "--" },
+  ]);
+  const [sidebarLeftOpen, setSidebarLeftOpen] = useState(false);
+  const [sidebarRightOpen, setSidebarRightOpen] = useState(false);
+  const [filters, setFilters] = useState({
+    startDate: "",
+    endDate: "",
+    startActivity: "All",
+    endActivity: "All",
+    outputFormat: "png",
+    visType: "hnet",
+    projectType: "fensterbauer",
+    projectVolume: "100",
+    partnerType: "All"
+  });
+  const [llmInsights, setLlmInsights] = useState("");
+  useEffect(() => {
+    console.log("Updated startDate:", filters.startDate);
+    console.log("Updated endDate:", filters.endDate);
+    console.log("Updated Vistype:", filters.visType);
+  }, [filters.startDate, filters.endDate, filters.visType]);
+
+  // Fetch process mining data
+  const fetchProcessMiningData = async () => {
+    setLlmInsights("");
+    setLoading(true);
+    try {
+      console.log("Request body:", {
+        start_date: filters.startDate || null,
+        end_date: filters.endDate || null,
+        start_activity: filters.startActivity === "All" ? null : filters.startActivity,
+        end_activity: filters.endActivity === "All" ? null : filters.endActivity,
+        output_format: filters.outputFormat,
+        vis_type: filters.visType,
+      });
+
+      const response = await axios.post(
+        "http://141.79.232.130:7000/pm-db-visualization/",
+        {
+          start_date: filters.startDate || null,
+          end_date: filters.endDate || null,
+          start_activity:
+            filters.startActivity === "All" ? null : filters.startActivity,
+          end_activity:
+            filters.endActivity === "All" ? null : filters.endActivity,
+          output_format: filters.outputFormat,
+          vis_type: filters.visType,
+        },
+        {
+         // responseType: "blob",                                      here changed
+          headers: {
+            "Content-Type": "application/json",
+          }, // Critical: Fetch as binary data
+        }
+      );
+      // Convert the blob to a URL
+
+      const analyticsData = response.data.analytics;
+      //const base64Image = response.data.image;
+
+      const imgs = response.data.images
+      ? response.data.images.map(img => `data:image/png;base64,${img}`)
+      : response.data.image
+        ? [`data:image/png;base64,${response.data.image}`]
+        : [];
+      setImages(imgs);
+
+      //setGraphUrl(`data:image/png;base64,${base64Image}`);
+      //const imageUrl = URL.createObjectURL(response.data);          here changed
+      //setGraphUrl(imageUrl);                                        here changed
+      const totalCases = analyticsData?.performance_metrics?.total_cases || 0;
+      const averageDuration = analyticsData?.performance_metrics?.average_case_duration || 0;
+      const bottlenecksCount = analyticsData?.bottlenecks?.length || 0;
+      const connections = analyticsData?.connections || {};
+      const filteredPathsCount = (connections.medium?.length || 0) + (connections.weak?.length || 0);
+      const loopCount = analyticsData?.loops?.length || 0;
+      const activityDurations = analyticsData?.performance_metrics?.activity_durations || {};
+      const activityFrequencies = analyticsData?.performance_metrics?.activity_frequencies || {};
+      setParameterCards([
+        { title: "Gesamtfälle", value: totalCases.toString() },
+        { title: "Durchschn Dauer", value: `${Math.round(averageDuration)} Tage` },
+        { title: "Engpässe", value: bottlenecksCount.toString() },
+        { title: "Gefilterte Pfade", value: filteredPathsCount.toString()  },
+      ]);
+      const newPrompt = `Analysiere Prozessmodell aus Ergebnissen des Heuristics Miners mit folgenden Metriken:\n\n- Gesamtanzahl der Fälle: ${totalCases}\n- Durchschnittliche Falldauer: ${Math.round(averageDuration)} Tage\n- Anzahl der Engpässe: ${bottlenecksCount}\n- Wiederholungen (Loops): ${loopCount}\n\nErkläre auf Deutsch in einfachen Worten, wie gut die Aktivitäten zusammenarbeiten, ob es Engpässe gibt und wie der Prozess verbessert werden kann.`;
+      //const newPrompt = `Analyze the process model from the Heuristics Miner results with the following metrics:\n\n- Total number of cases: ${totalCases}\n- Average case duration: ${Math.round(averageDuration)} Tage\n- Number of bottlenecks: ${bottlenecksCount}\n- Repetitions (Loops): ${loopCount}\n\nExplain in simple words, how well the activities work together, whether there are bottlenecks, and how the process can be improved.`;
+      console.log("New-prompt local var for LLM:", newPrompt);
+      //setPrompt(`Analysiere Prozessmodell aus Ergebnissen des Heuristics Miners mit folgenden Metriken:\n\n- Gesamtanzahl der Fälle: ${totalCases}\n- Durchschnittliche Falldauer: ${Math.round(averageDuration)} Tage\n- Anzahl der Engpässe: ${bottlenecksCount}\n- Wiederholungen (Loops): ${loopCount}\n\nErkläre auf Deutsch in einfachen Worten, wie gut die Aktivitäten zusammenarbeiten, ob es Engpässe gibt und wie der Prozess verbessert werden kann.`);
+      //console.log("Prompt for LLM:", prompt);
+      
+      //const response_2 = await fetch("http://141.79.232.130:7000/generate", {
+      //  method: "POST",
+      //  headers: { "Content-Type": "application/json" },
+      //  body: JSON.stringify({ prompt: newPrompt }),
+      //});
+//
+      //const fullText = await response_2.text(); // no stream, just the full thing
+      //const words = fullText.split(/\s+/);
+      //
+      //for (const word of words) {
+      //  setLlmInsights(prev => prev + word + " ");
+      //  await new Promise(resolve => setTimeout(resolve, 50)); // delay between words
+      //}
+//
+      //setLoading(false);
+
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 30000); // 30s timeout
+  
+      const response_2 = await fetch("http://141.79.232.130:7000/generate", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Cache-Control": "no-cache",
+          "Connection": "keep-alive",
+        },
+        body: JSON.stringify({ prompt: newPrompt }),
+        signal: controller.signal,
+      });
+  
+      clearTimeout(timeoutId);
+  
+      if (!response_2.ok) {
+        throw new Error(`HTTP error! status: ${response_2.status}`);
+      }
+  
+      if (!response_2.body) {
+        throw new Error("ReadableStream not supported in this browser");
+      }
+  
+      const reader = response_2.body.getReader();
+      const decoder = new TextDecoder();
+      let partialText = "";
+  
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) {
+          console.log("Stream completed successfully");
+          break;
+        }
+  
+        const chunk = decoder.decode(value, { stream: true });
+        console.log("Received raw chunk:", chunk);
+  
+        // Parse SSE-style messages (data: ...)
+        const lines = chunk.split("\n");
+        console.log("Received LINES:", lines);
+        for (const line of lines) {
+          if (line.startsWith("data: ")) {
+            const escapedData = line.slice(6);
+            const data = escapedData.replace(/\\n/g, '\n');
+            console.log("Sliced data:", data);
+  
+            if (data === "[DONE]") {
+              console.log("Stream ended with DONE signal");
+              continue;
+            }
+            if (data.startsWith("[ERROR]")) {
+              throw new Error(data.slice(7));
+            }
+  
+            partialText += data;
+  
+            // Update insights progressively
+            if (data) {
+              setLlmInsights(prev => prev + data);
+            }
+            //setLlmInsights(prev => prev + data);
+          }
+        }
+  
+        // small delay for smooth UI update
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+  
+      setLoading(false);
+
+    } catch (error) {
+      console.error("Error fetching process mining data:", error);
+      console.log("URL used for request:", someUrl);
+    }
+  };
+
+  // Parameter cards data
+  //const parameterCards = [
+  //  { title: "Total Cases", value: "----" ? logStats : "762" },
+  //  { title: "Avg. Duration", value: "181 days" },
+  //  { title: "Bottlenecks", value: "3" },
+  //  { title: "Filtered Paths", value: "12" },
+  //];
+
+  return (
+    <Container 
+      maxWidth={false} // Disables default maxWidth
+      disableGutters 
+      sx={{
+        overflowY: "scroll",  // instead of "auto"
+        width: "100vw",  // Full viewport width
+        height: "100vh", // Full viewport height
+        minHeight: "100vh",
+        display: "flex",
+        flexDirection: "column",
+        padding: 0,      // Remove padding
+        margin: 0,       // Remove margin
+         // Optional: Use flexbox for centering children
+        alignItems: "center",
+        justifyContent: "center",
+        backgroundColor: "white" // Optional: Just for visibility
+      }}
+    >
+
+      <Drawer
+        anchor="right" // this makes it slide in from the right
+        open={sidebarRightOpen}
+        onClose={() => setSidebarRightOpen(false)}
+        sx={{ '& .MuiDrawer-paper': { width: 300, p: 2 } }}
+      >
+        <Toolbar />
+        <Typography sx={{ py: 0 }} variant="h6" gutterBottom>
+          Filters
+        </Typography>
+        <Divider sx={{ mb: 4 }} />
+      
+        <TextField
+          fullWidth
+          label="Diagrammtyp"
+          value={filters.visType}
+          onChange={(e) => setFilters({ ...filters, visType: e.target.value })}
+          size="small"
+          select
+          sx={{ mb: 4 }}
+        >
+          <MenuItem value="hnet">Heuristics Nets</MenuItem>
+          <MenuItem value="dfg">DFG</MenuItem>
+          <MenuItem value="pt">Process Tree</MenuItem>
+          <MenuItem value="bpmn">BPMN</MenuItem>
+        </TextField>
+
+        <TextField
+          fullWidth
+          label="Projekttyp"
+          value={filters.projectType}
+          onChange={(e) => setFilters({ ...filters, projectType: e.target.value })}
+          size="small"
+          select
+          sx={{ mb: 4 }}
+        >
+          <MenuItem value="elektriker">Elektriker</MenuItem>
+          <MenuItem value="heizungsbauer">Heizungsbauer</MenuItem>
+          <MenuItem value="fliesenleger">Fliesenleger</MenuItem>
+          <MenuItem value="holzverarbeitung">Holzverarbeitung</MenuItem>
+          <MenuItem value="fensterbauer">Fensterbauer</MenuItem>
+        </TextField>
+
+        <TextField
+          fullWidth
+          label="Projektvolumen"
+          value={filters.projectVolume}
+          onChange={(e) => setFilters({ ...filters, projectVolume: e.target.value })}
+          size="small"
+          select
+          sx={{ mb: 4 }}
+        >
+          <MenuItem value="100">100</MenuItem>
+          <MenuItem value="B">1000</MenuItem>
+          <MenuItem value="C">10000</MenuItem>
+        </TextField>
+        
+        <TextField
+          fullWidth
+          label="Softwarepartner"
+          value={filters.partnerType}
+          onChange={(e) => setFilters({ ...filters, partnerType: e.target.value })}
+          size="small"
+          select
+          sx={{ mb: 4 }}
+        >
+          <MenuItem value="All">Alle</MenuItem>
+          <MenuItem value="Reiter & Vogt Bau">Reiter & Vogt Bau</MenuItem>
+          <MenuItem value="kotyza">Kotyza</MenuItem>
+          <MenuItem value="Falkner">Falkner</MenuItem>
+          <MenuItem value="Ahrenfeld">Ahrenfeld</MenuItem>
+        </TextField>
+      
+        {/* Add more filters below as needed */}
+      </Drawer>
+
+
+
+
+      {/* Sidebar Navigation */}
+      <Drawer
+        open={sidebarLeftOpen}
+        onClose={() => setSidebarLeftOpen(false)}
+        sx={{flexShrink: 0 }}
+      >
+        <Toolbar sx={{width: 240}}/>
+        <List>
+          {[
+            { text: "Home", icon: <HomeIcon /> },
+            { text: "Prozess Mining", icon: <AccountTreeIcon /> },
+            { text: "Analyse", icon: <AnalyticsIcon /> },
+          ].map((item) => (
+            <ListItem key={item.text}>
+              <ListItemButton>
+                <ListItemIcon>{item.icon}</ListItemIcon>
+                <ListItemText primary={item.text} />
+              </ListItemButton>  
+            </ListItem>
+          ))}
+        </List>
+      </Drawer>
+
+      {/* Main Content */}
+      <Box position="fixed" sx={{width: "100%", top:0, left:0, zIndex: 10, backgroundColor: "white"}}>
+        {/* AppBar with Filter Toggle */}
+  
+        
+        <MuiAppBar sidebarLeftOpen={sidebarLeftOpen} setSidebarLeftOpen={setSidebarLeftOpen}></MuiAppBar>
+        {/* Filter Panel (Top-Right) */}
+        <Paper
+          sx={{
+            p: 2,            
+            display: "flex",
+            gap: 2,
+            justifyContent: "flex-end",
+          }}
+        >
+          <MuiDatePicker filters={filters} setFilters={setFilters} myLabel="Startdatum"></MuiDatePicker>
+          <MuiDateEnd filters={filters} setFilters={setFilters} myLabel="Enddatum"></MuiDateEnd>
+          <TextField
+            label="Aktivität starten"
+            value={filters.startActivity}
+            onChange={(e) =>
+              setFilters({ ...filters, startActivity: e.target.value })
+            }
+            size="small"
+            sx={{ minWidth: 120 }}
+            select
+          >
+            <MenuItem value="All">Alle</MenuItem>
+            <MenuItem value="angebot erstellen">Angebot Erstellen</MenuItem>
+            <MenuItem value="projekt anlegen">Projekt Anlegen</MenuItem>
+          </TextField>
+          <TextField
+            label="Aktivität beenden"
+            value={filters.endActivity}
+            onChange={(e) =>
+              setFilters({ ...filters, endActivity: e.target.value })
+            }
+            size="small"
+            sx={{ minWidth: 120 }}
+            select
+          >
+            <MenuItem value="All">Alle</MenuItem>
+            <MenuItem value="rechnung bezahlt">Rechnung Bezahlt</MenuItem>
+            <MenuItem value="in arbeit">in Arbeit</MenuItem>
+          </TextField>
+          
+          <IconButton onClick={() => setSidebarRightOpen(true)}>
+            <FilterAltIcon />
+          </IconButton>
+          <Button variant="contained" onClick={fetchProcessMiningData} sx={{backgroundColor: "#000000", width: "180px"}}>{loading ? <CircularProgress size={24} /> : "Filter anwenden"}</Button>
+          
+        </Paper>
+      </Box>
+      <Box sx={{ p: 1, mt:  { xs: "120px", md: "140px" }}}>
+        <MuiBreadcrumbs></MuiBreadcrumbs>
+      </Box>
+      
+      <Box sx={{ flex: 1, p: 1, mt: 0, width: "70%", maxWidth: "none", mx: "auto", overflowY: "auto", borderRadius: 2, boxShadow: 3, backgroundColor: "#f1f1f1", display: "flex", flexDirection: "row"}}>
+        {/* Left Section - 2/3 width */}
+        <Box sx={{ flex: 3, display: "flex", flexDirection: "column", overflowY: "auto"}}>
+          {/* Parameter Cards item xs={3} sm={6} md={3} */}
+          <Grid container spacing={1} sx={{ mb: 1, flex: "0 0 auto"}}>
+            {parameterCards.map((card) => (
+              <Grid key={card.title} item xs sx={{ flex: 1 }}>
+                <Card variant="outlined" sx={{ height: 60, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                  <CardContent sx={{ p: 1, display: "flex", flexDirection: "column",  alignItems: "center", justifyContent: "center", "&:last-child": { pb: 1 } }}>
+                    <Typography color="textSecondary">{card.title}</Typography>
+                    <Typography textAlign="centre" variant="h6">{card.value}</Typography>
+                  </CardContent>
+                </Card>
+              </Grid>
+            ))}
+          </Grid>
+    
+          {/* Graph Visualization */}
+          <Paper sx={{ p: 2, mb: 1, flex: 0.75, display: "flex", justifyContent: "center", alignItems: "center", overflow: "hidden" }}>
+            {images && images.length > 0 ? (
+              <GraphCarousel images={images} />
+            ) : (
+              <Typography variant="body1" color="textSecondary">
+                Es wurde kein Diagramm erstellt. Wenden Sie zur Visualisierung Filter an.
+              </Typography>
+            )}
+          </Paper>
+    
+          {/* Analytics Footer (LLM Insights)  {analytics && <AnalyticsTables analytics={analytics} />} */}
+          <Paper sx={{ p: 3, flex: 0.25, display: "flex", flexDirection: "column", overflow: "auto"}}>
+            <Typography variant="h6" fontWeight="bold" gutterBottom>
+              KI-gestützte Erkenntnisse
+            </Typography>
+            <Divider sx={{ mb: 2 }} />
+            <Typography
+            variant="body1"
+            component="div"
+            sx={{ 
+              whiteSpace: "pre-wrap",
+              lineHeight: 1.6,
+              // Markdown styling
+              '& h1': { fontSize: '1.8rem', fontWeight: 'bold', mt: 3, mb: 2 },
+              '& h2': { fontSize: '1.5rem', fontWeight: 'bold', mt: 2.5, mb: 1.5 },
+              '& h3': { fontSize: '1.3rem', fontWeight: 'bold', mt: 2, mb: 1 },
+              '& h4': { fontSize: '1.1rem', fontWeight: 'bold', mt: 1.5, mb: 0.75 },
+              '& h5': { fontSize: '1rem', fontWeight: 'bold', mt: 1, mb: 0.5 },
+              '& h6': { fontSize: '0.9rem', fontWeight: 'bold', mt: 1, mb: 0.5 },
+              '& strong': { fontWeight: 'bold' },
+              '& em': { fontStyle: 'italic' },
+              '& code': {
+                backgroundColor: 'grey.100',
+                padding: '2px 6px',
+                borderRadius: 1,
+                fontFamily: 'monospace',
+                fontSize: '0.85em',
+              },
+              '& pre': {
+                backgroundColor: 'grey.100',
+                padding: 2,
+                borderRadius: 1,
+                overflowX: 'auto',
+                fontFamily: 'monospace',
+                fontSize: '0.85em',
+                my: 2
+              }
+            }}
+            dangerouslySetInnerHTML={{ 
+              __html: llmInsights 
+                ? markdownToHtml(llmInsights)
+                : (loading ? "Einblicke werden geladen..." : "Bitte starten Sie das Process Mining.")
+            }}
+            />
+            
+              
+            
+          </Paper>        
+        </Box>
+
+        {/* Right Section - 1/3 width (Chatbot) */}
+        <Box
+          sx={{
+            flex: 1,
+            ml: 1,
+            display: "flex",
+            flexDirection: "column",
+          }}
+        >
+          <ChatbotBox></ChatbotBox>
+        </Box>
+      
+
+      </Box>
+    </Container>
+  );
+};
+
+export default ProcessMiningDashboard;

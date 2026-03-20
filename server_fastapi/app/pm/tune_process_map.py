@@ -114,6 +114,7 @@ def _print_stats(stats: dict) -> None:
 def _run_dfg(log_df: pd.DataFrame, out_dir: str, args: argparse.Namespace) -> None:
     from app.pm.run_pipeline import discover_process_map
 
+    pct_view = getattr(args, "pct_view", False)
     png = discover_process_map(
         log_df,
         output_dir=out_dir,
@@ -121,9 +122,11 @@ def _run_dfg(log_df: pd.DataFrame, out_dir: str, args: argparse.Namespace) -> No
         top_n_edges=args.top_n_edges,
         min_edge_pct_of_source=args.min_edge_pct,
         min_edge_count=args.min_edge_count,
+        pct_view=pct_view,
     )
 
-    stats_path = os.path.join(out_dir, "process_map_stats.json")
+    stats_suffix = "_pct_stats.json" if pct_view else "_stats.json"
+    stats_path = os.path.join(out_dir, "process_map" + stats_suffix)
     with open(stats_path) as f:
         stats = json.load(f)
 
@@ -188,6 +191,73 @@ def _run_heuristics(log_df: pd.DataFrame, out_dir: str, args: argparse.Namespace
     _print_stats(stats)
 
 
+# ─── Variant analysis ─────────────────────────────────────────────────────────
+
+def _run_variants(log_df: pd.DataFrame, out_dir: str, top_n: int = 20) -> None:
+    """
+    Discover process variants (unique activity sequences) and rank them by
+    case frequency.  Saves variants.json and prints the top-N happy paths.
+
+    The "happy path" is the most frequent variant — the sequence most customers
+    actually follow end-to-end.
+    """
+    import pm4py
+
+    event_log = pm4py.format_dataframe(
+        log_df,
+        case_id="case:concept:name",
+        activity_key="concept:name",
+        timestamp_key="time:timestamp",
+    )
+
+    variants_dict = pm4py.get_variants(event_log)  # {tuple_of_activities: count_or_list}
+    n_cases = log_df["case:concept:name"].nunique()
+
+    def _variant_count(v):
+        """Handle both pm4py versions: count as int, or as list of case IDs."""
+        return v if isinstance(v, int) else len(v)
+
+    # Build sorted list: most frequent first
+    variants_sorted = sorted(
+        [
+            {
+                "rank":        i + 1,
+                "activities":  list(variant),
+                "case_count":  _variant_count(cases),
+                "pct_cases":   round(_variant_count(cases) * 100 / n_cases, 1),
+                "n_steps":     len(variant),
+            }
+            for i, (variant, cases) in enumerate(
+                sorted(variants_dict.items(), key=lambda x: _variant_count(x[1]), reverse=True)
+            )
+        ],
+        key=lambda x: x["rank"],
+    )
+
+    os.makedirs(out_dir, exist_ok=True)
+    variants_path = os.path.join(out_dir, "variants.json")
+    with open(variants_path, "w") as f:
+        json.dump(variants_sorted, f, indent=2)
+
+    total_variants = len(variants_sorted)
+    # Coverage: what % of cases are covered by the top-N variants?
+    top_variants = variants_sorted[:top_n]
+    top_coverage = sum(v["pct_cases"] for v in top_variants)
+
+    print(f"\nVariant analysis ({total_variants} unique traces):")
+    print(f"  Top-{top_n} variants cover {top_coverage:.1f}% of all cases\n")
+    print(f"  {'Rank':<5} {'Cases':>6} {'%Cases':>7}  {'Steps':>5}  Path")
+    print(f"  {'-'*60}")
+    for v in top_variants:
+        path = " → ".join(v["activities"])
+        # Truncate long paths for display
+        if len(path) > 70:
+            path = path[:67] + "..."
+        print(f"  {v['rank']:<5} {v['case_count']:>6} {v['pct_cases']:>6.1f}%  {v['n_steps']:>5}  {path}")
+
+    print(f"\n  Full list saved: {variants_path}")
+
+
 # ─── CLI ──────────────────────────────────────────────────────────────────────
 
 def main() -> None:
@@ -210,6 +280,31 @@ def main() -> None:
     parser.add_argument(
         "--output", default=None,
         help="Output directory.  Defaults to <log_dir>/tune/<param-slug>/",
+    )
+    parser.add_argument(
+        "--exclude-activities", default=None, metavar="A1,A2,...",
+        help="Comma-separated list of activity names to drop before discovery.",
+    )
+    parser.add_argument(
+        "--keep-activities", default=None, metavar="A1,A2,...",
+        help="Comma-separated whitelist — only these activities are kept (overrides --exclude-activities).",
+    )
+    parser.add_argument(
+        "--rename-activities", default=None, metavar="OLD:NEW,...",
+        help="Comma-separated OLD:NEW pairs to rename activity labels before discovery "
+             "(e.g. 'Ausfuehrung:Work Performed,Faellig:Invoice Due').",
+    )
+    parser.add_argument(
+        "--pct-view", action="store_true", default=False,
+        help="(DFG mode) Show edge labels as %% of cases instead of raw event counts.",
+    )
+    parser.add_argument(
+        "--variants", action="store_true", default=False,
+        help="After discovery, run variant analysis and show the top process paths.",
+    )
+    parser.add_argument(
+        "--top-variants", type=int, default=20, metavar="N",
+        help="Number of top variants to display (default: 20).",
     )
 
     # ── DFG parameters ────────────────────────────────────────────────────────
@@ -266,6 +361,30 @@ def main() -> None:
     log_df = pd.read_csv(args.log)
     log_df["time:timestamp"] = pd.to_datetime(log_df["time:timestamp"], utc=True)
 
+    # ── Activity filtering ─────────────────────────────────────────────────────
+    if args.keep_activities:
+        keep_set = {a.strip() for a in args.keep_activities.split(",")}
+        before = log_df["concept:name"].nunique()
+        log_df = log_df[log_df["concept:name"].isin(keep_set)]
+        print(f"  --keep-activities: {before} → {log_df['concept:name'].nunique()} activities")
+    elif args.exclude_activities:
+        drop_set = {a.strip() for a in args.exclude_activities.split(",")}
+        before = log_df["concept:name"].nunique()
+        log_df = log_df[~log_df["concept:name"].isin(drop_set)]
+        print(f"  --exclude-activities: {before} → {log_df['concept:name'].nunique()} activities")
+
+    # ── Activity rename ────────────────────────────────────────────────────────
+    if args.rename_activities:
+        rename_map = {}
+        for pair in args.rename_activities.split(","):
+            parts = pair.split(":", 1)
+            if len(parts) == 2:
+                rename_map[parts[0].strip()] = parts[1].strip()
+        if rename_map:
+            log_df = log_df.copy()
+            log_df["concept:name"] = log_df["concept:name"].replace(rename_map)
+            print(f"  --rename-activities: {rename_map}")
+
     print(f"  {len(log_df):,} events  |  {log_df['case:concept:name'].nunique():,} cases  |  "
           f"{log_df['concept:name'].nunique()} activities\n")
 
@@ -284,6 +403,7 @@ def main() -> None:
         print(f"  top_n_edges       = {args.top_n_edges}")
         print(f"  min_edge_pct      = {args.min_edge_pct}")
         print(f"  min_edge_count    = {args.min_edge_count}  (0 = auto: 1% of cases)")
+        print(f"  pct_view          = {args.pct_view}")
         _run_dfg(log_df, out_dir, args)
     else:
         print(f"Parameters:")
@@ -293,6 +413,9 @@ def main() -> None:
         print(f"  min_dfg_occurrences    = {args.min_dfg_occurrences}")
         print(f"  loop_two_thresh        = {args.loop_two_thresh}")
         _run_heuristics(log_df, out_dir, args)
+
+    if args.variants:
+        _run_variants(log_df, out_dir, top_n=args.top_variants)
 
 
 if __name__ == "__main__":
