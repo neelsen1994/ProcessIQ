@@ -1,53 +1,257 @@
 """
-/chat/v2 — structured chatbot endpoint.
+/chat/v2 — tool-calling pipeline with two-stage fallback.
 
-Returns a consistent JSON schema:
-  {
-    "type": "text" | "table" | "list" | "visualization" | "error",
-    "content": "markdown string",
-    "data": { ... } | null,
-    "visualization_spec": { type, title, x, y, series, data } | null
-  }
+Primary path  (model supports tool calling):
+  1. Send question + tool schemas → model emits tool_call(s).
+  2. Execute each tool (execute_sql_safe against PostgreSQL).
+  3. Feed results back → model streams formatted answer.
 
-This preserves backward compatibility — /chat still works as before (SSE streaming).
-The new /chat/v2 is for the structured frontend rendering.
+Fallback path (model ignores tools or raises on tool params):
+  1. Prompt model to write SQL only → parse ```sql block.
+  2. Execute SQL via execute_sql_safe.
+  3. Prompt model to format real rows → stream answer.
+
+SSE events emitted to frontend:
+  data: {"type": "sql",   "sql": "SELECT ..."}        ← SQL about to run
+  data: {"type": "token", "content": "..."}            ← streaming token
+  data: {"type": "done",  "response_type": "...",
+          "content": "...", "data": [...],
+          "visualization_spec": {...}}                 ← final parsed result
+  data: {"type": "error", "content": "..."}
 """
 from __future__ import annotations
 
+import asyncio
 import json
-import logging
 import os
 import re
+import subprocess
 import traceback
 from typing import Any, Dict, List, Optional
 
 import ollama
-from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import JSONResponse
+from loguru import logger
+from ollama import AsyncClient
+from fastapi import APIRouter
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.db.artifacts import latest_artifact
+from app.db.query import execute_sql_safe
 
-logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/chat", tags=["chat"])
 
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "gpt-oss:120b")
-OLLAMA_HOST = os.getenv("OLLAMA_HOST", "")  # empty = use default (Docker service)
+OLLAMA_HOST  = os.getenv("OLLAMA_HOST", "")
 
 
-# ─── Response schema ──────────────────────────────────────────────────────────
+# ─── Pydantic models ──────────────────────────────────────────────────────────
+
+class ChatV2Request(BaseModel):
+    question: str
+    ollama_model: Optional[str] = None
+
 
 class StructuredResponse(BaseModel):
-    type: str  # text | table | list | visualization | error | mixed
-    content: str  # always a markdown string
+    type: str
+    content: str
     data: Optional[Any] = None
     visualization_spec: Optional[Dict[str, Any]] = None
 
 
-# ─── Context loading ──────────────────────────────────────────────────────────
+# ─── Tool definitions ─────────────────────────────────────────────────────────
 
-def _load_db_context() -> str:
-    """Load the latest table descriptions + recipes as LLM context."""
+_TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "execute_sql_safe",
+            "description": (
+                "Execute a read-only SQL SELECT query against the connected PostgreSQL database. "
+                "Use this for ANY question that requires actual data: counts, sums, averages, "
+                "lists, lookups, trends, rankings, or any BI metric. "
+                "Never guess numbers — always query the database."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "sql": {
+                        "type": "string",
+                        "description": "A valid PostgreSQL SELECT statement.",
+                    },
+                    "max_rows": {
+                        "type": "integer",
+                        "description": "Maximum rows to return (default 500, max 1000).",
+                        "default": 500,
+                    },
+                },
+                "required": ["sql"],
+            },
+        },
+    }
+]
+
+
+def _dispatch_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+    if name == "execute_sql_safe":
+        sql      = args.get("sql", "")
+        max_rows = min(int(args.get("max_rows", 500)), 1000)
+        return execute_sql_safe(sql, max_rows=max_rows)
+    return {"error": f"Unknown tool '{name}'"}
+
+
+# ─── System prompts ───────────────────────────────────────────────────────────
+
+_TOOL_SYSTEM_PROMPT = """
+You are an expert assistant for Process Mining and Business Intelligence (BI).
+You are connected to a PostgreSQL database described in the context below.
+
+Rules:
+- For ANY question that needs actual data (counts, sums, lists, trends, comparisons):
+  call the execute_sql_safe tool with a correct SELECT query.
+- For conceptual or general questions (what is X, explain Y):
+  answer directly without calling any tool.
+- NEVER invent or guess numbers — always query the database.
+
+After receiving tool results, format your answer clearly:
+1. State the key finding in one or two sentences.
+2. If multiple rows → render a markdown table.
+3. If suitable for a chart → append a JSON block:
+
+```json
+{
+  "response_type": "text" | "table" | "list" | "visualization" | "mixed",
+  "visualization_spec": null | {
+    "type": "bar" | "line" | "pie" | "table",
+    "title": "...",
+    "x": "column_name",
+    "y": "column_name_or_list",
+    "data": []
+  }
+}
+```
+
+If no visualization applies set visualization_spec to null.
+""".strip()
+
+
+# Two-stage fallback prompts
+_SQL_SYSTEM_PROMPT = """
+You are a PostgreSQL expert. Given the database schema below, write a single SQL SELECT query
+that answers the user question.
+
+Rules:
+- Output ONLY a SQL code block: ```sql\nSELECT ...\n```
+- For large tables use LIMIT 100 unless an exact count or total is requested.
+- COUNT / SUM / AVG queries do not need LIMIT.
+- If the question cannot be answered with SQL (conceptual/greeting), reply exactly: NO_SQL
+- Do NOT add any prose. Only the SQL block or NO_SQL.
+""".strip()
+
+_FORMAT_SYSTEM_PROMPT = """
+You are an expert assistant for Process Mining and Business Intelligence.
+Format the SQL results into a clear, human-readable response.
+
+Rules:
+1. For a single number (COUNT, SUM, AVG) — state it in one sentence.
+2. For multiple rows — render a markdown table.
+3. For lists — use bullet points.
+4. For SQL errors — explain the issue and suggest a fix.
+5. Always respond in the same language the user used.
+
+Always end with a JSON block:
+```json
+{
+  "response_type": "text" | "table" | "list" | "visualization" | "mixed",
+  "visualization_spec": null | {
+    "type": "bar" | "line" | "pie" | "table",
+    "title": "...",
+    "x": "column_name",
+    "y": "column_name_or_list",
+    "data": []
+  }
+}
+```
+""".strip()
+
+
+# ─── GPU / model diagnostics ──────────────────────────────────────────────────
+
+async def _log_gpu_info() -> None:
+    try:
+        result = await asyncio.to_thread(
+            subprocess.run,
+            ["nvidia-smi",
+             "--query-gpu=index,name,memory.used,memory.free,utilization.gpu",
+             "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=5,
+        )
+        if result.returncode == 0:
+            for line in result.stdout.strip().splitlines():
+                parts = [p.strip() for p in line.split(",")]
+                if len(parts) >= 5:
+                    logger.info(
+                        "GPU[{}] {} | mem_used={} MiB | mem_free={} MiB | util={}%",
+                        parts[0], parts[1], parts[2], parts[3], parts[4],
+                    )
+    except FileNotFoundError:
+        logger.debug("nvidia-smi not found — GPU logging skipped")
+    except Exception as exc:
+        logger.debug("GPU info error: {}", exc)
+
+
+async def _log_ollama_ps(client: AsyncClient) -> None:
+    try:
+        ps = await client.ps()
+        models = getattr(ps, "models", None) or ps.get("models", [])
+        if not models:
+            logger.info("Ollama ps: no models currently loaded")
+            return
+        for m in models:
+            name      = getattr(m, "name",     None) or m.get("name",     "?")
+            size_vram = getattr(m, "size_vram", None) or m.get("size_vram", 0)
+            logger.info("Ollama loaded | model={:<30} | VRAM={:.2f} GB",
+                        name, (size_vram or 0) / 1e9)
+    except Exception as exc:
+        logger.debug("ollama.ps() failed: {}", exc)
+
+
+# ─── Context builders ─────────────────────────────────────────────────────────
+
+def _load_sql_context() -> str:
+    """Compact schema from introspect.json for SQL generation."""
+    introspect = latest_artifact("introspect.json")
+    if not introspect:
+        return _load_description_context()
+
+    lines = ["## PostgreSQL Schema"]
+    for t in introspect[:60]:
+        schema    = t.get("schema", "public")
+        table     = t.get("table", "?")
+        row_count = t.get("row_count", 0)
+        cols_meta = t.get("columns_meta", [])
+        pk        = t.get("primary_key", [])
+        fks       = t.get("foreign_keys", [])
+
+        col_defs = ", ".join(
+            f"{c['name']} {c['data_type']}" for c in cols_meta[:20]
+        )
+        if len(cols_meta) > 20:
+            col_defs += f", … (+{len(cols_meta) - 20} more)"
+
+        entry = f"\n{schema}.{table} ({row_count:,} rows)\n  cols: {col_defs}"
+        if pk:
+            entry += f"\n  pk: {', '.join(pk)}"
+        if fks:
+            refs = list({f"{fk['ref_table']}.{fk['ref_column']}" for fk in fks[:4]})
+            entry += f"\n  fk→ {', '.join(refs)}"
+        lines.append(entry)
+
+    return "\n".join(lines)
+
+
+def _load_description_context() -> str:
+    """Fallback: description-based context."""
     parts = []
 
     descriptions = latest_artifact("descriptions.json")
@@ -66,70 +270,29 @@ def _load_db_context() -> str:
             f"- {e['from_table']}.{e['from_column']} → {e['to_table']}.{e['to_column']} (conf={e['confidence']:.2f})"
             for e in edges
         )
-        parts.append(f"## Key Relationships (top {len(edges)})\n{rel_text}")
-
-    recipes = latest_artifact("recipes.json")
-    if recipes:
-        rec_text = "\n".join(
-            f"- {r['table']}: case_id={r['case_id_column']}, timestamp={r['timestamp_column']}, activity={r.get('activity_column') or 'N/A'}"
-            for r in recipes[:10]
-        )
-        parts.append(f"## Process Mining Recipes\n{rec_text}")
+        parts.append(f"## Key Relationships\n{rel_text}")
 
     bi = latest_artifact("bi_metadata.json")
     if bi:
         measures = [m["column"] for m in bi.get("measures", [])[:10]]
-        dims = [d["column"] for d in bi.get("dimensions", [])[:10]]
+        dims     = [d["column"] for d in bi.get("dimensions", [])[:10]]
         parts.append(
             f"## BI Metadata\nMeasures: {', '.join(measures)}\nDimensions: {', '.join(dims)}"
         )
 
-    return "\n\n".join(parts) if parts else "No database context available yet. Run preprocessing first."
+    return "\n\n".join(parts) if parts else "No database context available. Run preprocessing first."
 
 
-# ─── Prompt building ──────────────────────────────────────────────────────────
+# ─── Response parsing helpers ─────────────────────────────────────────────────
 
-_SYSTEM_PROMPT = """
-You are an expert assistant for Process Mining and Business Intelligence (BI).
-You have access to a connected PostgreSQL database described in the context below.
+def _extract_sql(text: str) -> Optional[str]:
+    if re.search(r"\bNO_SQL\b", text):
+        return None
+    matches = re.findall(r"```sql\s*(.*?)\s*```", text, re.DOTALL | re.IGNORECASE)
+    return matches[0].strip() if matches else None
 
-When answering:
-1. For tabular results — format as a markdown table.
-2. For lists of insights — use bullet points (- item).
-3. For BI metrics/aggregations — include a JSON visualization spec at the end.
-4. For process mining questions — describe dominant transitions, start/end activities, throughput.
-5. For SQL queries — wrap them in ```sql blocks.
-
-ALWAYS end your response with a JSON block (```json ... ```) containing:
-{
-  "response_type": "text" | "table" | "list" | "visualization" | "mixed",
-  "visualization_spec": null | {
-    "type": "bar" | "line" | "pie" | "table",
-    "title": "...",
-    "x": "column_name",
-    "y": "column_name_or_list",
-    "data": []
-  }
-}
-
-If no visualization applies, set visualization_spec to null.
-""".strip()
-
-
-def _build_prompt(user_query: str, db_context: str) -> str:
-    return f"""
-{db_context}
-
----
-
-User question: {user_query}
-""".strip()
-
-
-# ─── Response parsing ─────────────────────────────────────────────────────────
 
 def _extract_json_block(text: str) -> Optional[Dict[str, Any]]:
-    """Extract the last ```json ... ``` block from the LLM output."""
     matches = re.findall(r"```json\s*(.*?)\s*```", text, re.DOTALL)
     if not matches:
         return None
@@ -140,11 +303,10 @@ def _extract_json_block(text: str) -> Optional[Dict[str, Any]]:
 
 
 def _strip_json_block(text: str) -> str:
-    """Remove trailing ```json ... ``` block from content."""
     return re.sub(r"\s*```json\s*.*?\s*```\s*$", "", text, flags=re.DOTALL).strip()
 
 
-def _detect_type(text: str, json_meta: Optional[Dict[str, Any]]) -> str:
+def _detect_type(text: str, json_meta: Optional[Dict]) -> str:
     if json_meta:
         rt = json_meta.get("response_type", "")
         if rt in {"text", "table", "list", "visualization", "mixed"}:
@@ -157,7 +319,6 @@ def _detect_type(text: str, json_meta: Optional[Dict[str, Any]]) -> str:
 
 
 def _markdown_table_to_data(content: str) -> Optional[List[Dict[str, Any]]]:
-    """Parse a markdown table into a list of dicts."""
     lines = [l.strip() for l in content.split("\n") if "|" in l]
     if len(lines) < 2:
         return None
@@ -170,73 +331,283 @@ def _markdown_table_to_data(content: str) -> Optional[List[Dict[str, Any]]]:
     return rows if rows else None
 
 
-# ─── Endpoints ────────────────────────────────────────────────────────────────
+def _chunk_token(chunk: Any) -> str:
+    msg = getattr(chunk, "message", None)
+    if msg is not None:
+        return getattr(msg, "content", "") or ""
+    return chunk.get("message", {}).get("content", "") or ""
 
-class ChatV2Request(BaseModel):
-    question: str
-    ollama_model: Optional[str] = None
+
+def _chunk_done(chunk: Any) -> bool:
+    done = getattr(chunk, "done", None)
+    return done if done is not None else bool(chunk.get("done", False))
 
 
-@router.post("/v2", response_model=StructuredResponse)
-def chat_v2(req: ChatV2Request):
-    """
-    Structured chatbot endpoint.
-    Returns JSON with {type, content, data, visualization_spec}.
-    Does NOT stream — returns a single JSON response.
-    """
-    db_context = _load_db_context()
-    prompt = _build_prompt(req.question, db_context)
-    model = req.ollama_model or OLLAMA_MODEL
+def _chunk_stats(chunk: Any) -> Dict[str, Any]:
+    def _g(attr: str, default: Any = 0) -> Any:
+        v = getattr(chunk, attr, None)
+        return v if v is not None else chunk.get(attr, default)
+    return {
+        "model":         _g("model", OLLAMA_MODEL),
+        "eval_count":    _g("eval_count", 0),
+        "eval_duration": _g("eval_duration", 0),
+    }
 
-    try:
-        # ollama SDK reads OLLAMA_HOST from env automatically;
-        # create a Client explicitly only when OLLAMA_HOST is set to avoid default localhost fallback.
-        client = ollama.Client(host=OLLAMA_HOST) if OLLAMA_HOST else ollama
-        response = client.chat(
-            model=model,
-            messages=[
-                {"role": "system", "content": _SYSTEM_PROMPT},
-                {"role": "user", "content": prompt},
-            ],
-        )
-        raw = response["message"]["content"]
-    except Exception as exc:
-        logger.error("Ollama call failed: %s", exc)
-        return StructuredResponse(
-            type="error",
-            content=f"LLM call failed: {exc}",
-        )
 
-    # Parse metadata JSON block
-    json_meta = _extract_json_block(raw)
-    content_text = _strip_json_block(raw)
+def _msg_content(response: Any) -> str:
+    msg = getattr(response, "message", None)
+    if msg is not None:
+        return getattr(msg, "content", "") or ""
+    return response.get("message", {}).get("content", "") or ""
+
+
+def _build_done_event(
+    full_text: str,
+    query_result: Optional[Dict],
+) -> str:
+    """Parse the LLM's formatted text and build the SSE done event."""
+    json_meta     = _extract_json_block(full_text)
+    content_text  = _strip_json_block(full_text)
     response_type = _detect_type(content_text, json_meta)
+    viz_spec      = json_meta.get("visualization_spec") if json_meta else None
+    data          = None
 
-    # Extract viz spec
-    viz_spec = None
-    if json_meta:
-        viz_spec = json_meta.get("visualization_spec")
-
-    # Extract structured data from table-type responses
-    data = None
     if response_type == "table":
         data = _markdown_table_to_data(content_text)
+        # Prefer actual DB rows over LLM-reformatted markdown
+        if query_result and query_result.get("rows"):
+            data = query_result["rows"][:100]
         if data and viz_spec is None:
-            viz_spec = {
-                "type": "table",
-                "title": req.question[:60],
-                "data": data[:100],
-            }
+            viz_spec = {"type": "table", "title": "", "data": data[:100]}
 
-    return StructuredResponse(
-        type=response_type,
-        content=content_text,
-        data=data,
-        visualization_spec=viz_spec,
+    # Inject real rows into viz spec if LLM left data empty
+    if viz_spec and viz_spec.get("type") in {"bar", "line", "pie"}:
+        if query_result and query_result.get("rows") and not viz_spec.get("data"):
+            viz_spec["data"] = query_result["rows"][:100]
+
+    return json.dumps({
+        "type":             "done",
+        "response_type":    response_type,
+        "content":          content_text,
+        "data":             data,
+        "visualization_spec": viz_spec,
+    })
+
+
+# ─── Endpoint ─────────────────────────────────────────────────────────────────
+
+@router.post("/v2")
+async def chat_v2(req: ChatV2Request):
+    model = req.ollama_model or OLLAMA_MODEL
+    logger.info("─── /chat/v2 | model={} | q={!r}", model, req.question[:120])
+
+    async def token_stream():
+        client    = AsyncClient(host=OLLAMA_HOST) if OLLAMA_HOST else AsyncClient()
+        full_text = ""
+        query_result: Optional[Dict] = None
+
+        await _log_gpu_info()
+        await _log_ollama_ps(client)
+
+        sql_context = _load_sql_context()
+
+        # ═══════════════════════════════════════════════════════════════════
+        # PATH A — Tool Calling
+        # ═══════════════════════════════════════════════════════════════════
+        used_tool_calling = False
+
+        try:
+            tool_messages: List[Dict] = [
+                {"role": "system", "content": _TOOL_SYSTEM_PROMPT},
+                {"role": "user",   "content": f"{sql_context}\n\n---\n\nUser question: {req.question}"},
+            ]
+
+            step1 = await client.chat(
+                model=model,
+                messages=tool_messages,
+                tools=_TOOLS,
+                stream=False,
+            )
+
+            tool_calls = getattr(step1.message, "tool_calls", None)
+
+            if tool_calls:
+                used_tool_calling = True
+                logger.info("Tool calling active — {} tool call(s)", len(tool_calls))
+
+                # Append assistant's tool_call message back into context
+                tool_messages.append({
+                    "role": "assistant",
+                    "content": step1.message.content or "",
+                    "tool_calls": [
+                        {
+                            "function": {
+                                "name": tc.function.name,
+                                "arguments": tc.function.arguments,
+                            }
+                        }
+                        for tc in tool_calls
+                    ],
+                })
+
+                # Execute each tool and append its result
+                for tc in tool_calls:
+                    fn_name = tc.function.name
+                    fn_args = tc.function.arguments
+                    sql     = fn_args.get("sql", "") if fn_name == "execute_sql_safe" else ""
+
+                    if sql:
+                        yield f"data: {json.dumps({'type': 'sql', 'sql': sql})}\n\n"
+                        logger.info("Tool call: {} | sql={}", fn_name, sql[:200])
+
+                    result = await asyncio.to_thread(_dispatch_tool, fn_name, fn_args)
+
+                    if "error" in result:
+                        logger.warning("Tool {} error: {}", fn_name, result["error"])
+                    else:
+                        logger.info("Tool {} → {} rows", fn_name, result.get("row_count", 0))
+                        query_result = result
+
+                    tool_messages.append({
+                        "role": "tool",
+                        "content": json.dumps(result, default=str),
+                    })
+
+                # Stream final formatted answer
+                try:
+                    async for chunk in await client.chat(
+                        model=model,
+                        messages=tool_messages,
+                        stream=True,
+                    ):
+                        token = _chunk_token(chunk)
+                        if token:
+                            full_text += token
+                            yield f"data: {json.dumps({'type': 'token', 'content': token})}\n\n"
+                        if _chunk_done(chunk):
+                            stats = _chunk_stats(chunk)
+                            dur   = stats["eval_duration"] / 1e9
+                            tps   = stats["eval_count"] / dur if dur > 0 else 0
+                            logger.info(
+                                "Ollama done | model={:<30} | tokens={:4d} | {:.2f}s | {:.1f} tok/s",
+                                stats["model"], stats["eval_count"], dur, tps,
+                            )
+                except Exception as exc:
+                    logger.error("Streaming error (tool path): {}", exc)
+                    yield f"data: {json.dumps({'type': 'error', 'content': str(exc)})}\n\n"
+                    return
+
+            else:
+                logger.info("Model returned no tool_calls — falling back to two-stage pipeline")
+
+        except Exception as exc:
+            logger.warning(
+                "Tool calling failed ({}) — falling back to two-stage pipeline", exc
+            )
+            used_tool_calling = False
+
+        # ═══════════════════════════════════════════════════════════════════
+        # PATH B — Two-stage fallback (model doesn't support / use tools)
+        # ═══════════════════════════════════════════════════════════════════
+        if not used_tool_calling:
+            logger.info("Two-stage pipeline | model={}", model)
+
+            # Stage 1: SQL generation (non-streaming)
+            try:
+                sql_response = await client.chat(
+                    model=model,
+                    messages=[
+                        {"role": "system", "content": _SQL_SYSTEM_PROMPT},
+                        {"role": "user",   "content": f"{sql_context}\n\n---\n\nUser question: {req.question}"},
+                    ],
+                    stream=False,
+                )
+            except Exception as exc:
+                logger.error("SQL generation failed: {}", exc)
+                yield f"data: {json.dumps({'type': 'error', 'content': f'LLM unavailable: {exc}'})}\n\n"
+                return
+
+            sql = _extract_sql(_msg_content(sql_response))
+            logger.info("Two-stage SQL: {}", (sql or "NO_SQL")[:200])
+
+            sql_error: Optional[str] = None
+
+            if sql:
+                yield f"data: {json.dumps({'type': 'sql', 'sql': sql})}\n\n"
+                result = await asyncio.to_thread(execute_sql_safe, sql)
+                if "error" in result:
+                    sql_error = result["error"]
+                    logger.warning("Two-stage SQL error: {}", sql_error)
+                else:
+                    query_result = result
+                    logger.info("Two-stage SQL → {} rows", result.get("row_count", 0))
+
+            # Stage 2: Format result (streaming)
+            if sql and query_result:
+                rows      = query_result.get("rows", [])
+                columns   = query_result.get("columns", [])
+                row_count = query_result.get("row_count", 0)
+                format_user = (
+                    f"User question: {req.question}\n\n"
+                    f"SQL executed:\n```sql\n{sql}\n```\n\n"
+                    f"Query returned {row_count} row(s). Columns: {', '.join(columns)}\n\n"
+                    f"Data (first {min(50, row_count)} rows):\n{json.dumps(rows[:50], default=str)}"
+                )
+            elif sql and sql_error:
+                format_user = (
+                    f"User question: {req.question}\n\n"
+                    f"SQL attempted:\n```sql\n{sql}\n```\n\n"
+                    f"Execution failed: {sql_error}\n\n"
+                    "Explain the issue and suggest a corrected query."
+                )
+            else:
+                # NO_SQL — conceptual question
+                format_user = f"{_load_description_context()}\n\n---\n\nUser question: {req.question}"
+
+            try:
+                async for chunk in await client.chat(
+                    model=model,
+                    messages=[
+                        {"role": "system", "content": _FORMAT_SYSTEM_PROMPT},
+                        {"role": "user",   "content": format_user},
+                    ],
+                    stream=True,
+                ):
+                    token = _chunk_token(chunk)
+                    if token:
+                        full_text += token
+                        yield f"data: {json.dumps({'type': 'token', 'content': token})}\n\n"
+                    if _chunk_done(chunk):
+                        stats = _chunk_stats(chunk)
+                        dur   = stats["eval_duration"] / 1e9
+                        tps   = stats["eval_count"] / dur if dur > 0 else 0
+                        logger.info(
+                            "Ollama done | model={:<30} | tokens={:4d} | {:.2f}s | {:.1f} tok/s",
+                            stats["model"], stats["eval_count"], dur, tps,
+                        )
+            except Exception as exc:
+                logger.error("Streaming error (two-stage path): {}\n{}", exc, traceback.format_exc())
+                yield f"data: {json.dumps({'type': 'error', 'content': str(exc)})}\n\n"
+                return
+
+        # ── Emit final structured event ───────────────────────────────────
+        yield f"data: {_build_done_event(full_text, query_result)}\n\n"
+
+    return StreamingResponse(
+        token_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control":     "no-cache",
+            "X-Accel-Buffering": "no",
+            "Connection":        "keep-alive",
+        },
     )
 
 
 @router.get("/v2/context")
 def chat_v2_context():
-    """Return the DB context that will be injected into chat prompts."""
-    return {"context": _load_db_context()}
+    """Return the context injected into chat prompts."""
+    return {
+        "sql_context":         _load_sql_context(),
+        "description_context": _load_description_context(),
+    }
