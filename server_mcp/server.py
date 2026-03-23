@@ -48,6 +48,7 @@ if str(_FASTAPI_DIR) not in sys.path:
 from app.db.artifacts import latest_artifact, list_runs, new_run_id, save_artifact
 from app.db.connection import get_connection
 from app.db.descriptions import describe_tables
+from app.db.query import execute_sql_safe
 from app.db.recipes import generate_bi_metadata, generate_event_log_recipes
 from app.db.relationships import infer_relationships
 from app.db.schema import introspect_schema
@@ -214,48 +215,15 @@ if _HAS_FASTMCP:
     # ── Tool 5: execute_sql_safe ───────────────────────────────────────────────
 
     @mcp.tool()
-    def execute_sql_safe(
+    def execute_sql_safe_tool(
         sql: str,
         max_rows: int = 500,
     ) -> Dict[str, Any]:
         """
         Execute a read-only SQL SELECT query against the connected database.
-        Raises an error if the query is not a SELECT statement.
-        Returns up to max_rows rows as a list of dicts.
+        Only SELECT statements are permitted. Returns up to max_rows rows as a list of dicts.
         """
-        # Guard: only allow SELECT statements
-        cleaned = sql.strip().lstrip(";").strip()
-        if not re.match(r"^\s*SELECT\b", cleaned, re.IGNORECASE):
-            return {
-                "error": "Only SELECT statements are allowed. Write operations are blocked.",
-                "sql": sql,
-            }
-
-        # Block dangerous patterns even in subqueries
-        forbidden = re.compile(
-            r"\b(INSERT|UPDATE|DELETE|DROP|TRUNCATE|ALTER|CREATE|GRANT|REVOKE|COPY|SET\s+ROLE|pg_exec)\b",
-            re.IGNORECASE,
-        )
-        if forbidden.search(cleaned):
-            return {"error": "Forbidden keyword detected in SQL.", "sql": sql}
-
-        conn = get_connection()
-        try:
-            cur = conn.cursor()
-            cur.execute(f"SET LOCAL statement_timeout = '30s'")
-            cur.execute(cleaned)
-            cols = [d[0] for d in cur.description]
-            rows = cur.fetchmany(max_rows)
-            cur.close()
-            return {
-                "columns": cols,
-                "row_count": len(rows),
-                "rows": [dict(zip(cols, [str(v) if v is not None else None for v in r])) for r in rows],
-            }
-        except Exception as exc:
-            return {"error": str(exc), "sql": sql}
-        finally:
-            conn.close()
+        return execute_sql_safe(sql, max_rows=max_rows)
 
     # ── Tool 6: process_mining_discover ───────────────────────────────────────
 

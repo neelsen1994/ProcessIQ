@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect } from "react";
 import HelpOutlineIcon from "@mui/icons-material/HelpOutline";
 import Tooltip from "@mui/material/Tooltip";
 import Plot from "react-plotly.js";
@@ -211,15 +211,62 @@ const ChatbotBox = () => {
         throw new Error(`HTTP ${response.status}: ${response.statusText}`);
       }
 
-      const result = await response.json();
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
 
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === botMessageId
-            ? { ...m, text: result.content || "", structured: result, isLoading: false }
-            : m
-        )
-      );
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop(); // keep incomplete last line
+
+        for (const line of lines) {
+          if (!line.startsWith("data: ")) continue;
+          let event;
+          try {
+            event = JSON.parse(line.slice(6));
+          } catch {
+            continue;
+          }
+
+          if (event.type === "token") {
+            // Append token and hide spinner on first token
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === botMessageId
+                  ? { ...m, text: (m.text || "") + event.content, isLoading: false }
+                  : m
+              )
+            );
+          } else if (event.type === "done") {
+            // Replace with clean structured result
+            const structured = {
+              type: event.response_type,
+              content: event.content,
+              data: event.data,
+              visualization_spec: event.visualization_spec,
+            };
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === botMessageId
+                  ? { ...m, text: event.content, structured, isLoading: false }
+                  : m
+              )
+            );
+          } else if (event.type === "error") {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === botMessageId
+                  ? { ...m, text: event.content, isLoading: false }
+                  : m
+              )
+            );
+          }
+        }
+      }
     } catch (error) {
       console.error("Chat v2 error:", error);
       const errMsg =
@@ -345,9 +392,23 @@ const ChatbotBox = () => {
                   ) : message.structured ? (
                     <StructuredContent structured={message.structured} />
                   ) : (
-                    <Typography variant="body2" sx={{ whiteSpace: "pre-wrap" }}>
-                      {message.text}
-                    </Typography>
+                    <Box
+                      sx={{
+                        fontSize: "0.875rem",
+                        lineHeight: 1.65,
+                        "& h1,& h2,& h3,& h4": { mt: 1.5, mb: 0.5, fontWeight: "bold" },
+                        "& ul,& ol": { pl: 2.5, mb: 1 },
+                        "& li": { mb: 0.25 },
+                        "& code": { fontFamily: "monospace", fontSize: "0.8em", bgcolor: "grey.200", px: 0.5, borderRadius: 0.5 },
+                        "& pre": { bgcolor: "grey.200", p: 1, borderRadius: 1, overflowX: "auto", fontSize: "0.8em", my: 1 },
+                        "& table": { borderCollapse: "collapse", width: "100%", fontSize: "0.8em" },
+                        "& th,& td": { border: "1px solid #ccc", p: "4px 8px" },
+                        "& strong": { fontWeight: "bold" },
+                        "& em": { fontStyle: "italic" },
+                        "& p": { mb: 0.75 },
+                      }}
+                      dangerouslySetInnerHTML={{ __html: marked.parse(message.text || "") }}
+                    />
                   )}
                   <Typography
                     variant="caption"
@@ -384,7 +445,7 @@ const ChatbotBox = () => {
           size="small"
           value={inputValue}
           onChange={(e) => setInputValue(e.target.value)}
-          onKeyPress={handleKeyPress}
+          onKeyDown={handleKeyPress}
           multiline
           maxRows={3}
           sx={{ mr: 1 }}
