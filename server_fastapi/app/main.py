@@ -325,6 +325,15 @@ async def lifespan(app: FastAPI):
 app = FastAPI(lifespan=lifespan)
 #app = FastAPI()
 
+# ── CORS — must be added before routers so OPTIONS preflight is handled ─────
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 # ── Preprocessing pipeline (DB onboarding) ──────────────────────────────────
 app.include_router(preprocessing_router.router)
 
@@ -334,14 +343,6 @@ app.include_router(chat_v2_router.router)
 # ── MCP server (mounted at /mcp if fastmcp is installed) ────────────────────
 if _HAS_FASTMCP:
     app.mount("/mcp", get_mcp_asgi_app())
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["http://localhost:5173"],  # your React dev server
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
 
 class RequestModel(BaseModel):
     start_date: Optional[str] = None
