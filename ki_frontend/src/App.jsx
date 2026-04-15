@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import axios from "axios";
 import {
   AppBar,
@@ -23,7 +23,10 @@ import {
   Container,
   Button,
   ListItemButton,
+  ToggleButton,
+  ToggleButtonGroup,
 } from "@mui/material";
+import { marked } from "marked";
 import MenuIcon from "@mui/icons-material/Menu";
 import HomeIcon from "@mui/icons-material/Home";
 
@@ -40,33 +43,15 @@ import FormControl from "@mui/material/FormControl";
 import InputLabel from "@mui/material/InputLabel";
 import { AnalyticsTables } from "./components/AnalyticsTable";
 
-const markdownToHtml = (text) => {
-  if (!text) return text;
-  
-  let html = text;
-  
-  // Process code blocks first (triple backticks)
-  html = html.replace(/```([\s\S]*?)```/g, '<pre><code>$1</code></pre>');
-  
-  // Process other markdown elements
-  html = html
-    // Headers
-    .replace(/^###### (.*$)/gim, '<h6>$1</h6>')
-    .replace(/^##### (.*$)/gim, '<h5>$1</h5>')
-    .replace(/^#### (.*$)/gim, '<h4>$1</h4>')
-    .replace(/^### (.*$)/gim, '<h3>$1</h3>')
-    .replace(/^## (.*$)/gim, '<h2>$1</h2>')
-    .replace(/^# (.*$)/gim, '<h1>$1</h1>')
-    // Bold and Italic combinations
-    .replace(/\*\*\*(.*?)\*\*\*/g, '<strong><em>$1</em></strong>')
-    .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-    .replace(/\*(.*?)\*/g, '<em>$1</em>')
-    // Inline code
-    .replace(/`([^`]+)`/g, '<code>$1</code>')
-    // Line breaks (preserve for pre-wrap)
-    .replace(/\n/g, '\n');
+marked.setOptions({ gfm: true, breaks: true });
 
-  return html;
+const markdownToHtml = (text) => {
+  if (!text) return "";
+  try {
+    return marked.parse(text);
+  } catch {
+    return text;
+  }
 };
 
 const ProcessMiningDashboard = () => {
@@ -99,6 +84,40 @@ const ProcessMiningDashboard = () => {
   const [perspectives, setPerspectives] = useState([]);
   const [llmInsights, setLlmInsights] = useState("");
   const [reportLoading, setReportLoading] = useState(false);
+  const [reportMode, setReportMode] = useState("simple"); // "simple" | "detailed"
+  const [splitRatio, setSplitRatio] = useState(0.75);
+  const splitContainerRef = useRef(null);
+  const draggingRef = useRef(false);
+
+  const handleSplitMouseDown = useCallback((e) => {
+    e.preventDefault();
+    draggingRef.current = true;
+    document.body.style.cursor = "ns-resize";
+    document.body.style.userSelect = "none";
+  }, []);
+
+  useEffect(() => {
+    const handleMove = (e) => {
+      if (!draggingRef.current || !splitContainerRef.current) return;
+      const rect = splitContainerRef.current.getBoundingClientRect();
+      const offset = e.clientY - rect.top;
+      const ratio = offset / rect.height;
+      // clamp so neither pane collapses completely
+      setSplitRatio(Math.min(0.9, Math.max(0.1, ratio)));
+    };
+    const handleUp = () => {
+      if (!draggingRef.current) return;
+      draggingRef.current = false;
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+    };
+    window.addEventListener("mousemove", handleMove);
+    window.addEventListener("mouseup", handleUp);
+    return () => {
+      window.removeEventListener("mousemove", handleMove);
+      window.removeEventListener("mouseup", handleUp);
+    };
+  }, []);
 
   useEffect(() => {
     axios
@@ -288,6 +307,8 @@ const ProcessMiningDashboard = () => {
           end_date: filters.endDate || null,
           include_bi: true,
           stream_narrative: true,
+          audience: reportMode, // "simple" for craftsmen, "detailed" for technical
+          mode: reportMode,
         }),
       });
       if (!resp.ok || !resp.body) {
@@ -544,8 +565,13 @@ const ProcessMiningDashboard = () => {
             ))}
           </Grid>
     
+          {/* Resizable split: Graph Visualization + KI-gestützte Erkenntnisse */}
+          <Box
+            ref={splitContainerRef}
+            sx={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0, mb: 1 }}
+          >
           {/* Graph Visualization */}
-          <Paper sx={{ p: 2, mb: 1, flex: 0.75, display: "flex", justifyContent: "center", alignItems: "center", overflow: "hidden" }}>
+          <Paper sx={{ p: 2, flex: splitRatio, minHeight: 0, display: "flex", justifyContent: "center", alignItems: "center", overflow: "hidden" }}>
             {images && images.length > 0 ? (
               <GraphCarousel images={images} />
             ) : (
@@ -555,27 +581,76 @@ const ProcessMiningDashboard = () => {
             )}
           </Paper>
     
+          {/* Draggable divider */}
+          <Box
+            onMouseDown={handleSplitMouseDown}
+            sx={{
+              height: "8px",
+              cursor: "ns-resize",
+              backgroundColor: "transparent",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              flex: "0 0 auto",
+              my: 0.5,
+              "&:hover > div, &:active > div": { backgroundColor: "primary.main" },
+            }}
+          >
+            <Box sx={{ width: "60px", height: "4px", borderRadius: 2, backgroundColor: "grey.400" }} />
+          </Box>
           {/* Analytics Footer (LLM Insights)  {analytics && <AnalyticsTables analytics={analytics} />} */}
-          <Paper sx={{ p: 3, flex: 0.25, display: "flex", flexDirection: "column", overflow: "auto"}}>
-            <Typography variant="h6" fontWeight="bold" gutterBottom>
-              KI-gestützte Erkenntnisse
-            </Typography>
+          <Paper sx={{ p: 3, flex: 1 - splitRatio, minHeight: 0, display: "flex", flexDirection: "column", overflow: "auto"}}>
+            <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", mb: 1 }}>
+              <Typography variant="h6" fontWeight="bold">
+                KI-gestützte Erkenntnisse
+              </Typography>
+              <ToggleButtonGroup
+                size="small"
+                exclusive
+                value={reportMode}
+                onChange={(_, v) => v && setReportMode(v)}
+                aria-label="Erklärungsmodus"
+              >
+                <ToggleButton value="simple" sx={{ textTransform: "none", px: 1.5 }}>Einfache</ToggleButton>
+                <ToggleButton value="detailed" sx={{ textTransform: "none", px: 1.5 }}>Detailed</ToggleButton>
+              </ToggleButtonGroup>
+            </Box>
             <Divider sx={{ mb: 2 }} />
             <Typography
             variant="body1"
             component="div"
-            sx={{ 
-              whiteSpace: "pre-wrap",
-              lineHeight: 1.6,
-              // Markdown styling
-              '& h1': { fontSize: '1.8rem', fontWeight: 'bold', mt: 3, mb: 2 },
-              '& h2': { fontSize: '1.5rem', fontWeight: 'bold', mt: 2.5, mb: 1.5 },
-              '& h3': { fontSize: '1.3rem', fontWeight: 'bold', mt: 2, mb: 1 },
-              '& h4': { fontSize: '1.1rem', fontWeight: 'bold', mt: 1.5, mb: 0.75 },
-              '& h5': { fontSize: '1rem', fontWeight: 'bold', mt: 1, mb: 0.5 },
-              '& h6': { fontSize: '0.9rem', fontWeight: 'bold', mt: 1, mb: 0.5 },
-              '& strong': { fontWeight: 'bold' },
+            sx={{
+              lineHeight: 1.65,
+              color: 'text.primary',
+              '& > *:first-of-type': { mt: 0 },
+              '& > *:last-child': { mb: 0 },
+              '& p': { my: 1.25 },
+              '& h1': { fontSize: '1.6rem', fontWeight: 600, mt: 2.5, mb: 1.25, letterSpacing: '-0.01em' },
+              '& h2': { fontSize: '1.3rem', fontWeight: 600, mt: 2.25, mb: 1, letterSpacing: '-0.01em' },
+              '& h3': { fontSize: '1.1rem', fontWeight: 600, mt: 2, mb: 0.75 },
+              '& h4': { fontSize: '1rem', fontWeight: 600, mt: 1.5, mb: 0.5 },
+              '& h5, & h6': { fontSize: '0.95rem', fontWeight: 600, mt: 1.25, mb: 0.5 },
+              '& strong': { fontWeight: 600 },
               '& em': { fontStyle: 'italic' },
+              '& ul, & ol': { pl: 3, my: 1 },
+              '& li': { my: 0.35 },
+              '& li > p': { my: 0.25 },
+              '& hr': {
+                border: 'none',
+                borderTop: '1px solid',
+                borderColor: 'divider',
+                my: 2,
+              },
+              '& blockquote': {
+                borderLeft: '3px solid',
+                borderColor: 'primary.light',
+                color: 'text.secondary',
+                pl: 2,
+                ml: 0,
+                my: 1.5,
+                fontStyle: 'italic',
+              },
+              '& a': { color: 'primary.main', textDecoration: 'none', '&:hover': { textDecoration: 'underline' } },
               '& code': {
                 backgroundColor: 'grey.100',
                 padding: '2px 6px',
@@ -585,24 +660,33 @@ const ProcessMiningDashboard = () => {
               },
               '& pre': {
                 backgroundColor: 'grey.100',
-                padding: 2,
+                padding: 1.5,
                 borderRadius: 1,
                 overflowX: 'auto',
                 fontFamily: 'monospace',
                 fontSize: '0.85em',
-                my: 2
-              }
+                my: 1.5,
+              },
+              '& pre code': { backgroundColor: 'transparent', padding: 0 },
+              '& table': { borderCollapse: 'collapse', my: 1.5, width: '100%' },
+              '& th, & td': { border: '1px solid', borderColor: 'divider', px: 1, py: 0.5, textAlign: 'left' },
+              '& th': { backgroundColor: 'grey.50', fontWeight: 600 },
             }}
-            dangerouslySetInnerHTML={{ 
-              __html: llmInsights 
+            dangerouslySetInnerHTML={{
+              __html: llmInsights
                 ? markdownToHtml(llmInsights)
-                : (loading ? "Einblicke werden geladen..." : "Bitte starten Sie das Process Mining.")
+                : `<p style="color:#6b7280;font-style:italic">${
+                    loading || reportLoading
+                      ? "Einblicke werden geladen..."
+                      : "Bitte starten Sie das Process Mining."
+                  }</p>`,
             }}
             />
-            
-              
-            
-          </Paper>        
+
+
+
+          </Paper>
+          </Box>
         </Box>
 
         {/* Right Section - 1/3 width (Chatbot) */}
