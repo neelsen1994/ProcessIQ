@@ -1,0 +1,150 @@
+"""
+Build pm4py-ready event logs from onboarding `perspectives.json` artifacts.
+
+A perspective describes, for a chosen case-id column, which tables are
+activity tables and which timestamp columns in them represent events.
+This module turns that spec into a unified DataFrame with columns
+``project_id``, ``activity``, ``timestamp`` — the same shape the legacy
+Konz-Schafer MySQL pipeline produced, so downstream pm4py code is reusable.
+"""
+from __future__ import annotations
+
+import logging
+from typing import Any, Dict, List, Optional, Tuple
+
+import pandas as pd
+
+from app.db import artifacts as _artifacts
+from app.db.connection import get_connection
+
+logger = logging.getLogger(__name__)
+
+_PERSPECTIVES_FILE = "perspectives.json"
+
+
+# ─── Artifact access ─────────────────────────────────────────────────────────
+
+def _load_latest_perspectives() -> List[Dict[str, Any]]:
+    data = _artifacts.latest_artifact(_PERSPECTIVES_FILE)
+    if not data:
+        return []
+    return data if isinstance(data, list) else []
+
+
+def list_perspectives_summary() -> List[Dict[str, Any]]:
+    """Lightweight list for the frontend dropdown."""
+    out = []
+    for p in _load_latest_perspectives():
+        out.append({
+            "perspective_id": p.get("perspective_id"),
+            "label": p.get("label"),
+            "case_id_column": p.get("case_id_column"),
+            "anchor_table": p.get("anchor_table"),
+            "activity_table_count": p.get("activity_table_count"),
+            "coverage": p.get("coverage"),
+            "confidence": p.get("confidence"),
+            "detection_method": p.get("_detection_method"),
+        })
+    return out
+
+
+def _find_perspective(perspective_id: str) -> Optional[Dict[str, Any]]:
+    for p in _load_latest_perspectives():
+        if p.get("perspective_id") == perspective_id:
+            return p
+    return None
+
+
+# ─── Event-log assembly ──────────────────────────────────────────────────────
+
+def _split_qualified(full_table: str) -> Tuple[str, str]:
+    if "." in full_table:
+        schema, table = full_table.split(".", 1)
+    else:
+        schema, table = "public", full_table
+    return schema, table
+
+
+def _quote_ident(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
+def _fetch_activity_events(
+    conn,
+    full_table: str,
+    case_col: str,
+    ts_col: str,
+    activity: str,
+) -> pd.DataFrame:
+    schema, table = _split_qualified(full_table)
+    sql = (
+        f"SELECT {_quote_ident(case_col)} AS project_id, "
+        f"{_quote_ident(ts_col)} AS ts "
+        f"FROM {_quote_ident(schema)}.{_quote_ident(table)} "
+        f"WHERE {_quote_ident(case_col)} IS NOT NULL "
+        f"AND {_quote_ident(ts_col)} IS NOT NULL"
+    )
+    df = pd.read_sql(sql, conn)
+    if df.empty:
+        return df
+    df["activity"] = activity
+    return df
+
+
+def build_event_log(perspective_id: str) -> pd.DataFrame:
+    """
+    Build an event log DataFrame (columns: project_id, activity, timestamp)
+    for the given perspective, sourced from PostgreSQL via
+    ``app.db.connection.get_connection``.
+    """
+    perspective = _find_perspective(perspective_id)
+    if perspective is None:
+        raise ValueError(
+            f"Perspective '{perspective_id}' not found in latest perspectives artifact"
+        )
+
+    frames: List[pd.DataFrame] = []
+    conn = get_connection()
+    try:
+        for at in perspective.get("activity_tables", []):
+            table = at["table"]
+            case_col = at["case_id_column"]
+            for ev in at.get("events", []):
+                ts_col = ev.get("timestamp_column")
+                activity = ev.get("activity")
+                if not ts_col or not activity:
+                    continue
+                try:
+                    df = _fetch_activity_events(conn, table, case_col, ts_col, activity)
+                except Exception as exc:
+                    logger.warning(
+                        "Skipping %s.%s (%s → %s): %s",
+                        table, ts_col, case_col, activity, exc,
+                    )
+                    continue
+                if not df.empty:
+                    frames.append(df)
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+    if not frames:
+        return pd.DataFrame(columns=["project_id", "activity", "timestamp"])
+
+    event_log = pd.concat(frames, ignore_index=True)
+
+    ts = pd.to_datetime(event_log["ts"], errors="coerce", utc=True)
+    event_log = event_log.loc[ts.notna()].copy()
+    ts = ts.loc[event_log.index]
+    event_log["timestamp"] = ts.dt.strftime("%Y-%m-%d %H:%M:%S") + "+0000"
+    event_log = event_log.drop(columns=["ts"])
+
+    event_log["project_id"] = event_log["project_id"].astype(str)
+
+    logger.info(
+        "Built event log for perspective '%s': %d events across %d activities",
+        perspective_id, len(event_log), event_log["activity"].nunique(),
+    )
+    return event_log.reset_index(drop=True)
