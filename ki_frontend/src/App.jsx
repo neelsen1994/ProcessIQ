@@ -91,11 +91,21 @@ const ProcessMiningDashboard = () => {
     endActivity: "All",
     outputFormat: "png",
     visType: "hnet",
+    perspective: "legacy_reitervogt",
     projectType: "fensterbauer",
     projectVolume: "100",
     partnerType: "All"
   });
+  const [perspectives, setPerspectives] = useState([]);
   const [llmInsights, setLlmInsights] = useState("");
+  const [reportLoading, setReportLoading] = useState(false);
+
+  useEffect(() => {
+    axios
+      .get("http://141.79.232.130:7000/pm-db/perspectives/")
+      .then((res) => setPerspectives(res.data?.perspectives || []))
+      .catch((err) => console.warn("Failed to load perspectives:", err));
+  }, []);
   useEffect(() => {
     console.log("Updated startDate:", filters.startDate);
     console.log("Updated endDate:", filters.endDate);
@@ -114,6 +124,7 @@ const ProcessMiningDashboard = () => {
         end_activity: filters.endActivity === "All" ? null : filters.endActivity,
         output_format: filters.outputFormat,
         vis_type: filters.visType,
+        perspective_id: filters.perspective,
       });
 
       const response = await axios.post(
@@ -127,6 +138,7 @@ const ProcessMiningDashboard = () => {
             filters.endActivity === "All" ? null : filters.endActivity,
           output_format: filters.outputFormat,
           vis_type: filters.visType,
+          perspective_id: filters.perspective,
         },
         {
          // responseType: "blob",                                      here changed
@@ -186,9 +198,12 @@ const ProcessMiningDashboard = () => {
 //
       //setLoading(false);
 
+      // Auto-call to /generate disabled — user now triggers reports explicitly
+      // via the "Bericht erstellen" button (which calls /pm-report/).
+      /*
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 30000); // 30s timeout
-  
+
       const response_2 = await fetch("http://141.79.232.130:7000/generate", {
         method: "POST",
         headers: {
@@ -199,32 +214,31 @@ const ProcessMiningDashboard = () => {
         body: JSON.stringify({ prompt: newPrompt }),
         signal: controller.signal,
       });
-  
+
       clearTimeout(timeoutId);
-  
+
       if (!response_2.ok) {
         throw new Error(`HTTP error! status: ${response_2.status}`);
       }
-  
+
       if (!response_2.body) {
         throw new Error("ReadableStream not supported in this browser");
       }
-  
+
       const reader = response_2.body.getReader();
       const decoder = new TextDecoder();
       let partialText = "";
-  
+
       while (true) {
         const { done, value } = await reader.read();
         if (done) {
           console.log("Stream completed successfully");
           break;
         }
-  
+
         const chunk = decoder.decode(value, { stream: true });
         console.log("Received raw chunk:", chunk);
-  
-        // Parse SSE-style messages (data: ...)
+
         const lines = chunk.split("\n");
         console.log("Received LINES:", lines);
         for (const line of lines) {
@@ -232,7 +246,7 @@ const ProcessMiningDashboard = () => {
             const escapedData = line.slice(6);
             const data = escapedData.replace(/\\n/g, '\n');
             console.log("Sliced data:", data);
-  
+
             if (data === "[DONE]") {
               console.log("Stream ended with DONE signal");
               continue;
@@ -240,26 +254,66 @@ const ProcessMiningDashboard = () => {
             if (data.startsWith("[ERROR]")) {
               throw new Error(data.slice(7));
             }
-  
+
             partialText += data;
-  
-            // Update insights progressively
+
             if (data) {
               setLlmInsights(prev => prev + data);
             }
-            //setLlmInsights(prev => prev + data);
           }
         }
-  
-        // small delay for smooth UI update
+
         await new Promise(resolve => setTimeout(resolve, 20));
       }
-  
+      */
+
       setLoading(false);
 
     } catch (error) {
       console.error("Error fetching process mining data:", error);
       console.log("URL used for request:", someUrl);
+    }
+  };
+
+  const fetchReport = async () => {
+    setLlmInsights("");
+    setReportLoading(true);
+    try {
+      const resp = await fetch("http://141.79.232.130:7000/pm-report/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Accept": "text/event-stream" },
+        body: JSON.stringify({
+          perspective_id: filters.perspective,
+          start_date: filters.startDate || null,
+          end_date: filters.endDate || null,
+          include_bi: true,
+          stream_narrative: true,
+        }),
+      });
+      if (!resp.ok || !resp.body) {
+        const txt = await resp.text().catch(() => resp.statusText);
+        throw new Error(`/pm-report/ failed: ${resp.status} ${txt}`);
+      }
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const chunk = decoder.decode(value, { stream: true });
+        for (const line of chunk.split("\n")) {
+          if (!line.startsWith("data: ")) continue;
+          const raw = line.slice(6);
+          const data = raw.replace(/\\n/g, "\n");
+          if (data === "[DONE]") continue;
+          if (data.startsWith("[ERROR]")) throw new Error(data.slice(7));
+          setLlmInsights((prev) => prev + data);
+        }
+      }
+    } catch (err) {
+      console.error("Report error:", err);
+      setLlmInsights((prev) => prev + `\n\n**Fehler:** ${err.message}`);
+    } finally {
+      setReportLoading(false);
     }
   };
 
@@ -303,6 +357,28 @@ const ProcessMiningDashboard = () => {
         </Typography>
         <Divider sx={{ mb: 4 }} />
       
+        <TextField
+          fullWidth
+          label="Prozessperspektive"
+          value={filters.perspective}
+          onChange={(e) => setFilters({ ...filters, perspective: e.target.value })}
+          size="small"
+          select
+          sx={{ mb: 2 }}
+        >
+          {perspectives.length === 0 && (
+            <MenuItem value="legacy_reitervogt">reitervogt (legacy MySQL)</MenuItem>
+          )}
+          {perspectives.map((p) => (
+            <MenuItem key={p.perspective_id} value={p.perspective_id}>
+              {p.label}
+              {p.activity_table_count
+                ? ` · ${p.activity_table_count} Tabellen`
+                : ""}
+            </MenuItem>
+          ))}
+        </TextField>
+
         <TextField
           fullWidth
           label="Diagrammtyp"
@@ -443,6 +519,7 @@ const ProcessMiningDashboard = () => {
             <FilterAltIcon />
           </IconButton>
           <Button variant="contained" onClick={fetchProcessMiningData} sx={{backgroundColor: "#000000", width: "180px"}}>{loading ? <CircularProgress size={24} /> : "Filter anwenden"}</Button>
+          <Button variant="outlined" onClick={fetchReport} disabled={reportLoading} sx={{ ml: 1, width: "180px" }}>{reportLoading ? <CircularProgress size={24} /> : "Bericht erstellen"}</Button>
           
         </Paper>
       </Box>
