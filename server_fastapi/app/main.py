@@ -43,6 +43,10 @@ from app.rag.get_embedding_function import get_embedding_function
 import ollama
 from app.routers import preprocessing as preprocessing_router
 from app.routers import chat_v2 as chat_v2_router
+from app.pm import perspective_eventlog
+from app.analytics import report_bundle as _report_bundle
+from app.analytics.prompt_template import build_report_prompt
+from app.db import artifacts as _artifacts_mod
 try:
     import sys, pathlib
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
@@ -351,6 +355,10 @@ class RequestModel(BaseModel):
     end_activity: Optional[str] = None
     output_format: str = Form("png")
     vis_type: str = Form("hnet")
+    # When set, build the event log from the named perspective in the latest
+    # onboarding artifact (PostgreSQL). The sentinel "legacy_konzschafer"
+    # (or None) selects the hard-coded MySQL 5-table pipeline.
+    perspective_id: Optional[str] = None
 
 CHROMA_PATH = "chroma_2" #"chroma"
 COLLECTION_NAME = "Bottlenecks_Deutch"
@@ -1108,6 +1116,148 @@ async def generate(request: Request):
         },
     )
 
+@app.get("/pm-db/perspectives/")
+async def list_pm_perspectives():
+    """List process perspectives from the latest onboarding artifact."""
+    try:
+        perspectives = perspective_eventlog.list_perspectives_summary()
+    except Exception as exc:
+        logger.error(f"Failed to load perspectives artifact: {exc}")
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    legacy = {
+        "perspective_id": "legacy_konzschafer",
+        "label": "Konz-Schafer (legacy MySQL)",
+        "case_id_column": "project_id",
+        "anchor_table": None,
+        "activity_table_count": 5,
+        "coverage": 5,
+        "confidence": 1.0,
+        "detection_method": "legacy",
+    }
+    return {"perspectives": [legacy, *perspectives]}
+
+
+class ReportRequest(BaseModel):
+    perspective_id: str
+    start_date: Optional[str] = None
+    end_date: Optional[str] = None
+    # When false, skip Postgres BI aggregates (faster, smaller bundle).
+    include_bi: bool = True
+    # When true, stream an LLM-generated narrative instead of returning JSON.
+    stream_narrative: bool = False
+
+
+def _build_log_for_perspective(perspective_id: str, start_date: Optional[str], end_date: Optional[str]):
+    """Build a pm4py log for the given perspective id, honouring optional date filters."""
+    use_legacy = (not perspective_id) or perspective_id == "legacy_konzschafer"
+    if use_legacy:
+        df_inv = process_invoice_db(load_table_to_dataframe("modul_invoice_important"))
+        invoice = load_table_to_dataframe("modul_invoice_important")
+        df_paid = process_paid_db(load_table_to_dataframe("modul_invoice_paid_important"), invoice)
+        df_project = process_project_db(load_table_to_dataframe("modul_project_important"))
+        df_offer = process_offer_db(load_table_to_dataframe("modul_offer_important"))
+        df_work = process_work_db(load_table_to_dataframe("modul_kostenkontrolle_buchungen_important"))
+        event_log = pd.concat([df_offer, df_project, df_work, df_inv, df_paid], ignore_index=True)
+    else:
+        event_log = perspective_eventlog.build_event_log(perspective_id)
+
+    if event_log.empty:
+        return None
+
+    event_log = pm.format_dataframe(
+        event_log,
+        case_id="project_id",
+        activity_key="activity",
+        timestamp_key="timestamp",
+        timest_format="%Y-%m-%d %H:%M:%S%z",
+    )
+
+    if start_date:
+        sd = datetime.strptime(start_date, "%Y-%m-%d").replace(tzinfo=pytz.UTC)
+        event_log = event_log[event_log["time:timestamp"] >= sd]
+    if end_date:
+        ed = datetime.strptime(end_date, "%Y-%m-%d").replace(tzinfo=pytz.UTC)
+        event_log = event_log[event_log["time:timestamp"] <= ed]
+
+    return log_converter.apply(event_log)
+
+
+@app.post("/pm-report/")
+async def pm_report(req: ReportRequest):
+    """Build (or load cached) the full PM + BI report bundle for a perspective.
+
+    Returns JSON with the bundle; when ``stream_narrative`` is true, streams
+    an LLM-generated German markdown narrative (Ollama) built from the bundle.
+    """
+    try:
+        log = _build_log_for_perspective(req.perspective_id, req.start_date, req.end_date)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+    except Exception as e:
+        logger.error(f"Failed to build log for perspective '{req.perspective_id}': {e}")
+        raise HTTPException(status_code=500, detail=str(e)) from e
+
+    if log is None or len(log) == 0:
+        raise HTTPException(status_code=404, detail="Empty event log — nothing to report.")
+
+    try:
+        heu_net = heuristics_miner.apply_heu(
+            log,
+            parameters={
+                heuristics_miner.Variants.CLASSIC.value.Parameters.DEPENDENCY_THRESH: 0.5
+            },
+        )
+    except Exception as e:
+        logger.warning(f"Heuristics miner failed; continuing without heu_net: {e}")
+        heu_net = None
+
+    bundle = _report_bundle.build_report_bundle(
+        perspective_id=req.perspective_id,
+        log=log,
+        heu_net=heu_net,
+        include_bi=req.include_bi,
+    )
+
+    run_id = _artifacts_mod.new_run_id()
+    try:
+        _report_bundle.persist_report(run_id, req.perspective_id, bundle)
+    except Exception as e:
+        logger.warning(f"Failed to persist report bundle: {e}")
+
+    if not req.stream_narrative:
+        return JSONResponse(content={"run_id": run_id, "bundle": bundle})
+
+    prompt = build_report_prompt(bundle)
+    payload = {"model": OLLAMA_MODEL, "prompt": prompt, "stream": True}
+
+    async def narrative_stream():
+        try:
+            async with httpx.AsyncClient(timeout=None) as client:
+                async with client.stream("POST", OLLAMA_URL, json=payload) as resp:
+                    async for line in resp.aiter_lines():
+                        if not line.strip():
+                            continue
+                        try:
+                            data = json.loads(line)
+                        except json.JSONDecodeError:
+                            continue
+                        if data.get("done"):
+                            yield "data: [DONE]\n\n"
+                            break
+                        chunk = data.get("response", "")
+                        if chunk:
+                            yield f"data: {chunk.replace(chr(10), chr(92) + 'n')}\n\n"
+        except Exception as exc:
+            logger.error(f"LLM narrative stream failed: {exc}")
+            yield f"data: [ERROR] {exc}\n\n"
+
+    return StreamingResponse(
+        narrative_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
+    )
+
+
 @app.post("/pm-db-visualization/")
 async def process_mining_db(request: RequestModel):
     """
@@ -1126,20 +1276,38 @@ async def process_mining_db(request: RequestModel):
         raise HTTPException(status_code=400, detail="Invalid model type. Choose 'hnet', 'dfg', 'bpmn' or 'pt'.")
 
     try:
-        logger.info("Starting process mining from MySQL database")
+        use_legacy = (
+            not request.perspective_id
+            or request.perspective_id == "legacy_konzschafer"
+        )
         logger.debug(f"Output format requested: {request.output_format}")
         logger.debug(f"VisType requested: {request.vis_type}")
 
-        # Fetch tables from the database
-        df_inv = process_invoice_db(load_table_to_dataframe("modul_invoice_important"))
-        invoice = load_table_to_dataframe("modul_invoice_important")
-        df_paid = process_paid_db(load_table_to_dataframe("modul_invoice_paid_important"), invoice)
-        df_project = process_project_db(load_table_to_dataframe("modul_project_important"))
-        df_offer = process_offer_db(load_table_to_dataframe("modul_offer_important"))
-        df_work = process_work_db(load_table_to_dataframe("modul_kostenkontrolle_buchungen_important"))
-
-        # Combine processed logs into a single event log
-        event_log = pd.concat([df_offer, df_project, df_work, df_inv, df_paid], ignore_index=True)
+        if use_legacy:
+            logger.info("Starting process mining from MySQL database (legacy Konz-Schafer)")
+            df_inv = process_invoice_db(load_table_to_dataframe("modul_invoice_important"))
+            invoice = load_table_to_dataframe("modul_invoice_important")
+            df_paid = process_paid_db(load_table_to_dataframe("modul_invoice_paid_important"), invoice)
+            df_project = process_project_db(load_table_to_dataframe("modul_project_important"))
+            df_offer = process_offer_db(load_table_to_dataframe("modul_offer_important"))
+            df_work = process_work_db(load_table_to_dataframe("modul_kostenkontrolle_buchungen_important"))
+            event_log = pd.concat([df_offer, df_project, df_work, df_inv, df_paid], ignore_index=True)
+        else:
+            logger.info(
+                f"Starting process mining from PostgreSQL via perspective '{request.perspective_id}'"
+            )
+            try:
+                event_log = perspective_eventlog.build_event_log(request.perspective_id)
+            except ValueError as _perr:
+                raise HTTPException(status_code=404, detail=str(_perr)) from _perr
+            if event_log.empty:
+                raise HTTPException(
+                    status_code=404,
+                    detail=(
+                        f"Perspective '{request.perspective_id}' produced an empty event log "
+                        "(no rows found in the referenced tables)."
+                    ),
+                )
 
         event_log = pm.format_dataframe(
             event_log, case_id="project_id", activity_key="activity",
