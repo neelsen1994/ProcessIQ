@@ -25,6 +25,8 @@ import {
   ListItemButton,
   ToggleButton,
   ToggleButtonGroup,
+  Tab,
+  Tabs,
 } from "@mui/material";
 import { marked } from "marked";
 import MenuIcon from "@mui/icons-material/Menu";
@@ -39,6 +41,7 @@ import MuiDateEnd from './components/MuiDateEnd'
 import MuiBreadcrumbs from './components/MuiBreadcrumbs'
 import ChatbotBox from "./components/ChatbotBox";
 import GraphCarousel from "./components/GraphCarousel";
+import ERDiagramTab from "./components/ERDiagramTab";
 import FormControl from "@mui/material/FormControl";
 import InputLabel from "@mui/material/InputLabel";
 import { AnalyticsTables } from "./components/AnalyticsTable";
@@ -87,6 +90,7 @@ const ProcessMiningDashboard = () => {
   const [llmInsights, setLlmInsights] = useState("");
   const [reportLoading, setReportLoading] = useState(false);
   const [reportMode, setReportMode] = useState("simple"); // "simple" | "detailed"
+  const [graphTab, setGraphTab] = useState(0); // 0: process graph, 1: ER diagram
   const [splitRatio, setSplitRatio] = useState(0.75);
   const splitContainerRef = useRef(null);
   const draggingRef = useRef(false);
@@ -575,15 +579,34 @@ const ProcessMiningDashboard = () => {
             ref={splitContainerRef}
             sx={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0, mb: 1 }}
           >
-          {/* Graph Visualization */}
-          <Paper sx={{ p: 2, flex: splitRatio, minHeight: 0, display: "flex", justifyContent: "center", alignItems: "center", overflow: "hidden" }}>
-            {images && images.length > 0 ? (
-              <GraphCarousel images={images} />
-            ) : (
-              <Typography variant="body1" color="textSecondary">
-                {t("noGraph")}
-              </Typography>
-            )}
+          {/* Graph Visualization — tabs: process graph | ER diagram */}
+          <Paper sx={{ p: 1, flex: splitRatio, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}>
+            <Tabs
+              value={graphTab}
+              onChange={(_, v) => setGraphTab(v)}
+              sx={{ minHeight: 36, mb: 1, borderBottom: 1, borderColor: "divider" }}
+            >
+              <Tab label={t("tabProcessGraph")} sx={{ textTransform: "none", minHeight: 36 }} />
+              <Tab label={t("tabErDiagram")} sx={{ textTransform: "none", minHeight: 36 }} />
+            </Tabs>
+            <Box sx={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
+              {graphTab === 0 && (
+                <Box sx={{ flex: 1, minHeight: 0, display: "flex", justifyContent: "center", alignItems: "center", p: 1 }}>
+                  {images && images.length > 0 ? (
+                    <GraphCarousel images={images} />
+                  ) : (
+                    <Typography variant="body1" color="textSecondary">
+                      {t("noGraph")}
+                    </Typography>
+                  )}
+                </Box>
+              )}
+              {graphTab === 1 && (
+                <Box sx={{ flex: 1, minHeight: 0, p: 1 }}>
+                  <ERDiagramTab />
+                </Box>
+              )}
+            </Box>
           </Paper>
     
           {/* Draggable divider */}
