@@ -24,6 +24,7 @@ import {
 import SendIcon from "@mui/icons-material/Send";
 import SmartToyIcon from "@mui/icons-material/SmartToy";
 import PersonIcon from "@mui/icons-material/Person";
+import { useLanguage } from "../i18n/LanguageContext";
 
 const BACKEND_URL = "http://141.79.232.130:7000";
 
@@ -163,10 +164,15 @@ function StructuredContent({ structured }) {
 // ─── ChatbotBox ───────────────────────────────────────────────────────────────
 
 const ChatbotBox = () => {
+  const { language, t } = useLanguage();
+  const greeting =
+    language === "en"
+      ? "Hello! I'm your Process Mining assistant. How can I help you?"
+      : "Hallo! Ich bin Ihr Process Mining-Assistent. Wie kann ich Ihnen helfen?";
   const [messages, setMessages] = useState([
     {
       id: 1,
-      text: "Hallo! Ich bin Ihr Process Mining-Assistent. Wie kann ich Ihnen helfen?",
+      text: greeting,
       sender: "bot",
       timestamp: new Date(),
     },
@@ -204,7 +210,7 @@ const ChatbotBox = () => {
       const response = await fetch(`${BACKEND_URL}/chat/v2`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question }),
+        body: JSON.stringify({ question, language }),
       });
 
       if (!response.ok) {
@@ -271,8 +277,8 @@ const ChatbotBox = () => {
       console.error("Chat v2 error:", error);
       const errMsg =
         error.name === "AbortError"
-          ? "Zeitüberschreitung. Bitte erneut versuchen."
-          : `Verbindungsfehler: ${error.message}`;
+          ? (language === "en" ? "Timeout. Please try again." : "Zeitüberschreitung. Bitte erneut versuchen.")
+          : `${language === "en" ? "Connection error" : "Verbindungsfehler"}: ${error.message}`;
       setMessages((prev) =>
         prev.map((m) =>
           m.id === botMessageId ? { ...m, text: errMsg, isLoading: false } : m
@@ -310,19 +316,19 @@ const ChatbotBox = () => {
       >
         <Typography variant="h6" sx={{ display: "flex", alignItems: "center" }}>
           <SmartToyIcon sx={{ mr: 1 }} />
-          Process Mining Assistant
+          {t("chatbotTitle")}
         </Typography>
         <Tooltip
           title={
             <Box>
               <Typography sx={{ fontWeight: 700, fontSize: "1.1rem", mb: 1 }}>
-                💡 Beispiel-Fragen:
+                💡 {t("exampleQuestions")}
               </Typography>
               <ul style={{ paddingLeft: "20px", margin: "6px 0", fontSize: "0.95rem" }}>
-                <li>„Zeig mir den häufigsten Prozesspfad."</li>
-                <li>„Wo sind meine Bottlenecks?"</li>
-                <li>„Wie lange dauert der Prozess durchschnittlich?"</li>
-                <li>„Welche Aktivität kostet am meisten?"</li>
+                <li>{t("exampleQ1")}</li>
+                <li>{t("exampleQ2")}</li>
+                <li>{t("exampleQ3")}</li>
+                <li>{t("exampleQ4")}</li>
               </ul>
             </Box>
           }
@@ -386,7 +392,7 @@ const ChatbotBox = () => {
                     <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
                       <CircularProgress size={16} />
                       <Typography variant="body2" color="text.secondary">
-                        Antwort wird generiert…
+                        {language === "en" ? "Generating response…" : "Antwort wird generiert…"}
                       </Typography>
                     </Box>
                   ) : message.structured ? (
@@ -441,7 +447,7 @@ const ChatbotBox = () => {
         <TextField
           fullWidth
           variant="outlined"
-          placeholder="Frage stellen..."
+          placeholder={t("chatPlaceholder")}
           size="small"
           value={inputValue}
           onChange={(e) => setInputValue(e.target.value)}

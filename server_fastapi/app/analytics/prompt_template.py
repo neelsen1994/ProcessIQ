@@ -99,7 +99,25 @@ def _dq_section(dq: Dict[str, Any]) -> str:
     return _bullets(lines)
 
 
-def build_report_prompt(bundle: Dict[str, Any]) -> str:
+def _language_directive(lang: str) -> str:
+    if lang == "en":
+        return (
+            "CRITICAL LANGUAGE RULE: Write the ENTIRE report in English. "
+            "All headings, prose, bullet points, and table text must be in English. "
+            "Translate any German terms (including the headings, activity names where "
+            "reasonable, and section titles below) to English in your output. "
+            "Do NOT respond in German under any circumstance."
+        )
+    return (
+        "CRITICAL LANGUAGE RULE: Schreibe den GESAMTEN Bericht auf Deutsch. "
+        "Alle Überschriften, Fließtext, Aufzählungen und Tabellentexte müssen auf Deutsch sein. "
+        "Antworte NICHT auf Englisch."
+    )
+
+
+def build_report_prompt(bundle: Dict[str, Any], language: str = "de") -> str:
+    lang = "en" if (language or "de").lower().startswith("en") else "de"
+    directive = _language_directive(lang)
     persp = bundle.get("perspective", {})
     ov = bundle.get("overview", {})
     ck = bundle.get("case_kpis", {})
@@ -115,8 +133,11 @@ def build_report_prompt(bundle: Dict[str, Any]) -> str:
         f"P95 {_fmt_num(ck.get('p95_case_duration_days'))})"
     )
 
-    prompt = f"""Du bist Prozessanalyst. Erstelle einen klaren, strukturierten Management-Bericht
-auf Deutsch (Markdown) basierend auf den folgenden Prozess- und BI-Metriken.
+    lang_label = "English" if lang == "en" else "Deutsch"
+    prompt = f"""{directive}
+
+Du bist Prozessanalyst. Erstelle einen klaren, strukturierten Management-Bericht
+auf {lang_label} (Markdown) basierend auf den folgenden Prozess- und BI-Metriken.
 Schreibe nüchtern, konkret, ohne Floskeln. Priorisiere: (1) Engpässe und ihre
 Geschäftswirkung, (2) auffällige Varianten/Schleifen, (3) Datenqualität.
 
@@ -152,5 +173,7 @@ Struktur des Berichts:
 
 Verwende die genauen Zahlen oben. Keine neuen Zahlen erfinden. Zitiere Aktivitätsnamen
 wörtlich.
+
+{directive}
 """
     return prompt

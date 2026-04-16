@@ -50,6 +50,7 @@ OLLAMA_HOST  = os.getenv("OLLAMA_HOST", "")
 class ChatV2Request(BaseModel):
     question: str
     ollama_model: Optional[str] = None
+    language: Optional[str] = "de"  # "de" | "en"
 
 
 class StructuredResponse(BaseModel):
@@ -98,6 +99,37 @@ def _dispatch_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         max_rows = min(int(args.get("max_rows", 500)), 1000)
         return execute_sql_safe(sql, max_rows=max_rows)
     return {"error": f"Unknown tool '{name}'"}
+
+
+# ─── Language enforcement ────────────────────────────────────────────────────
+
+def _normalize_lang(lang: Optional[str]) -> str:
+    l = (lang or "de").lower().strip()
+    return "en" if l.startswith("en") else "de"
+
+
+def _language_directive(lang: str) -> str:
+    """Strict language instruction — placed at top AND bottom of the system
+    prompt to maximise adherence (models regularly ignore a single mention)."""
+    if lang == "en":
+        return (
+            "CRITICAL LANGUAGE RULE: You MUST respond ENTIRELY in English. "
+            "All prose, headings, bullet points, table content, and explanations "
+            "must be in English. Do NOT use German under any circumstance, even "
+            "if the database contains German column names or the user writes in German. "
+            "Translate German terms to English in your response."
+        )
+    return (
+        "CRITICAL LANGUAGE RULE: You MUST respond ENTIRELY in German (Deutsch). "
+        "All prose, headings, bullet points, table content, and explanations "
+        "must be in German. Do NOT use English under any circumstance, even "
+        "if the user writes in English. Translate to German in your response."
+    )
+
+
+def _with_language(system_prompt: str, lang: str) -> str:
+    directive = _language_directive(lang)
+    return f"{directive}\n\n{system_prompt}\n\n{directive}"
 
 
 # ─── System prompts ───────────────────────────────────────────────────────────
@@ -157,7 +189,6 @@ Rules:
 2. For multiple rows — render a markdown table.
 3. For lists — use bullet points.
 4. For SQL errors — explain the issue and suggest a fix.
-5. Always respond in the same language the user used.
 
 Always end with a JSON block:
 ```json
@@ -399,7 +430,8 @@ def _build_done_event(
 @router.post("/v2")
 async def chat_v2(req: ChatV2Request):
     model = req.ollama_model or OLLAMA_MODEL
-    logger.info("─── /chat/v2 | model={} | q={!r}", model, req.question[:120])
+    lang  = _normalize_lang(req.language)
+    logger.info("─── /chat/v2 | model={} | lang={} | q={!r}", model, lang, req.question[:120])
 
     async def token_stream():
         client    = AsyncClient(host=OLLAMA_HOST) if OLLAMA_HOST else AsyncClient()
@@ -418,7 +450,7 @@ async def chat_v2(req: ChatV2Request):
 
         try:
             tool_messages: List[Dict] = [
-                {"role": "system", "content": _TOOL_SYSTEM_PROMPT},
+                {"role": "system", "content": _with_language(_TOOL_SYSTEM_PROMPT, lang)},
                 {"role": "user",   "content": f"{sql_context}\n\n---\n\nUser question: {req.question}"},
             ]
 
@@ -518,7 +550,7 @@ async def chat_v2(req: ChatV2Request):
                     model=model,
                     messages=[
                         {"role": "system", "content": _SQL_SYSTEM_PROMPT},
-                        {"role": "user",   "content": f"{sql_context}\n\n---\n\nUser question: {req.question}"},
+                        {"role": "user",   "content": f"{sql_context}\n\n---\n\nUser question ({'English' if lang == 'en' else 'German'}): {req.question}"},
                     ],
                     stream=False,
                 )
@@ -568,7 +600,7 @@ async def chat_v2(req: ChatV2Request):
                 async for chunk in await client.chat(
                     model=model,
                     messages=[
-                        {"role": "system", "content": _FORMAT_SYSTEM_PROMPT},
+                        {"role": "system", "content": _with_language(_FORMAT_SYSTEM_PROMPT, lang)},
                         {"role": "user",   "content": format_user},
                     ],
                     stream=True,
