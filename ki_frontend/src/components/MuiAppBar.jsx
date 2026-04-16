@@ -15,6 +15,9 @@ import AccountCircle from '@mui/icons-material/AccountCircle';
 import MailIcon from '@mui/icons-material/Mail';
 import NotificationsIcon from '@mui/icons-material/Notifications';
 import MoreIcon from '@mui/icons-material/MoreVert';
+import ToggleButton from '@mui/material/ToggleButton';
+import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
+import { useLanguage } from '../i18n/LanguageContext';
 
 const Search = styled('div')(({ theme }) => ({
   position: 'relative',
@@ -57,6 +60,7 @@ const StyledInputBase = styled(InputBase)(({ theme }) => ({
 }));
 
 export default function PrimarySearchAppBar({ sidebarLeftOpen, setSidebarLeftOpen }) {
+  const { language, setLanguage, t } = useLanguage();
   const [anchorEl, setAnchorEl] = React.useState(null);
   const [mobileMoreAnchorEl, setMobileMoreAnchorEl] = React.useState(null);
 
@@ -182,11 +186,37 @@ export default function PrimarySearchAppBar({ sidebarLeftOpen, setSidebarLeftOpe
               <SearchIcon />
             </SearchIconWrapper>
             <StyledInputBase
-              placeholder="Search…"
+              placeholder={t('search')}
               inputProps={{ 'aria-label': 'search' }}
             />
           </Search>
           <Box sx={{ flexGrow: 1 }} />
+          <ToggleButtonGroup
+            size="small"
+            exclusive
+            value={language}
+            onChange={(_, v) => v && setLanguage(v)}
+            aria-label={t('language')}
+            sx={{
+              mr: 2,
+              backgroundColor: 'rgba(255,255,255,0.15)',
+              '& .MuiToggleButton-root': {
+                color: 'white',
+                border: '1px solid rgba(255,255,255,0.3)',
+                px: 1.25,
+                py: 0.25,
+                textTransform: 'none',
+                fontSize: '0.75rem',
+              },
+              '& .MuiToggleButton-root.Mui-selected': {
+                backgroundColor: 'rgba(255,255,255,0.25)',
+                color: 'white',
+              },
+            }}
+          >
+            <ToggleButton value="de">DE</ToggleButton>
+            <ToggleButton value="en">EN</ToggleButton>
+          </ToggleButtonGroup>
           <Box sx={{ display: { xs: 'none', md: 'flex' } }}>
             <IconButton size="large" aria-label="show 4 new mails" color="inherit">
               <Badge badgeContent={4} color="error">

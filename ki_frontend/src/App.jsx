@@ -42,6 +42,7 @@ import GraphCarousel from "./components/GraphCarousel";
 import FormControl from "@mui/material/FormControl";
 import InputLabel from "@mui/material/InputLabel";
 import { AnalyticsTables } from "./components/AnalyticsTable";
+import { useLanguage } from "./i18n/LanguageContext";
 
 marked.setOptions({ gfm: true, breaks: true });
 
@@ -55,6 +56,7 @@ const markdownToHtml = (text) => {
 };
 
 const ProcessMiningDashboard = () => {
+  const { language, t } = useLanguage();
   const [images, setImages] = useState([]);
   const [graphUrl, setGraphUrl] = useState("");
   const [prompt, setPrompt] = useState("What is earth");
@@ -62,10 +64,10 @@ const ProcessMiningDashboard = () => {
   const [logStats, setLogStats] = useState(null);
   const [loading, setLoading] = useState(false);
   const [parameterCards, setParameterCards] = useState([
-    { title: "Gesamtfälle", value: "--" },
-    { title: "Durchschn Dauer", value: "--" },
-    { title: "Engpässe", value: "--" },
-    { title: "Gefilterte Pfade", value: "--" },
+    { key: "totalCases", value: "--" },
+    { key: "avgDuration", value: "--" },
+    { key: "bottlenecks", value: "--" },
+    { key: "filteredPaths", value: "--" },
   ]);
   const [sidebarLeftOpen, setSidebarLeftOpen] = useState(false);
   const [sidebarRightOpen, setSidebarRightOpen] = useState(false);
@@ -190,12 +192,14 @@ const ProcessMiningDashboard = () => {
       const activityDurations = analyticsData?.performance_metrics?.activity_durations || {};
       const activityFrequencies = analyticsData?.performance_metrics?.activity_frequencies || {};
       setParameterCards([
-        { title: "Gesamtfälle", value: totalCases.toString() },
-        { title: "Durchschn Dauer", value: `${Math.round(averageDuration)} Tage` },
-        { title: "Engpässe", value: bottlenecksCount.toString() },
-        { title: "Gefilterte Pfade", value: filteredPathsCount.toString()  },
+        { key: "totalCases", value: totalCases.toString() },
+        { key: "avgDuration", value: `${Math.round(averageDuration)} ${t("daysUnit")}` },
+        { key: "bottlenecks", value: bottlenecksCount.toString() },
+        { key: "filteredPaths", value: filteredPathsCount.toString() },
       ]);
-      const newPrompt = `Analysiere Prozessmodell aus Ergebnissen des Heuristics Miners mit folgenden Metriken:\n\n- Gesamtanzahl der Fälle: ${totalCases}\n- Durchschnittliche Falldauer: ${Math.round(averageDuration)} Tage\n- Anzahl der Engpässe: ${bottlenecksCount}\n- Wiederholungen (Loops): ${loopCount}\n\nErkläre auf Deutsch in einfachen Worten, wie gut die Aktivitäten zusammenarbeiten, ob es Engpässe gibt und wie der Prozess verbessert werden kann.`;
+      const newPrompt = language === "en"
+        ? `Analyze the process model from the Heuristics Miner results with the following metrics:\n\n- Total cases: ${totalCases}\n- Average case duration: ${Math.round(averageDuration)} days\n- Number of bottlenecks: ${bottlenecksCount}\n- Repetitions (Loops): ${loopCount}\n\nExplain in simple English words how well the activities work together, whether there are bottlenecks, and how the process can be improved.`
+        : `Analysiere Prozessmodell aus Ergebnissen des Heuristics Miners mit folgenden Metriken:\n\n- Gesamtanzahl der Fälle: ${totalCases}\n- Durchschnittliche Falldauer: ${Math.round(averageDuration)} Tage\n- Anzahl der Engpässe: ${bottlenecksCount}\n- Wiederholungen (Loops): ${loopCount}\n\nErkläre auf Deutsch in einfachen Worten, wie gut die Aktivitäten zusammenarbeiten, ob es Engpässe gibt und wie der Prozess verbessert werden kann.`;
       //const newPrompt = `Analyze the process model from the Heuristics Miner results with the following metrics:\n\n- Total number of cases: ${totalCases}\n- Average case duration: ${Math.round(averageDuration)} Tage\n- Number of bottlenecks: ${bottlenecksCount}\n- Repetitions (Loops): ${loopCount}\n\nExplain in simple words, how well the activities work together, whether there are bottlenecks, and how the process can be improved.`;
       console.log("New-prompt local var for LLM:", newPrompt);
       //setPrompt(`Analysiere Prozessmodell aus Ergebnissen des Heuristics Miners mit folgenden Metriken:\n\n- Gesamtanzahl der Fälle: ${totalCases}\n- Durchschnittliche Falldauer: ${Math.round(averageDuration)} Tage\n- Anzahl der Engpässe: ${bottlenecksCount}\n- Wiederholungen (Loops): ${loopCount}\n\nErkläre auf Deutsch in einfachen Worten, wie gut die Aktivitäten zusammenarbeiten, ob es Engpässe gibt und wie der Prozess verbessert werden kann.`);
@@ -309,6 +313,7 @@ const ProcessMiningDashboard = () => {
           stream_narrative: true,
           audience: reportMode, // "simple" for craftsmen, "detailed" for technical
           mode: reportMode,
+          language,
         }),
       });
       if (!resp.ok || !resp.body) {
@@ -332,7 +337,7 @@ const ProcessMiningDashboard = () => {
       }
     } catch (err) {
       console.error("Report error:", err);
-      setLlmInsights((prev) => prev + `\n\n**Fehler:** ${err.message}`);
+      setLlmInsights((prev) => prev + `\n\n**${t("error")}:** ${err.message}`);
     } finally {
       setReportLoading(false);
     }
@@ -374,13 +379,13 @@ const ProcessMiningDashboard = () => {
       >
         <Toolbar />
         <Typography sx={{ py: 0 }} variant="h6" gutterBottom>
-          Filters
+          {t("filters")}
         </Typography>
         <Divider sx={{ mb: 4 }} />
-      
+
         <TextField
           fullWidth
-          label="Prozessperspektive"
+          label={t("processPerspective")}
           value={filters.perspective}
           onChange={(e) => setFilters({ ...filters, perspective: e.target.value })}
           size="small"
@@ -394,7 +399,7 @@ const ProcessMiningDashboard = () => {
             <MenuItem key={p.perspective_id} value={p.perspective_id}>
               {p.label}
               {p.activity_table_count
-                ? ` · ${p.activity_table_count} Tabellen`
+                ? ` · ${p.activity_table_count} ${language === "en" ? "tables" : "Tabellen"}`
                 : ""}
             </MenuItem>
           ))}
@@ -402,38 +407,38 @@ const ProcessMiningDashboard = () => {
 
         <TextField
           fullWidth
-          label="Diagrammtyp"
+          label={t("chartType")}
           value={filters.visType}
           onChange={(e) => setFilters({ ...filters, visType: e.target.value })}
           size="small"
           select
           sx={{ mb: 4 }}
         >
-          <MenuItem value="hnet">Heuristics Nets</MenuItem>
-          <MenuItem value="dfg">DFG</MenuItem>
-          <MenuItem value="pt">Process Tree</MenuItem>
-          <MenuItem value="bpmn">BPMN</MenuItem>
+          <MenuItem value="hnet">{t("chartHnet")}</MenuItem>
+          <MenuItem value="dfg">{t("chartDfg")}</MenuItem>
+          <MenuItem value="pt">{t("chartPt")}</MenuItem>
+          <MenuItem value="bpmn">{t("chartBpmn")}</MenuItem>
         </TextField>
 
         <TextField
           fullWidth
-          label="Projekttyp"
+          label={t("projectType")}
           value={filters.projectType}
           onChange={(e) => setFilters({ ...filters, projectType: e.target.value })}
           size="small"
           select
           sx={{ mb: 4 }}
         >
-          <MenuItem value="elektriker">Elektriker</MenuItem>
-          <MenuItem value="heizungsbauer">Heizungsbauer</MenuItem>
-          <MenuItem value="fliesenleger">Fliesenleger</MenuItem>
-          <MenuItem value="holzverarbeitung">Holzverarbeitung</MenuItem>
-          <MenuItem value="fensterbauer">Fensterbauer</MenuItem>
+          <MenuItem value="elektriker">{t("electrician")}</MenuItem>
+          <MenuItem value="heizungsbauer">{t("heating")}</MenuItem>
+          <MenuItem value="fliesenleger">{t("tiler")}</MenuItem>
+          <MenuItem value="holzverarbeitung">{t("woodworking")}</MenuItem>
+          <MenuItem value="fensterbauer">{t("windowBuilder")}</MenuItem>
         </TextField>
 
         <TextField
           fullWidth
-          label="Projektvolumen"
+          label={t("projectVolume")}
           value={filters.projectVolume}
           onChange={(e) => setFilters({ ...filters, projectVolume: e.target.value })}
           size="small"
@@ -447,14 +452,14 @@ const ProcessMiningDashboard = () => {
         
         <TextField
           fullWidth
-          label="Softwarepartner"
+          label={t("softwarePartner")}
           value={filters.partnerType}
           onChange={(e) => setFilters({ ...filters, partnerType: e.target.value })}
           size="small"
           select
           sx={{ mb: 4 }}
         >
-          <MenuItem value="All">Alle</MenuItem>
+          <MenuItem value="All">{t("all")}</MenuItem>
           <MenuItem value="konz and schaefer">Konz & Schaefer</MenuItem>
           <MenuItem value="kotyza">Kotyza</MenuItem>
           <MenuItem value="bohnert">Bohnert</MenuItem>
@@ -476,9 +481,9 @@ const ProcessMiningDashboard = () => {
         <Toolbar sx={{width: 240}}/>
         <List>
           {[
-            { text: "Home", icon: <HomeIcon /> },
-            { text: "Prozess Mining", icon: <AccountTreeIcon /> },
-            { text: "Analyse", icon: <AnalyticsIcon /> },
+            { text: t("home"), icon: <HomeIcon /> },
+            { text: t("processMining"), icon: <AccountTreeIcon /> },
+            { text: t("analysis"), icon: <AnalyticsIcon /> },
           ].map((item) => (
             <ListItem key={item.text}>
               <ListItemButton>
@@ -505,10 +510,10 @@ const ProcessMiningDashboard = () => {
             justifyContent: "flex-end",
           }}
         >
-          <MuiDatePicker filters={filters} setFilters={setFilters} myLabel="Startdatum"></MuiDatePicker>
-          <MuiDateEnd filters={filters} setFilters={setFilters} myLabel="Enddatum"></MuiDateEnd>
+          <MuiDatePicker filters={filters} setFilters={setFilters} myLabel={t("startDate")}></MuiDatePicker>
+          <MuiDateEnd filters={filters} setFilters={setFilters} myLabel={t("endDate")}></MuiDateEnd>
           <TextField
-            label="Aktivität starten"
+            label={t("startActivity")}
             value={filters.startActivity}
             onChange={(e) =>
               setFilters({ ...filters, startActivity: e.target.value })
@@ -517,12 +522,12 @@ const ProcessMiningDashboard = () => {
             sx={{ minWidth: 120 }}
             select
           >
-            <MenuItem value="All">Alle</MenuItem>
-            <MenuItem value="angebot erstellen">Angebot Erstellen</MenuItem>
-            <MenuItem value="projekt anlegen">Projekt Anlegen</MenuItem>
+            <MenuItem value="All">{t("all")}</MenuItem>
+            <MenuItem value="angebot erstellen">{t("actCreateOffer")}</MenuItem>
+            <MenuItem value="projekt anlegen">{t("actCreateProject")}</MenuItem>
           </TextField>
           <TextField
-            label="Aktivität beenden"
+            label={t("endActivity")}
             value={filters.endActivity}
             onChange={(e) =>
               setFilters({ ...filters, endActivity: e.target.value })
@@ -531,16 +536,16 @@ const ProcessMiningDashboard = () => {
             sx={{ minWidth: 120 }}
             select
           >
-            <MenuItem value="All">Alle</MenuItem>
-            <MenuItem value="rechnung bezahlt">Rechnung Bezahlt</MenuItem>
-            <MenuItem value="in arbeit">in Arbeit</MenuItem>
+            <MenuItem value="All">{t("all")}</MenuItem>
+            <MenuItem value="rechnung bezahlt">{t("actInvoicePaid")}</MenuItem>
+            <MenuItem value="in arbeit">{t("actInProgress")}</MenuItem>
           </TextField>
           
           <IconButton onClick={() => setSidebarRightOpen(true)}>
             <FilterAltIcon />
           </IconButton>
-          <Button variant="contained" onClick={fetchProcessMiningData} sx={{backgroundColor: "#000000", width: "180px"}}>{loading ? <CircularProgress size={24} /> : "Filter anwenden"}</Button>
-          <Button variant="outlined" onClick={fetchReport} disabled={reportLoading} sx={{ ml: 1, width: "180px" }}>{reportLoading ? <CircularProgress size={24} /> : "Bericht erstellen"}</Button>
+          <Button variant="contained" onClick={fetchProcessMiningData} sx={{backgroundColor: "#000000", width: "180px"}}>{loading ? <CircularProgress size={24} /> : t("applyFilter")}</Button>
+          <Button variant="outlined" onClick={fetchReport} disabled={reportLoading} sx={{ ml: 1, width: "180px" }}>{reportLoading ? <CircularProgress size={24} /> : t("createReport")}</Button>
           
         </Paper>
       </Box>
@@ -554,10 +559,10 @@ const ProcessMiningDashboard = () => {
           {/* Parameter Cards item xs={3} sm={6} md={3} */}
           <Grid container spacing={1} sx={{ mb: 1, flex: "0 0 auto"}}>
             {parameterCards.map((card) => (
-              <Grid key={card.title} item xs sx={{ flex: 1 }}>
+              <Grid key={card.key} item xs sx={{ flex: 1 }}>
                 <Card variant="outlined" sx={{ height: 60, display: "flex", alignItems: "center", justifyContent: "center" }}>
                   <CardContent sx={{ p: 1, display: "flex", flexDirection: "column",  alignItems: "center", justifyContent: "center", "&:last-child": { pb: 1 } }}>
-                    <Typography color="textSecondary">{card.title}</Typography>
+                    <Typography color="textSecondary">{t(card.key)}</Typography>
                     <Typography textAlign="centre" variant="h6">{card.value}</Typography>
                   </CardContent>
                 </Card>
@@ -576,7 +581,7 @@ const ProcessMiningDashboard = () => {
               <GraphCarousel images={images} />
             ) : (
               <Typography variant="body1" color="textSecondary">
-                Es wurde kein Diagramm erstellt. Wenden Sie zur Visualisierung Filter an.
+                {t("noGraph")}
               </Typography>
             )}
           </Paper>
@@ -602,17 +607,17 @@ const ProcessMiningDashboard = () => {
           <Paper sx={{ p: 3, flex: 1 - splitRatio, minHeight: 0, display: "flex", flexDirection: "column", overflow: "auto"}}>
             <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", mb: 1 }}>
               <Typography variant="h6" fontWeight="bold">
-                KI-gestützte Erkenntnisse
+                {t("aiInsights")}
               </Typography>
               <ToggleButtonGroup
                 size="small"
                 exclusive
                 value={reportMode}
                 onChange={(_, v) => v && setReportMode(v)}
-                aria-label="Erklärungsmodus"
+                aria-label={t("aiInsights")}
               >
-                <ToggleButton value="simple" sx={{ textTransform: "none", px: 1.5 }}>Einfache</ToggleButton>
-                <ToggleButton value="detailed" sx={{ textTransform: "none", px: 1.5 }}>Detailed</ToggleButton>
+                <ToggleButton value="simple" sx={{ textTransform: "none", px: 1.5 }}>{t("simpleMode")}</ToggleButton>
+                <ToggleButton value="detailed" sx={{ textTransform: "none", px: 1.5 }}>{t("detailedMode")}</ToggleButton>
               </ToggleButtonGroup>
             </Box>
             <Divider sx={{ mb: 2 }} />
@@ -677,8 +682,8 @@ const ProcessMiningDashboard = () => {
                 ? markdownToHtml(llmInsights)
                 : `<p style="color:#6b7280;font-style:italic">${
                     loading || reportLoading
-                      ? "Einblicke werden geladen..."
-                      : "Bitte starten Sie das Process Mining."
+                      ? t("loadingInsights")
+                      : t("startHint")
                   }</p>`,
             }}
             />
