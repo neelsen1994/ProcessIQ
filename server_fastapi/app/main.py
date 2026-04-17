@@ -43,6 +43,7 @@ from app.rag.get_embedding_function import get_embedding_function
 import ollama
 from app.routers import preprocessing as preprocessing_router
 from app.routers import chat_v2 as chat_v2_router
+from app.routers import er_diagram as er_diagram_router
 from app.pm import perspective_eventlog
 from app.analytics import report_bundle as _report_bundle
 from app.analytics.prompt_template import build_report_prompt
@@ -343,6 +344,9 @@ app.include_router(preprocessing_router.router)
 
 # ── Structured chatbot v2 ────────────────────────────────────────────────────
 app.include_router(chat_v2_router.router)
+
+# ── Interactive ER diagram (schema explorer) ────────────────────────────────
+app.include_router(er_diagram_router.router)
 
 # ── MCP server (mounted at /mcp if fastmcp is installed) ────────────────────
 if _HAS_FASTMCP:

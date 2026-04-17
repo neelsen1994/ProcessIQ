@@ -322,22 +322,55 @@ def _apply_data_validation(
     min_ratio_accept: float = 0.90,
     min_ratio_upgrade: float = 0.97,
     log_every_n: int = 10,
+    max_candidates: int = 500,
+    per_query_timeout_ms: int = 3000,
+    max_wall_seconds: float = 60.0,
 ) -> None:
-    candidates = [
+    import time
+
+    candidates_all = [
         eid
         for eid, e in edges.items()
         if e["type"] != "declared_fk"
         and e["to_column"] in (tables_idx.get(e["to_table"], {}).get("primary_key") or [])
     ]
-    logger.info("Data validation: %d candidate edges", len(candidates))
+    # Prioritize higher-confidence inferred edges first
+    candidates_all.sort(key=lambda eid: -edges[eid]["confidence"])
+    total_cand = len(candidates_all)
+    candidates = candidates_all[:max_candidates]
+    skipped_cap = total_cand - len(candidates)
+    logger.info(
+        "Data validation: %d candidate edges (%d after cap=%d)",
+        total_cand, len(candidates), max_candidates,
+    )
     if not candidates:
         return
 
+    prev_autocommit = getattr(conn, "autocommit", False)
+    try:
+        conn.autocommit = True
+    except Exception:
+        pass
+
     cur = conn.cursor()
-    upgraded = bumped = downgraded = errors = 0
+    upgraded = bumped = downgraded = errors = timed_out = skipped_wall = 0
+    t_start = time.monotonic()
 
     try:
+        try:
+            cur.execute(f"SET statement_timeout = {int(per_query_timeout_ms)}")
+        except Exception as exc:
+            logger.warning("Could not set statement_timeout: %s", exc)
+
         for i, eid in enumerate(candidates, start=1):
+            if time.monotonic() - t_start > max_wall_seconds:
+                skipped_wall = len(candidates) - (i - 1)
+                logger.warning(
+                    "Validation wall-clock cap hit at %d/%d — skipping remaining %d",
+                    i - 1, len(candidates), skipped_wall,
+                )
+                break
+
             e = edges[eid]
             child_schema, child_table = e["from_table"].split(".", 1)
             parent_schema, parent_table = e["to_table"].split(".", 1)
@@ -345,31 +378,28 @@ def _apply_data_validation(
             if i % log_every_n == 0 or i == 1:
                 logger.info(
                     "[VALIDATE %d/%d] %s.%s -> %s.%s (conf=%.2f)",
-                    i,
-                    len(candidates),
-                    e["from_table"],
-                    e["from_column"],
-                    e["to_table"],
-                    e["to_column"],
+                    i, len(candidates),
+                    e["from_table"], e["from_column"],
+                    e["to_table"], e["to_column"],
                     e["confidence"],
                 )
 
             try:
                 stats = _validate_edge_overlap(
                     cur,
-                    child_schema,
-                    child_table,
-                    e["from_column"],
-                    parent_schema,
-                    parent_table,
-                    e["to_column"],
-                    max_distinct=max_distinct,
-                    sample_rows=sample_rows,
+                    child_schema, child_table, e["from_column"],
+                    parent_schema, parent_table, e["to_column"],
+                    max_distinct=max_distinct, sample_rows=sample_rows,
                 )
             except Exception as exc:
-                errors += 1
-                e["evidence"]["data_validation_error"] = str(exc)
-                logger.warning("Validation error for %s: %s", eid, exc)
+                msg = str(exc)
+                is_timeout = "statement timeout" in msg.lower() or "canceling statement" in msg.lower()
+                if is_timeout:
+                    timed_out += 1
+                    e["evidence"]["data_validation_timeout"] = True
+                else:
+                    errors += 1
+                    e["evidence"]["data_validation_error"] = msg
                 continue
 
             ratio = float(stats["overlap_ratio"])
@@ -387,14 +417,20 @@ def _apply_data_validation(
                 downgraded += 1
 
     finally:
+        try:
+            cur.execute("SET statement_timeout = 0")
+        except Exception:
+            pass
         cur.close()
+        try:
+            conn.autocommit = prev_autocommit
+        except Exception:
+            pass
 
     logger.info(
-        "Validation done: upgraded=%d bumped=%d downgraded=%d errors=%d",
-        upgraded,
-        bumped,
-        downgraded,
-        errors,
+        "Validation done: upgraded=%d bumped=%d downgraded=%d timed_out=%d errors=%d skipped_cap=%d skipped_wall=%d elapsed=%.1fs",
+        upgraded, bumped, downgraded, timed_out, errors,
+        skipped_cap, skipped_wall, time.monotonic() - t_start,
     )
 
 
