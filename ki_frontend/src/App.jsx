@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import axios from "axios";
+import { api, API_BASE_URL } from "./api";
 import {
   AppBar,
   Toolbar,
@@ -128,8 +128,8 @@ const ProcessMiningDashboard = () => {
   }, []);
 
   useEffect(() => {
-    axios
-      .get("http://141.79.232.130:7000/pm-db/perspectives/")
+    api
+      .get("/pm-db/perspectives/")
       .then((res) => setPerspectives(res.data?.perspectives || []))
       .catch((err) => console.warn("Failed to load perspectives:", err));
   }, []);
@@ -138,9 +138,9 @@ const ProcessMiningDashboard = () => {
   useEffect(() => {
     if (!filters.perspective) return;
     let cancelled = false;
-    axios
+    api
       .get(
-        `http://141.79.232.130:7000/pm-db/perspectives/${encodeURIComponent(
+        `/pm-db/perspectives/${encodeURIComponent(
           filters.perspective
         )}/activities`
       )
@@ -188,8 +188,8 @@ const ProcessMiningDashboard = () => {
         perspective_id: filters.perspective,
       });
 
-      const response = await axios.post(
-        "http://141.79.232.130:7000/pm-db-visualization/",
+      const response = await api.post(
+        "/pm-db-visualization/",
         {
           start_date: filters.startDate || null,
           end_date: filters.endDate || null,
@@ -200,12 +200,6 @@ const ProcessMiningDashboard = () => {
           output_format: filters.outputFormat,
           vis_type: filters.visType,
           perspective_id: filters.perspective,
-        },
-        {
-         // responseType: "blob",                                      here changed
-          headers: {
-            "Content-Type": "application/json",
-          }, // Critical: Fetch as binary data
         }
       );
       // Convert the blob to a URL
@@ -329,12 +323,10 @@ const ProcessMiningDashboard = () => {
         await new Promise(resolve => setTimeout(resolve, 20));
       }
       */
-
-      setLoading(false);
-
     } catch (error) {
       console.error("Error fetching process mining data:", error);
-      console.log("URL used for request:", someUrl);
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -342,7 +334,7 @@ const ProcessMiningDashboard = () => {
     setLlmInsights("");
     setReportLoading(true);
     try {
-      const resp = await fetch("http://141.79.232.130:7000/pm-report/", {
+      const resp = await fetch(`${API_BASE_URL}/pm-report/`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "Accept": "text/event-stream" },
         body: JSON.stringify({
@@ -603,13 +595,13 @@ const ProcessMiningDashboard = () => {
         {/* Left Section - 2/3 width */}
         <Box sx={{ flex: 3, display: "flex", flexDirection: "column", overflowY: "auto"}}>
           {/* Parameter Cards item xs={3} sm={6} md={3} */}
-          <Grid container spacing={1} sx={{ mb: 1, flex: "0 0 auto"}}>
+          <Grid container spacing={1} sx={{ mb: 1, flex: "0 0 auto" }}>
             {parameterCards.map((card) => (
-              <Grid key={card.key} item xs sx={{ flex: 1 }}>
+              <Grid key={card.key} size={{ xs: 6, sm: 6, md: 3 }}>
                 <Card variant="outlined" sx={{ height: 60, display: "flex", alignItems: "center", justifyContent: "center" }}>
-                  <CardContent sx={{ p: 1, display: "flex", flexDirection: "column",  alignItems: "center", justifyContent: "center", "&:last-child": { pb: 1 } }}>
+                  <CardContent sx={{ p: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", "&:last-child": { pb: 1 } }}>
                     <Typography color="textSecondary">{t(card.key)}</Typography>
-                    <Typography textAlign="centre" variant="h6">{card.value}</Typography>
+                    <Typography textAlign="center" variant="h6">{card.value}</Typography>
                   </CardContent>
                 </Card>
               </Grid>

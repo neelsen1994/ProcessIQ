@@ -25,8 +25,7 @@ import {
 import DownloadIcon from "@mui/icons-material/Download";
 import CloseIcon from "@mui/icons-material/Close";
 import { useLanguage } from "../i18n/LanguageContext";
-
-const API_BASE = "http://141.79.232.130:7000";
+import { API_BASE_URL as API_BASE } from "../api";
 
 const ERDiagramTab = () => {
   const { t } = useLanguage();
