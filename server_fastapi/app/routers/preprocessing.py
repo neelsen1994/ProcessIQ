@@ -236,7 +236,11 @@ def generate_recipes(req: RecipesRequest):
     tables = _load_artifact_or_raise(req.run_id, "introspect.json")
     descriptions = _try_load_artifact(req.run_id, "descriptions.json")
 
-    recipes = rec_mod.generate_event_log_recipes(tables, descriptions)
+    recipe_conn = get_connection()
+    try:
+        recipes = rec_mod.generate_event_log_recipes(tables, descriptions, conn=recipe_conn)
+    finally:
+        recipe_conn.close()
     run_id = req.run_id or art.new_run_id()
     artifact_path = art.save_artifact(run_id, "recipes.json", recipes)
 
@@ -277,9 +281,18 @@ def detect_perspectives(req: PerspectivesRequest):
     tables = _load_artifact_or_raise(req.run_id, "introspect.json")
     descriptions = _try_load_artifact(req.run_id, "descriptions.json")
 
-    perspectives = persp_mod.detect_perspectives(
-        tables, descriptions, min_coverage=req.min_coverage
-    )
+    relationships = _try_load_artifact(req.run_id, "relationships.json")
+    persp_conn = get_connection()
+    try:
+        perspectives = persp_mod.detect_perspectives(
+            tables,
+            descriptions,
+            min_coverage=req.min_coverage,
+            relationships=relationships,
+            conn=persp_conn,
+        )
+    finally:
+        persp_conn.close()
     run_id = req.run_id or art.new_run_id()
     artifact_path = art.save_artifact(run_id, "perspectives.json", perspectives)
 
@@ -349,10 +362,14 @@ def run_all(req: PreprocessingRunRequest):
             art.save_artifact(run_id, "descriptions.json", descriptions)
             steps_completed.append("describe_tables")
 
-        # Step 4: Event-log recipes
+        # Step 4: Event-log recipes (with data-level validation)
         if req.run_recipes:
             logger.info("[%s] Step 4: Generating event-log recipes...", run_id)
-            recipes = rec_mod.generate_event_log_recipes(tables, descriptions or None)
+            recipe_conn = get_connection(**dsn)
+            try:
+                recipes = rec_mod.generate_event_log_recipes(tables, descriptions or None, conn=recipe_conn)
+            finally:
+                recipe_conn.close()
             art.save_artifact(run_id, "recipes.json", recipes)
             steps_completed.append("generate_recipes")
 
@@ -363,9 +380,19 @@ def run_all(req: PreprocessingRunRequest):
             art.save_artifact(run_id, "bi_metadata.json", bi)
             steps_completed.append("generate_bi_metadata")
 
-        # Step 6: Process perspectives
+        # Step 6: Process perspectives (with data-level validation)
         logger.info("[%s] Step 6: Detecting process perspectives...", run_id)
-        perspectives = persp_mod.detect_perspectives(tables, descriptions or None)
+        relationships_art = _try_load_artifact(run_id, "relationships.json")
+        persp_conn = get_connection(**dsn)
+        try:
+            perspectives = persp_mod.detect_perspectives(
+                tables,
+                descriptions or None,
+                relationships=relationships_art,
+                conn=persp_conn,
+            )
+        finally:
+            persp_conn.close()
         art.save_artifact(run_id, "perspectives.json", perspectives)
         steps_completed.append("detect_perspectives")
 
