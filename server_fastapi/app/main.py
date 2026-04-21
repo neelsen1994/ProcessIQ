@@ -1141,40 +1141,77 @@ async def list_pm_perspectives():
     return {"perspectives": [legacy, *perspectives]}
 
 
-LEGACY_ACTIVITIES = [
-    "angebot erstellen",
-    "projekt anlegen",
-    "in arbeit",
-    "rechnung erstellen",
-    "rechnung bezahlt",
-]
+# Cache of real start/end activities per perspective so dropdown population
+# doesn't rebuild the event log on every perspective switch.
+_PERSPECTIVE_ACTIVITY_CACHE: Dict[str, Dict[str, List[str]]] = {}
+
+
+def _compute_perspective_activities(perspective_id: str) -> Dict[str, List[str]]:
+    """Build the event log for a perspective and return the activities that
+    actually appear as case starts and case ends (via pm4py).
+
+    Returning only real start/end activities prevents the frontend from
+    offering an activity that never starts/ends a case — which would produce
+    an empty filtered log and a very slow, empty visualization.
+    """
+    log = _build_log_for_perspective(perspective_id, None, None)
+    if log is None:
+        return {"start_activities": [], "end_activities": [], "all_activities": []}
+
+    start_map = pm.get_start_activities(log) or {}
+    end_map = pm.get_end_activities(log) or {}
+
+    # pm4py returns {activity: count}; sort by count desc for better UX.
+    start_sorted = [a for a, _ in sorted(start_map.items(), key=lambda kv: kv[1], reverse=True)]
+    end_sorted = [a for a, _ in sorted(end_map.items(), key=lambda kv: kv[1], reverse=True)]
+
+    # Keep a union list too in case callers still want all activities.
+    all_acts = list(dict.fromkeys([*start_sorted, *end_sorted]))
+
+    return {
+        "start_activities": start_sorted,
+        "end_activities": end_sorted,
+        "all_activities": all_acts,
+    }
 
 
 @app.get("/pm-db/perspectives/{perspective_id}/activities")
-async def list_perspective_activities(perspective_id: str):
-    """Return the distinct activity names defined for the given perspective.
+async def list_perspective_activities(perspective_id: str, refresh: bool = False):
+    """Return start/end activity options for the given perspective.
 
-    Used by the frontend to populate the start/end activity dropdowns so they
-    match the actual event log, instead of showing a stale hardcoded subset.
+    Only activities that actually start or end at least one case are returned,
+    computed via ``pm.get_start_activities`` / ``pm.get_end_activities`` on
+    the built event log. Results are cached per perspective; pass
+    ``?refresh=true`` to force recomputation.
     """
-    if (not perspective_id) or perspective_id == "legacy_reitervogt":
-        return {"perspective_id": perspective_id, "activities": LEGACY_ACTIVITIES}
+    if not perspective_id:
+        raise HTTPException(status_code=400, detail="perspective_id is required")
+
+    if not refresh and perspective_id in _PERSPECTIVE_ACTIVITY_CACHE:
+        cached = _PERSPECTIVE_ACTIVITY_CACHE[perspective_id]
+        return {
+            "perspective_id": perspective_id,
+            **cached,
+            # Back-compat: older frontends read `activities`.
+            "activities": cached.get("all_activities", []),
+            "cached": True,
+        }
 
     try:
-        perspective = perspective_eventlog._find_perspective(perspective_id)
+        computed = _compute_perspective_activities(perspective_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except Exception as exc:
-        logger.error(f"Failed to load perspective '{perspective_id}': {exc}")
+        logger.error(f"Failed to compute activities for '{perspective_id}': {exc}")
         raise HTTPException(status_code=500, detail=str(exc)) from exc
-    if perspective is None:
-        raise HTTPException(status_code=404, detail=f"Perspective '{perspective_id}' not found")
 
-    seen = []
-    for at in perspective.get("activity_tables", []) or []:
-        for ev in at.get("events", []) or []:
-            activity = ev.get("activity")
-            if activity and activity not in seen:
-                seen.append(activity)
-    return {"perspective_id": perspective_id, "activities": seen}
+    _PERSPECTIVE_ACTIVITY_CACHE[perspective_id] = computed
+    return {
+        "perspective_id": perspective_id,
+        **computed,
+        "activities": computed.get("all_activities", []),
+        "cached": False,
+    }
 
 
 class ReportRequest(BaseModel):

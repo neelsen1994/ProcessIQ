@@ -87,7 +87,8 @@ const ProcessMiningDashboard = () => {
     partnerType: "All"
   });
   const [perspectives, setPerspectives] = useState([]);
-  const [activities, setActivities] = useState([]);
+  const [startActivities, setStartActivities] = useState([]);
+  const [endActivities, setEndActivities] = useState([]);
   const [llmInsights, setLlmInsights] = useState("");
   const [reportLoading, setReportLoading] = useState(false);
   const [reportMode, setReportMode] = useState("simple"); // "simple" | "detailed"
@@ -145,19 +146,22 @@ const ProcessMiningDashboard = () => {
       )
       .then((res) => {
         if (cancelled) return;
-        const acts = res.data?.activities || [];
-        setActivities(acts);
-        // Reset activity filters if previous selection is not valid for this perspective.
+        const starts = res.data?.start_activities || [];
+        const ends = res.data?.end_activities || [];
+        setStartActivities(starts);
+        setEndActivities(ends);
+        // Reset selection if no longer valid for this perspective.
         setFilters((prev) => ({
           ...prev,
-          startActivity: acts.includes(prev.startActivity) ? prev.startActivity : "All",
-          endActivity: acts.includes(prev.endActivity) ? prev.endActivity : "All",
+          startActivity: starts.includes(prev.startActivity) ? prev.startActivity : "All",
+          endActivity: ends.includes(prev.endActivity) ? prev.endActivity : "All",
         }));
       })
       .catch((err) => {
         if (cancelled) return;
         console.warn("Failed to load activities:", err);
-        setActivities([]);
+        setStartActivities([]);
+        setEndActivities([]);
       });
     return () => {
       cancelled = true;
@@ -559,7 +563,7 @@ const ProcessMiningDashboard = () => {
             select
           >
             <MenuItem value="All">{t("all")}</MenuItem>
-            {activities.map((act) => (
+            {startActivities.map((act) => (
               <MenuItem key={`start-${act}`} value={act}>
                 {act.replace(/\b\w/g, (c) => c.toUpperCase())}
               </MenuItem>
@@ -576,7 +580,7 @@ const ProcessMiningDashboard = () => {
             select
           >
             <MenuItem value="All">{t("all")}</MenuItem>
-            {activities.map((act) => (
+            {endActivities.map((act) => (
               <MenuItem key={`end-${act}`} value={act}>
                 {act.replace(/\b\w/g, (c) => c.toUpperCase())}
               </MenuItem>
