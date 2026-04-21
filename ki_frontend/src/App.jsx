@@ -87,6 +87,7 @@ const ProcessMiningDashboard = () => {
     partnerType: "All"
   });
   const [perspectives, setPerspectives] = useState([]);
+  const [activities, setActivities] = useState([]);
   const [llmInsights, setLlmInsights] = useState("");
   const [reportLoading, setReportLoading] = useState(false);
   const [reportMode, setReportMode] = useState("simple"); // "simple" | "detailed"
@@ -131,6 +132,37 @@ const ProcessMiningDashboard = () => {
       .then((res) => setPerspectives(res.data?.perspectives || []))
       .catch((err) => console.warn("Failed to load perspectives:", err));
   }, []);
+
+  // Re-load start/end activity options whenever the selected perspective changes.
+  useEffect(() => {
+    if (!filters.perspective) return;
+    let cancelled = false;
+    axios
+      .get(
+        `http://141.79.232.130:7000/pm-db/perspectives/${encodeURIComponent(
+          filters.perspective
+        )}/activities`
+      )
+      .then((res) => {
+        if (cancelled) return;
+        const acts = res.data?.activities || [];
+        setActivities(acts);
+        // Reset activity filters if previous selection is not valid for this perspective.
+        setFilters((prev) => ({
+          ...prev,
+          startActivity: acts.includes(prev.startActivity) ? prev.startActivity : "All",
+          endActivity: acts.includes(prev.endActivity) ? prev.endActivity : "All",
+        }));
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        console.warn("Failed to load activities:", err);
+        setActivities([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [filters.perspective]);
   useEffect(() => {
     console.log("Updated startDate:", filters.startDate);
     console.log("Updated endDate:", filters.endDate);
@@ -523,12 +555,15 @@ const ProcessMiningDashboard = () => {
               setFilters({ ...filters, startActivity: e.target.value })
             }
             size="small"
-            sx={{ minWidth: 120 }}
+            sx={{ minWidth: 160 }}
             select
           >
             <MenuItem value="All">{t("all")}</MenuItem>
-            <MenuItem value="angebot erstellen">{t("actCreateOffer")}</MenuItem>
-            <MenuItem value="projekt anlegen">{t("actCreateProject")}</MenuItem>
+            {activities.map((act) => (
+              <MenuItem key={`start-${act}`} value={act}>
+                {act.replace(/\b\w/g, (c) => c.toUpperCase())}
+              </MenuItem>
+            ))}
           </TextField>
           <TextField
             label={t("endActivity")}
@@ -537,12 +572,15 @@ const ProcessMiningDashboard = () => {
               setFilters({ ...filters, endActivity: e.target.value })
             }
             size="small"
-            sx={{ minWidth: 120 }}
+            sx={{ minWidth: 160 }}
             select
           >
             <MenuItem value="All">{t("all")}</MenuItem>
-            <MenuItem value="rechnung bezahlt">{t("actInvoicePaid")}</MenuItem>
-            <MenuItem value="in arbeit">{t("actInProgress")}</MenuItem>
+            {activities.map((act) => (
+              <MenuItem key={`end-${act}`} value={act}>
+                {act.replace(/\b\w/g, (c) => c.toUpperCase())}
+              </MenuItem>
+            ))}
           </TextField>
           
           <IconButton onClick={() => setSidebarRightOpen(true)}>
