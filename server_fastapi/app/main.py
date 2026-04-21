@@ -1141,6 +1141,42 @@ async def list_pm_perspectives():
     return {"perspectives": [legacy, *perspectives]}
 
 
+LEGACY_ACTIVITIES = [
+    "angebot erstellen",
+    "projekt anlegen",
+    "in arbeit",
+    "rechnung erstellen",
+    "rechnung bezahlt",
+]
+
+
+@app.get("/pm-db/perspectives/{perspective_id}/activities")
+async def list_perspective_activities(perspective_id: str):
+    """Return the distinct activity names defined for the given perspective.
+
+    Used by the frontend to populate the start/end activity dropdowns so they
+    match the actual event log, instead of showing a stale hardcoded subset.
+    """
+    if (not perspective_id) or perspective_id == "legacy_konzschafer":
+        return {"perspective_id": perspective_id, "activities": LEGACY_ACTIVITIES}
+
+    try:
+        perspective = perspective_eventlog._find_perspective(perspective_id)
+    except Exception as exc:
+        logger.error(f"Failed to load perspective '{perspective_id}': {exc}")
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    if perspective is None:
+        raise HTTPException(status_code=404, detail=f"Perspective '{perspective_id}' not found")
+
+    seen = []
+    for at in perspective.get("activity_tables", []) or []:
+        for ev in at.get("events", []) or []:
+            activity = ev.get("activity")
+            if activity and activity not in seen:
+                seen.append(activity)
+    return {"perspective_id": perspective_id, "activities": seen}
+
+
 class ReportRequest(BaseModel):
     perspective_id: str
     start_date: Optional[str] = None
