@@ -25,8 +25,7 @@ import SendIcon from "@mui/icons-material/Send";
 import SmartToyIcon from "@mui/icons-material/SmartToy";
 import PersonIcon from "@mui/icons-material/Person";
 import { useLanguage } from "../i18n/LanguageContext";
-
-const BACKEND_URL = "http://141.79.232.130:7000";
+import { API_BASE_URL } from "../api";
 
 // ─── Viz spec → Plotly traces ────────────────────────────────────────────────
 
@@ -207,7 +206,7 @@ const ChatbotBox = () => {
     ]);
 
     try {
-      const response = await fetch(`${BACKEND_URL}/chat/v2`, {
+      const response = await fetch(`${API_BASE_URL}/chat/v2`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ question, language }),
