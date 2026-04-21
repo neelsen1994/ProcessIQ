@@ -31,7 +31,7 @@ const API_BASE = "http://141.79.232.130:7000";
 const ERDiagramTab = () => {
   const { t } = useLanguage();
   const iframeRef = useRef(null);
-  const [filter, setFilter] = useState("all");
+  const [filter, setFilter] = useState("declared_fk");
   const [rowLimit, setRowLimit] = useState(100);
   const [iframeKey, setIframeKey] = useState(0);
 
