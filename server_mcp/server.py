@@ -203,7 +203,11 @@ if _HAS_FASTMCP:
             return {"error": "No introspect.json artifact found. Run schema_introspect first."}
 
         descriptions = latest_artifact("descriptions.json") if not run_id else _try_load_run(run_id, "descriptions.json")
-        recipes = generate_event_log_recipes(tables, descriptions)
+        conn = get_connection()
+        try:
+            recipes = generate_event_log_recipes(tables, descriptions, conn=conn)
+        finally:
+            conn.close()
         out_run_id = run_id or new_run_id()
         save_artifact(out_run_id, "recipes.json", recipes)
         return {

@@ -80,6 +80,17 @@ _TIMESTAMP_TYPES = {
     "timestamptz",
 }
 
+# Column names whose timestamps are semantically wrong for process mining
+# (biographical dates, reminder-block flags, etc.)
+_BAD_TS_NAMES = re.compile(
+    r"(geburtstag|birthday|geburt|birth|todestag|death|mahnsperre|kuendigung)",
+    re.I,
+)
+
+# Minimum fraction of non-NULL values required for a timestamp column to be
+# considered a valid event source when data-level validation is enabled.
+_MIN_TS_FILL_RATIO = 0.10
+
 # Patterns for deriving human-readable activity names from timestamp column names
 _ACTIVITY_LABEL_MAP = [
     (re.compile(r"erstell|creat|anlage|anlege",          re.I), "Created"),
@@ -145,13 +156,42 @@ def _perspective_meta(col_name: str) -> tuple[str, str]:
 
 # ─── Shared helper: build event list from timestamp columns ───────────────────
 
+def _fetch_ts_fill(
+    cur, full_table: str, ts_cols: List[str]
+) -> Dict[str, float]:
+    """Return {col: fill_ratio (0.0–1.0)} for each timestamp column."""
+    if "." in full_table:
+        schema, table = full_table.split(".", 1)
+    else:
+        schema, table = "public", full_table
+    fills: Dict[str, float] = {}
+    for col in ts_cols:
+        try:
+            cur.execute(
+                f'SELECT COUNT("{col}"), COUNT(*) FROM "{schema}"."{table}"'
+            )
+            non_null, total = cur.fetchone()
+            fills[col] = (non_null / total) if total else 0.0
+        except Exception:
+            fills[col] = 0.0
+    return fills
+
+
 def _build_activity_table_entry(
     full_table: str,
     actual_col: str,
     ts_cols: List[str],
     desc_map: Dict[str, Any],
-) -> Dict[str, Any]:
-    """Build a single activity_tables entry with LLM-enriched event labels."""
+    ts_fills: Optional[Dict[str, float]] = None,
+) -> Optional[Dict[str, Any]]:
+    """
+    Build a single activity_tables entry with LLM-enriched event labels.
+
+    When *ts_fills* is provided (data-level validation enabled), timestamp
+    columns whose fill ratio is below _MIN_TS_FILL_RATIO are dropped, and
+    columns matching _BAD_TS_NAMES (geburtstag, mahnsperre, kuendigung …)
+    are dropped unconditionally.  Returns None if no viable events remain.
+    """
     desc = desc_map.get(full_table, {})
     llm_events = desc.get("suggested_activity_events") or []
     llm_ts_map = {
@@ -159,18 +199,36 @@ def _build_activity_table_entry(
         for ev in llm_events
         if ev.get("timestamp_column") and ev.get("activity_name")
     }
+
     events = []
+    kept_ts_cols: List[str] = []
     for ts_col in ts_cols:
+        # Always drop semantically wrong names
+        if _BAD_TS_NAMES.search(ts_col):
+            continue
+        # When fill data is available, drop low-fill columns
+        if ts_fills is not None:
+            fill = ts_fills.get(ts_col, 0.0)
+            if fill < _MIN_TS_FILL_RATIO:
+                continue
         label = llm_ts_map.get(ts_col) or _activity_label(ts_col, full_table)
-        events.append({
+        event = {
             "activity": label,
             "timestamp_column": ts_col,
             "source": "llm" if ts_col in llm_ts_map else "heuristic",
-        })
+        }
+        if ts_fills is not None:
+            event["fill_ratio"] = round(ts_fills.get(ts_col, 0.0), 3)
+        events.append(event)
+        kept_ts_cols.append(ts_col)
+
+    if not events:
+        return None
+
     return {
         "table": full_table,
         "case_id_column": actual_col,
-        "timestamp_columns": ts_cols,
+        "timestamp_columns": kept_ts_cols,
         "events": events,
     }
 
@@ -182,6 +240,7 @@ def _detect_fk_perspectives(
     desc_map: Dict[str, Any],
     relationships: Dict[str, Any],
     min_child_tables: int = 2,
+    fill_map: Optional[Dict[str, Dict[str, float]]] = None,
 ) -> List[Dict[str, Any]]:
     """
     Derive perspectives from declared FK constraints.
@@ -266,11 +325,15 @@ def _detect_fk_perspectives(
                         continue
                     actual_col = fallback
 
-                activity_tables.append(
-                    _build_activity_table_entry(
-                        child_table, actual_col, meta["ts_cols"], desc_map
-                    )
+                entry = _build_activity_table_entry(
+                    child_table,
+                    actual_col,
+                    meta["ts_cols"],
+                    desc_map,
+                    ts_fills=(fill_map.get(child_table) if fill_map else None),
                 )
+                if entry is not None:
+                    activity_tables.append(entry)
 
             if len(activity_tables) < min_child_tables:
                 continue
@@ -304,6 +367,7 @@ def detect_perspectives(
     descriptions: Optional[List[Dict[str, Any]]] = None,
     min_coverage: int = _MIN_COVERAGE,
     relationships: Optional[Dict[str, Any]] = None,
+    conn: Any = None,
 ) -> List[Dict[str, Any]]:
     """
     Detect candidate process perspectives from the introspected schema.
@@ -336,6 +400,24 @@ def detect_perspectives(
             key = d.get("_table", "")
             if key:
                 desc_map[key] = d
+
+    # ── Pre-compute timestamp fill ratios per table (data-level validation) ──
+    fill_map: Optional[Dict[str, Dict[str, float]]] = None
+    if conn is not None:
+        fill_map = {}
+        cur = conn.cursor()
+        try:
+            for t in tables:
+                full = f"{t.get('schema', 'public')}.{t.get('table', '')}"
+                cols_meta = t.get("columns_meta") or []
+                ts_cols = [c["name"] for c in cols_meta if _is_timestamp_col(c)]
+                if ts_cols:
+                    fill_map[full] = _fetch_ts_fill(cur, full, ts_cols)
+        finally:
+            cur.close()
+        logger.info(
+            "Pre-computed timestamp fill ratios for %d tables", len(fill_map)
+        )
 
     # ── Column-name based detection ────────────────────────────────────────────
     col_index: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
@@ -388,11 +470,19 @@ def detect_perspectives(
 
         activity_tables: List[Dict[str, Any]] = []
         for e in activity_table_entries:
-            activity_tables.append(
-                _build_activity_table_entry(
-                    e["full_table"], e["actual_col"], e["ts_cols"], desc_map
-                )
+            entry = _build_activity_table_entry(
+                e["full_table"],
+                e["actual_col"],
+                e["ts_cols"],
+                desc_map,
+                ts_fills=(fill_map.get(e["full_table"]) if fill_map else None),
             )
+            if entry is not None:
+                activity_tables.append(entry)
+
+        # After validation, some tables may have lost all events; skip if empty
+        if not activity_tables:
+            continue
 
         confidence = 0.5
         notes: List[str] = []
@@ -440,7 +530,9 @@ def detect_perspectives(
 
     # ── FK-based detection (overrides column-based for same case_id_column) ───
     if relationships:
-        fk_candidates = _detect_fk_perspectives(tables, desc_map, relationships)
+        fk_candidates = _detect_fk_perspectives(
+            tables, desc_map, relationships, fill_map=fill_map
+        )
 
         # Merge: FK-based wins for same case_id_column because it's more precise.
         # Column-based perspectives with no FK equivalent are kept as-is.
