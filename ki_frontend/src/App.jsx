@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef, useCallback, Suspense, lazy } from "react";
 import { api, API_BASE_URL } from "./api";
 import {
   AppBar,
@@ -28,7 +28,7 @@ import {
   Tab,
   Tabs,
 } from "@mui/material";
-import { marked } from "marked";
+import markdownToHtml from "./utils/markdownToHtml";
 import MenuIcon from "@mui/icons-material/Menu";
 import HomeIcon from "@mui/icons-material/Home";
 
@@ -39,24 +39,14 @@ import MuiAppBar from './components/MuiAppBar'
 import MuiDatePicker from './components/MuiDatePicker'
 import MuiDateEnd from './components/MuiDateEnd'
 import MuiBreadcrumbs from './components/MuiBreadcrumbs'
-import ChatbotBox from "./components/ChatbotBox";
 import GraphCarousel from "./components/GraphCarousel";
-import ERDiagramTab from "./components/ERDiagramTab";
+
+const ChatbotBox = lazy(() => import("./components/ChatbotBox"));
+const ERDiagramTab = lazy(() => import("./components/ERDiagramTab"));
 import FormControl from "@mui/material/FormControl";
 import InputLabel from "@mui/material/InputLabel";
 import { AnalyticsTables } from "./components/AnalyticsTable";
 import { useLanguage } from "./i18n/LanguageContext";
-
-marked.setOptions({ gfm: true, breaks: true });
-
-const markdownToHtml = (text) => {
-  if (!text) return "";
-  try {
-    return marked.parse(text);
-  } catch {
-    return text;
-  }
-};
 
 const ProcessMiningDashboard = () => {
   const { language, t } = useLanguage();
@@ -637,7 +627,9 @@ const ProcessMiningDashboard = () => {
               )}
               {graphTab === 1 && (
                 <Box sx={{ flex: 1, minHeight: 0, p: 1 }}>
-                  <ERDiagramTab />
+                  <Suspense fallback={<Box sx={{ display: "flex", justifyContent: "center", p: 2 }}><CircularProgress size={24} /></Box>}>
+                    <ERDiagramTab />
+                  </Suspense>
                 </Box>
               )}
             </Box>
@@ -760,7 +752,9 @@ const ProcessMiningDashboard = () => {
             flexDirection: "column",
           }}
         >
-          <ChatbotBox></ChatbotBox>
+          <Suspense fallback={<Box sx={{ display: "flex", justifyContent: "center", p: 2 }}><CircularProgress size={24} /></Box>}>
+            <ChatbotBox />
+          </Suspense>
         </Box>
       
 
