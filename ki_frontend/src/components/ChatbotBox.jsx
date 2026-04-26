@@ -1,8 +1,8 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import HelpOutlineIcon from "@mui/icons-material/HelpOutline";
 import Tooltip from "@mui/material/Tooltip";
-import Plot from "react-plotly.js";
-import { marked } from "marked";
+import { Plot } from "../plot";
+import markdownToHtml from "../utils/markdownToHtml";
 import {
   Paper,
   Typography,
@@ -70,7 +70,7 @@ function vizSpecToPlotly(spec) {
 function StructuredContent({ structured }) {
   const { type, content, data, visualization_spec } = structured;
 
-  const htmlContent = content ? marked.parse(content) : "";
+  const htmlContent = content ? markdownToHtml(content) : "";
 
   const textBlock = htmlContent ? (
     <Box
@@ -179,10 +179,40 @@ const ChatbotBox = () => {
   const [inputValue, setInputValue] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const messagesEndRef = useRef(null);
+  const pendingTokensRef = useRef("");
+  const rafIdRef = useRef(null);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
+
+  useEffect(() => {
+    return () => {
+      if (rafIdRef.current !== null) cancelAnimationFrame(rafIdRef.current);
+    };
+  }, []);
+
+  const flushPendingTokens = useCallback((botMessageId) => {
+    rafIdRef.current = null;
+    const chunk = pendingTokensRef.current;
+    if (!chunk) return;
+    pendingTokensRef.current = "";
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === botMessageId
+          ? { ...m, text: (m.text || "") + chunk, isLoading: false }
+          : m
+      )
+    );
+  }, []);
+
+  const scheduleFlush = useCallback(
+    (botMessageId) => {
+      if (rafIdRef.current !== null) return;
+      rafIdRef.current = requestAnimationFrame(() => flushPendingTokens(botMessageId));
+    },
+    [flushPendingTokens]
+  );
 
   const handleSendMessage = async () => {
     if (inputValue.trim() === "" || isLoading) return;
@@ -238,16 +268,16 @@ const ChatbotBox = () => {
           }
 
           if (event.type === "token") {
-            // Append token and hide spinner on first token
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === botMessageId
-                  ? { ...m, text: (m.text || "") + event.content, isLoading: false }
-                  : m
-              )
-            );
+            // Buffer tokens and flush once per animation frame.
+            pendingTokensRef.current += event.content;
+            scheduleFlush(botMessageId);
           } else if (event.type === "done") {
-            // Replace with clean structured result
+            // Drop any buffered tokens — server sends authoritative content here.
+            if (rafIdRef.current !== null) {
+              cancelAnimationFrame(rafIdRef.current);
+              rafIdRef.current = null;
+            }
+            pendingTokensRef.current = "";
             const structured = {
               type: event.response_type,
               content: event.content,
@@ -262,6 +292,11 @@ const ChatbotBox = () => {
               )
             );
           } else if (event.type === "error") {
+            if (rafIdRef.current !== null) {
+              cancelAnimationFrame(rafIdRef.current);
+              rafIdRef.current = null;
+            }
+            pendingTokensRef.current = "";
             setMessages((prev) =>
               prev.map((m) =>
                 m.id === botMessageId
@@ -412,7 +447,7 @@ const ChatbotBox = () => {
                         "& em": { fontStyle: "italic" },
                         "& p": { mb: 0.75 },
                       }}
-                      dangerouslySetInnerHTML={{ __html: marked.parse(message.text || "") }}
+                      dangerouslySetInnerHTML={{ __html: markdownToHtml(message.text || "") }}
                     />
                   )}
                   <Typography

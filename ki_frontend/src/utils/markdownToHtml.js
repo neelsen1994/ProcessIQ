@@ -1,12 +1,10 @@
 import { marked } from "marked";
+import DOMPurify from "dompurify";
 
-/**
- * Converts Markdown text to safe HTML.
- * @param {string} markdown - Markdown string
- * @returns {string} - HTML string
- */
+marked.setOptions({ gfm: true, breaks: true });
+
 export default function markdownToHtml(markdown) {
   if (!markdown) return "";
-  // Optionally sanitize
-  return marked.parse(markdown);
+  const rawHtml = marked.parse(markdown);
+  return DOMPurify.sanitize(rawHtml, { USE_PROFILES: { html: true } });
 }
