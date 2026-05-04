@@ -164,14 +164,10 @@ function StructuredContent({ structured }) {
 
 const ChatbotBox = () => {
   const { language, t } = useLanguage();
-  const greeting =
-    language === "en"
-      ? "Hello! I'm your Process Mining assistant. How can I help you?"
-      : "Hallo! Ich bin Ihr Process Mining-Assistent. Wie kann ich Ihnen helfen?";
   const [messages, setMessages] = useState([
     {
       id: 1,
-      text: greeting,
+      text: t("chatbotGreeting"),
       sender: "bot",
       timestamp: new Date(),
     },
