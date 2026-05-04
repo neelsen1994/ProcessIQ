@@ -363,6 +363,9 @@ class RequestModel(BaseModel):
     # onboarding artifact (PostgreSQL). The sentinel "legacy_konzschafer"
     # (or None) selects the hard-coded MySQL 5-table pipeline.
     perspective_id: Optional[str] = None
+    # When provided, restrict the event log to these case (project) IDs
+    # before mining. Empty/None means no case filtering.
+    case_ids: Optional[List[str]] = None
 
 CHROMA_PATH = "chroma_2" #"chroma"
 COLLECTION_NAME = "Bottlenecks_Deutch"
@@ -1214,6 +1217,59 @@ async def list_perspective_activities(perspective_id: str, refresh: bool = False
     }
 
 
+@app.get("/pm-db/perspectives/{perspective_id}/case-ids")
+async def list_perspective_case_ids(
+    perspective_id: str,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    limit: int = 5000,
+):
+    """Return the distinct case IDs (project IDs) present in the event log
+    for the given perspective and optional date range.
+
+    Used by the in-graph "case" dropdown so the user can drill the process
+    map down to a single case (or a few) instead of the merged fishnet.
+    """
+    if not perspective_id:
+        raise HTTPException(status_code=400, detail="perspective_id is required")
+
+    try:
+        log = _build_log_for_perspective(perspective_id, start_date, end_date)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.error(f"Failed to load case IDs for '{perspective_id}': {exc}")
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    if log is None:
+        return {"perspective_id": perspective_id, "case_ids": [], "total": 0, "truncated": False}
+
+    df = pm.convert_to_dataframe(log) if not isinstance(log, pd.DataFrame) else log
+    case_col = "case:concept:name" if "case:concept:name" in df.columns else "project_id"
+
+    # Order cases by most-recent activity so the freshest projects appear first.
+    ts_col = "time:timestamp" if "time:timestamp" in df.columns else "timestamp"
+    if ts_col in df.columns:
+        # Exclude rows with unparseable timestamps so cases that consist
+        # entirely of NaT events (broken source dates) don't end up in the
+        # dropdown — selecting them used to produce an empty Gantt chart.
+        df = df[df[ts_col].notna()]
+        ordered = (
+            df.groupby(case_col)[ts_col].max().sort_values(ascending=False).index.astype(str).tolist()
+        )
+    else:
+        ordered = df[case_col].astype(str).drop_duplicates().tolist()
+
+    total = len(ordered)
+    truncated = total > limit
+    return {
+        "perspective_id": perspective_id,
+        "case_ids": ordered[:limit],
+        "total": total,
+        "truncated": truncated,
+    }
+
+
 class ReportRequest(BaseModel):
     perspective_id: str
     start_date: Optional[str] = None
@@ -1396,6 +1452,17 @@ async def process_mining_db(request: RequestModel):
             timestamp_key="timestamp", timest_format="%Y-%m-%d %H:%M:%S%z"
         )
 
+        # Drop events whose timestamp couldn't be parsed (NULL / '0000-00-00'
+        # / malformed dates in the source MySQL rows turn into NaT here).
+        # Keeping them produces "NaT" string isoformats which crash the
+        # frontend timeline and silently empty the miner output for cases
+        # whose only events are invalid (e.g. legacy cases 40825/40826).
+        before_nat = len(event_log)
+        event_log = event_log[event_log["time:timestamp"].notna()]
+        dropped_nat = before_nat - len(event_log)
+        if dropped_nat:
+            logger.info(f"Dropped {dropped_nat} events with invalid/NaT timestamps")
+
         print("LENGTH of EVENTLOG Before date filter----", len(event_log))
         if request.start_date:
             print("START DATE SPECIFIED -**************************")
@@ -1412,26 +1479,100 @@ async def process_mining_db(request: RequestModel):
             event_log = event_log[event_log['time:timestamp'] <= end_date]
         print("LENGTH of EVENTLOG AFTER date filter----", len(event_log))
 
+        # Optional case-ID restriction (driven by the in-graph dropdown).
+        case_events: List[Dict[str, Any]] = []
+        single_case = False
+        if request.case_ids:
+            wanted = {str(cid) for cid in request.case_ids if cid is not None}
+            if wanted:
+                event_log = event_log[
+                    event_log["case:concept:name"].astype(str).isin(wanted)
+                ]
+                print("LENGTH of EVENTLOG AFTER case_id filter----", len(event_log))
+                if event_log.empty:
+                    raise HTTPException(
+                        status_code=404,
+                        detail=(
+                            "No events found for the selected case IDs in the chosen date range."
+                        ),
+                    )
+
+                single_case = len(wanted) == 1
+                if single_case:
+                    # Build the per-case timeline payload the frontend renders
+                    # in place of the merged process graph for single-case drilldown.
+                    el_valid = event_log[event_log["time:timestamp"].notna()].copy()
+                    el_sorted = el_valid.sort_values("time:timestamp").reset_index(drop=True)
+                    logger.info(
+                        "Single-case drilldown for %s: %d total rows, %d with valid timestamps",
+                        next(iter(wanted)), len(event_log), len(el_sorted),
+                    )
+                    if el_sorted.empty:
+                        raise HTTPException(
+                            status_code=422,
+                            detail=(
+                                f"Case '{next(iter(wanted))}' has no events with valid timestamps "
+                                "in the source data. Cannot render a timeline."
+                            ),
+                        )
+                    timestamps_seq = el_sorted["time:timestamp"].tolist()
+                    activities_seq = el_sorted["concept:name"].astype(str).tolist()
+                    for i, (act, ts) in enumerate(zip(activities_seq, timestamps_seq)):
+                        next_ts = timestamps_seq[i + 1] if i + 1 < len(timestamps_seq) else ts
+                        ts_iso = ts.isoformat() if hasattr(ts, "isoformat") else str(ts)
+                        next_iso = next_ts.isoformat() if hasattr(next_ts, "isoformat") else str(next_ts)
+                        case_events.append({
+                            "step": i + 1,
+                            "activity": act,
+                            "timestamp": ts_iso,
+                            "next_timestamp": next_iso,
+                        })
+
+                    # Safety net: a hnet/pt of one trace is messy and uninformative.
+                    # DFG of a single trace is a clean linear chain (with self-loops
+                    # only when an activity legitimately repeats), which matches
+                    # the user's mental model when drilling into one case.
+                    if request.vis_type in ("hnet", "pt"):
+                        request.vis_type = "dfg"
+
         # Filter the event log for start and end activities
         start_activities = pm.get_start_activities(event_log)
         end_activities = pm.get_end_activities(event_log)
         logger.debug(f"Start Activities: {start_activities}")
         logger.debug(f"End Activities: {end_activities}")
 
+        # When the user has drilled down to specific case IDs, the global
+        # start/end activity filter is meaningless — every selected case has
+        # exactly one natural start and one natural end. Honouring the
+        # global filter here would silently empty the log whenever the picked
+        # case doesn't happen to start/end with the activity left in the
+        # toolbar, which is why "some case IDs in the dropdown produced no
+        # graph". Treat case-ID selection as an override.
+        case_drilldown = bool(request.case_ids)
+        # `case_events` and `single_case` were computed earlier (right after
+        # the case-ID filter was applied); reuse them for the response payload.
+
         # Apply activity filters
-        if request.start_activity and request.start_activity.lower() != "all":
+        if (not case_drilldown) and request.start_activity and request.start_activity.lower() != "all":
             print("START ACT SPECIFIED -**************************")
             df_start = pm.filter_start_activities(event_log, [request.start_activity])
         else:
             print("START ACT NOTTT SPECIFIED -**************************")
             df_start = pm.filter_start_activities(event_log, start_activities)
-        
-        if request.end_activity and request.end_activity.lower() != "all":
+
+        if (not case_drilldown) and request.end_activity and request.end_activity.lower() != "all":
             print("END ACT SPECIFIED -**************************")
             df_end = pm.filter_end_activities(df_start, [request.end_activity])
         else:
             print("END ACT NOTT SPECIFIED -**************************")
             df_end = pm.filter_end_activities(df_start, end_activities)
+
+        if df_end is None or len(df_end) == 0:
+            detail = (
+                "No events remain after filtering. "
+                "Try clearing the start/end activity filters or selecting a different case."
+            )
+            raise HTTPException(status_code=422, detail=detail)
         
 
         #df_start = pm.filter_start_activities(event_log, ["offer create"])
@@ -1695,7 +1836,9 @@ async def process_mining_db(request: RequestModel):
             # Return both image and analytics
             return JSONResponse(content={
                 "images": images_base64,
-                "analytics": analytics
+                "analytics": analytics,
+                "case_events": case_events,
+                "single_case": single_case,
             })
                 #return FileResponse(temp_file.name, media_type=f"image/{request.output_format}", filename=f"hn_model.{request.output_format}")
 
@@ -1737,7 +1880,9 @@ async def process_mining_db(request: RequestModel):
             # Return both image and analytics
             return JSONResponse(content={
                 "images": images_base64,
-                "analytics": analytics
+                "analytics": analytics,
+                "case_events": case_events,
+                "single_case": single_case,
             })
             #return FileResponse(temp_file.name, media_type=f"image/{request.output_format}", filename=f"dfg_model.{request.output_format}")
 
@@ -1763,7 +1908,9 @@ async def process_mining_db(request: RequestModel):
             # Return both image and analytics
             return JSONResponse(content={
                 "images": images_base64,
-                "analytics": analytics
+                "analytics": analytics,
+                "case_events": case_events,
+                "single_case": single_case,
             })
             #return FileResponse(temp_file.name, media_type=f"image/request.{request.output_format}", filename=f"bpmn_model.{request.output_format}")
         
@@ -1789,7 +1936,9 @@ async def process_mining_db(request: RequestModel):
             # Return both image and analytics
             return JSONResponse(content={
                 "images": images_base64,
-                "analytics": analytics
+                "analytics": analytics,
+                "case_events": case_events,
+                "single_case": single_case,
             })
             #return FileResponse(temp_file.name, media_type=f"image/{request.output_format}", filename=f"pt_model.{request.output_format}")       
 

@@ -27,6 +27,7 @@ import {
   ToggleButtonGroup,
   Tab,
   Tabs,
+  Autocomplete,
 } from "@mui/material";
 import markdownToHtml from "./utils/markdownToHtml";
 import MenuIcon from "@mui/icons-material/Menu";
@@ -40,6 +41,7 @@ import MuiDatePicker from './components/MuiDatePicker'
 import MuiDateEnd from './components/MuiDateEnd'
 import MuiBreadcrumbs from './components/MuiBreadcrumbs'
 import GraphCarousel from "./components/GraphCarousel";
+import CaseTimeline from "./components/CaseTimeline";
 
 const ChatbotBox = lazy(() => import("./components/ChatbotBox"));
 const ERDiagramTab = lazy(() => import("./components/ERDiagramTab"));
@@ -79,6 +81,12 @@ const ProcessMiningDashboard = () => {
   const [perspectives, setPerspectives] = useState([]);
   const [startActivities, setStartActivities] = useState([]);
   const [endActivities, setEndActivities] = useState([]);
+  const [caseIds, setCaseIds] = useState([]);
+  const [caseIdsLoading, setCaseIdsLoading] = useState(false);
+  const [caseIdsTruncated, setCaseIdsTruncated] = useState(false);
+  const [selectedCaseId, setSelectedCaseId] = useState(null); // null = all cases
+  const [caseEvents, setCaseEvents] = useState([]); // timeline data for single-case drilldown
+  const [graphError, setGraphError] = useState("");
   const [llmInsights, setLlmInsights] = useState("");
   const [reportLoading, setReportLoading] = useState(false);
   const [reportMode, setReportMode] = useState("simple"); // "simple" | "detailed"
@@ -157,6 +165,41 @@ const ProcessMiningDashboard = () => {
       cancelled = true;
     };
   }, [filters.perspective]);
+
+  // Re-load available case IDs whenever perspective or date range changes.
+  useEffect(() => {
+    if (!filters.perspective) return;
+    let cancelled = false;
+    setCaseIdsLoading(true);
+    api
+      .get(`/pm-db/perspectives/${encodeURIComponent(filters.perspective)}/case-ids`, {
+        params: {
+          start_date: filters.startDate || undefined,
+          end_date: filters.endDate || undefined,
+        },
+      })
+      .then((res) => {
+        if (cancelled) return;
+        const ids = res.data?.case_ids || [];
+        setCaseIds(ids);
+        setCaseIdsTruncated(Boolean(res.data?.truncated));
+        // Drop the current selection if it is no longer present.
+        setSelectedCaseId((prev) => (prev && ids.includes(prev) ? prev : null));
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        console.warn("Failed to load case IDs:", err);
+        setCaseIds([]);
+        setCaseIdsTruncated(false);
+      })
+      .finally(() => {
+        if (!cancelled) setCaseIdsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [filters.perspective, filters.startDate, filters.endDate]);
+
   useEffect(() => {
     console.log("Updated startDate:", filters.startDate);
     console.log("Updated endDate:", filters.endDate);
@@ -166,6 +209,7 @@ const ProcessMiningDashboard = () => {
   // Fetch process mining data
   const fetchProcessMiningData = async () => {
     setLlmInsights("");
+    setGraphError("");
     setLoading(true);
     try {
       console.log("Request body:", {
@@ -190,6 +234,7 @@ const ProcessMiningDashboard = () => {
           output_format: filters.outputFormat,
           vis_type: filters.visType,
           perspective_id: filters.perspective,
+          case_ids: selectedCaseId ? [selectedCaseId] : null,
         }
       );
       // Convert the blob to a URL
@@ -203,6 +248,13 @@ const ProcessMiningDashboard = () => {
         ? [`data:image/png;base64,${response.data.image}`]
         : [];
       setImages(imgs);
+      // Single-case drilldown payload: when present, the timeline view replaces
+      // the merged process graph in the process-graph tab.
+      setCaseEvents(
+        response.data?.single_case && Array.isArray(response.data?.case_events)
+          ? response.data.case_events
+          : []
+      );
 
       //setGraphUrl(`data:image/png;base64,${base64Image}`);
       //const imageUrl = URL.createObjectURL(response.data);          here changed
@@ -315,6 +367,15 @@ const ProcessMiningDashboard = () => {
       */
     } catch (error) {
       console.error("Error fetching process mining data:", error);
+      const detail =
+        error?.response?.data?.detail ||
+        error?.message ||
+        "Unknown error";
+      // Reset graph and surface the backend-supplied reason in the graph
+      // pane itself (not the AI insights section).
+      setImages([]);
+      setCaseEvents([]);
+      setGraphError(detail);
     } finally {
       setLoading(false);
     }
@@ -536,13 +597,14 @@ const ProcessMiningDashboard = () => {
           <MuiDateEnd filters={filters} setFilters={setFilters} myLabel={t("endDate")}></MuiDateEnd>
           <TextField
             label={t("startActivity")}
-            value={filters.startActivity}
+            value={selectedCaseId ? "All" : filters.startActivity}
             onChange={(e) =>
               setFilters({ ...filters, startActivity: e.target.value })
             }
             size="small"
             sx={{ minWidth: 160 }}
             select
+            disabled={Boolean(selectedCaseId)}
           >
             <MenuItem value="All">{t("all")}</MenuItem>
             {startActivities.map((act) => (
@@ -553,13 +615,14 @@ const ProcessMiningDashboard = () => {
           </TextField>
           <TextField
             label={t("endActivity")}
-            value={filters.endActivity}
+            value={selectedCaseId ? "All" : filters.endActivity}
             onChange={(e) =>
               setFilters({ ...filters, endActivity: e.target.value })
             }
             size="small"
             sx={{ minWidth: 160 }}
             select
+            disabled={Boolean(selectedCaseId)}
           >
             <MenuItem value="All">{t("all")}</MenuItem>
             {endActivities.map((act) => (
@@ -605,23 +668,66 @@ const ProcessMiningDashboard = () => {
           >
           {/* Graph Visualization — tabs: process graph | ER diagram */}
           <Paper sx={{ p: 1, flex: splitRatio, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}>
-            <Tabs
-              value={graphTab}
-              onChange={(_, v) => setGraphTab(v)}
-              sx={{ minHeight: 36, mb: 1, borderBottom: 1, borderColor: "divider" }}
-            >
-              <Tab label={t("tabProcessGraph")} sx={{ textTransform: "none", minHeight: 36 }} />
-              <Tab label={t("tabErDiagram")} sx={{ textTransform: "none", minHeight: 36 }} />
-            </Tabs>
+            <Box sx={{ display: "flex", alignItems: "center", gap: 2, mb: 1, borderBottom: 1, borderColor: "divider" }}>
+              <Tabs
+                value={graphTab}
+                onChange={(_, v) => setGraphTab(v)}
+                sx={{ minHeight: 36, flex: 1 }}
+              >
+                <Tab label={t("tabProcessGraph")} sx={{ textTransform: "none", minHeight: 36 }} />
+                <Tab label={t("tabErDiagram")} sx={{ textTransform: "none", minHeight: 36 }} />
+              </Tabs>
+              {graphTab === 0 && (
+                <Autocomplete
+                  size="small"
+                  options={caseIds}
+                  value={selectedCaseId}
+                  loading={caseIdsLoading}
+                  onChange={(_, v) => setSelectedCaseId(v)}
+                  sx={{ width: 240, mb: 0.5 }}
+                  renderInput={(params) => (
+                    <TextField
+                      {...params}
+                      label={t("caseId") || "Fall-ID"}
+                      placeholder={t("allCases") || "Alle Fälle"}
+                      InputProps={{
+                        ...params.InputProps,
+                        endAdornment: (
+                          <>
+                            {caseIdsLoading ? <CircularProgress color="inherit" size={16} /> : null}
+                            {params.InputProps.endAdornment}
+                          </>
+                        ),
+                      }}
+                    />
+                  )}
+                  noOptionsText={
+                    caseIdsTruncated
+                      ? (t("caseIdTruncatedNoOpts") || "Keine Treffer (Liste gekürzt)")
+                      : (t("noCases") || "Keine Fälle")
+                  }
+                />
+              )}
+            </Box>
             <Box sx={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
               {graphTab === 0 && (
-                <Box sx={{ flex: 1, minHeight: 0, display: "flex", justifyContent: "center", alignItems: "center", p: 1 }}>
-                  {images && images.length > 0 ? (
+                <Box sx={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", p: 1 }}>
+                  {selectedCaseId && caseEvents.length > 0 ? (
+                    <CaseTimeline events={caseEvents} />
+                  ) : images && images.length > 0 ? (
                     <GraphCarousel images={images} />
+                  ) : graphError ? (
+                    <Box sx={{ flex: 1, display: "flex", justifyContent: "center", alignItems: "center", p: 2 }}>
+                      <Typography variant="body2" color="error" align="center">
+                        {graphError}
+                      </Typography>
+                    </Box>
                   ) : (
-                    <Typography variant="body1" color="textSecondary">
-                      {t("noGraph")}
-                    </Typography>
+                    <Box sx={{ flex: 1, display: "flex", justifyContent: "center", alignItems: "center" }}>
+                      <Typography variant="body1" color="textSecondary">
+                        {t("noGraph")}
+                      </Typography>
+                    </Box>
                   )}
                 </Box>
               )}
