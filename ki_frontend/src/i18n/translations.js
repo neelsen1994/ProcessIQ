@@ -7,7 +7,7 @@ export const translations = {
     messages: "Nachrichten",
     notifications: "Benachrichtigungen",
     home: "Startseite",
-    processMining: "Prozess Mining",
+    processMining: "Übersicht",
     analysis: "Analyse",
     language: "Sprache",
 
@@ -27,32 +27,33 @@ export const translations = {
     createReport: "Bericht erstellen",
 
     // Cards
-    totalCases: "Gesamtfälle",
-    avgDuration: "Durchschn Dauer",
-    bottlenecks: "Engpässe",
-    filteredPaths: "Gefilterte Pfade",
+    totalCases: "Aufträge",
+    avgDuration: "Ø Auftragsdauer",
+    bottlenecks: "Schwachstellen",
+    filteredPaths: "Wiederholungen",
     daysUnit: "Tage",
 
     // Panels
     aiInsights: "KI-gestützte Erkenntnisse",
-    simpleMode: "Einfache",
+    simpleMode: "Einfach",
     detailedMode: "Detailliert",
-    noGraph: "Es wurde kein Diagramm erstellt. Wenden Sie zur Visualisierung Filter an.",
+    noGraph: "Noch keine Auswertung. Filter anwenden oder den Assistenten fragen.",
     loadingInsights: "Einblicke werden geladen...",
-    startHint: "Bitte starten Sie das Process Mining.",
+    startHint: "Wählen Sie einen Filter oder fragen Sie den Assistenten.",
     error: "Fehler",
 
     // Chatbot
-    chatbotTitle: "Process Mining Assistant",
+    chatbotTitle: "Geschäftsassistent",
+    chatbotGreeting: "Hallo! Ich bin Ihr Geschäftsassistent. Wie kann ich Ihnen helfen?",
     chatPlaceholder: "Frage stellen...",
     send: "Senden",
 
     // Chatbot examples tooltip
     exampleQuestions: "Beispiel-Fragen:",
-    exampleQ1: "„Zeig mir den häufigsten Prozesspfad.\"",
-    exampleQ2: "„Wo sind meine Bottlenecks?\"",
-    exampleQ3: "„Wie lange dauert der Prozess durchschnittlich?\"",
-    exampleQ4: "„Welche Aktivität kostet am meisten?\"",
+    exampleQ1: "„Wie war der Umsatz im letzten Monat?\"",
+    exampleQ2: "„Welche Aufträge sind überfällig?\"",
+    exampleQ3: "„Wo sind die Schwachstellen in meinen Abläufen?\"",
+    exampleQ4: "„Welche Kunden bringen den meisten Gewinn?\"",
 
     // Project / partner dropdown values
     electrician: "Elektriker",
@@ -103,7 +104,7 @@ export const translations = {
     messages: "Messages",
     notifications: "Notifications",
     home: "Home",
-    processMining: "Process Mining",
+    processMining: "Overview",
     analysis: "Analysis",
     language: "Language",
 
@@ -121,29 +122,30 @@ export const translations = {
     applyFilter: "Apply filter",
     createReport: "Create report",
 
-    totalCases: "Total cases",
-    avgDuration: "Avg. duration",
-    bottlenecks: "Bottlenecks",
-    filteredPaths: "Filtered paths",
+    totalCases: "Jobs",
+    avgDuration: "Avg. job time",
+    bottlenecks: "Trouble spots",
+    filteredPaths: "Reworks",
     daysUnit: "days",
 
     aiInsights: "AI-powered insights",
     simpleMode: "Simple",
     detailedMode: "Detailed",
-    noGraph: "No diagram was created. Apply filters to visualize.",
+    noGraph: "No results yet. Apply filters or ask the assistant.",
     loadingInsights: "Loading insights...",
-    startHint: "Please start process mining.",
+    startHint: "Pick a filter or ask the assistant to begin.",
     error: "Error",
 
-    chatbotTitle: "Process Mining Assistant",
+    chatbotTitle: "Business Assistant",
+    chatbotGreeting: "Hi! I'm your business assistant. How can I help?",
     chatPlaceholder: "Ask a question...",
     send: "Send",
 
     exampleQuestions: "Example questions:",
-    exampleQ1: "\"Show me the most frequent process path.\"",
-    exampleQ2: "\"Where are my bottlenecks?\"",
-    exampleQ3: "\"How long does the process take on average?\"",
-    exampleQ4: "\"Which activity is the most expensive?\"",
+    exampleQ1: "\"How was revenue last month?\"",
+    exampleQ2: "\"Which jobs are overdue?\"",
+    exampleQ3: "\"Where are the trouble spots in my workflow?\"",
+    exampleQ4: "\"Which customers bring the most profit?\"",
 
     electrician: "Electrician",
     heating: "Heating builder",
