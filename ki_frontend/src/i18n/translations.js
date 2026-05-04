@@ -73,6 +73,13 @@ export const translations = {
     chartPt: "Process Tree",
     chartBpmn: "BPMN",
 
+    // Case-ID dropdown (inside graph view)
+    caseId: "Fall-ID",
+    allCases: "Alle Fälle",
+    noCases: "Keine Fälle",
+    caseIdTruncatedNoOpts: "Keine Treffer (Liste gekürzt)",
+    filterIgnoredCase: "Wird ignoriert (Fall-ID gewählt)",
+
     // ER diagram
     tabProcessGraph: "Prozessgraph",
     tabErDiagram: "ER-Diagramm",
@@ -153,6 +160,12 @@ export const translations = {
     chartDfg: "DFG",
     chartPt: "Process Tree",
     chartBpmn: "BPMN",
+
+    caseId: "Case ID",
+    allCases: "All cases",
+    noCases: "No cases",
+    caseIdTruncatedNoOpts: "No matches (list truncated)",
+    filterIgnoredCase: "Ignored (case ID selected)",
 
     tabProcessGraph: "Process graph",
     tabErDiagram: "ER diagram",
