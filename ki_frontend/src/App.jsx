@@ -28,7 +28,11 @@ import {
   Tab,
   Tabs,
   Autocomplete,
+  Accordion,
+  AccordionSummary,
+  AccordionDetails,
 } from "@mui/material";
+import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import markdownToHtml from "./utils/markdownToHtml";
 import MenuIcon from "@mui/icons-material/Menu";
 import HomeIcon from "@mui/icons-material/Home";
@@ -262,16 +266,12 @@ const ProcessMiningDashboard = () => {
       const totalCases = analyticsData?.performance_metrics?.total_cases || 0;
       const averageDuration = analyticsData?.performance_metrics?.average_case_duration || 0;
       const bottlenecksCount = analyticsData?.bottlenecks?.length || 0;
-      const connections = analyticsData?.connections || {};
-      const filteredPathsCount = (connections.medium?.length || 0) + (connections.weak?.length || 0);
       const loopCount = analyticsData?.loops?.length || 0;
-      const activityDurations = analyticsData?.performance_metrics?.activity_durations || {};
-      const activityFrequencies = analyticsData?.performance_metrics?.activity_frequencies || {};
       setParameterCards([
         { key: "totalCases", value: totalCases.toString() },
         { key: "avgDuration", value: `${Math.round(averageDuration)} ${t("daysUnit")}` },
         { key: "bottlenecks", value: bottlenecksCount.toString() },
-        { key: "filteredPaths", value: filteredPathsCount.toString() },
+        { key: "filteredPaths", value: loopCount.toString() },
       ]);
       const newPrompt = language === "en"
         ? `Analyze the process model from the Heuristics Miner results with the following metrics:\n\n- Total cases: ${totalCases}\n- Average case duration: ${Math.round(averageDuration)} days\n- Number of bottlenecks: ${bottlenecksCount}\n- Repetitions (Loops): ${loopCount}\n\nExplain in simple English words how well the activities work together, whether there are bottlenecks, and how the process can be improved.`
@@ -468,7 +468,7 @@ const ProcessMiningDashboard = () => {
 
         <TextField
           fullWidth
-          label={t("processPerspective")}
+          label={t("dataSource")}
           value={filters.perspective}
           onChange={(e) => setFilters({ ...filters, perspective: e.target.value })}
           size="small"
@@ -486,21 +486,6 @@ const ProcessMiningDashboard = () => {
                 : ""}
             </MenuItem>
           ))}
-        </TextField>
-
-        <TextField
-          fullWidth
-          label={t("chartType")}
-          value={filters.visType}
-          onChange={(e) => setFilters({ ...filters, visType: e.target.value })}
-          size="small"
-          select
-          sx={{ mb: 4 }}
-        >
-          <MenuItem value="hnet">{t("chartHnet")}</MenuItem>
-          <MenuItem value="dfg">{t("chartDfg")}</MenuItem>
-          <MenuItem value="pt">{t("chartPt")}</MenuItem>
-          <MenuItem value="bpmn">{t("chartBpmn")}</MenuItem>
         </TextField>
 
         <TextField
@@ -548,8 +533,64 @@ const ProcessMiningDashboard = () => {
           <MenuItem value="bohnert">Bohnert</MenuItem>
           <MenuItem value="gottsberg">Gottsberg</MenuItem>
         </TextField>
-      
-        {/* Add more filters below as needed */}
+
+        <Accordion disableGutters elevation={0} sx={{ mt: 1, '&:before': { display: 'none' } }}>
+          <AccordionSummary expandIcon={<ExpandMoreIcon />} sx={{ px: 0 }}>
+            <Typography variant="subtitle2">{t("advanced")}</Typography>
+          </AccordionSummary>
+          <AccordionDetails sx={{ px: 0, pt: 1 }}>
+            <TextField
+              fullWidth
+              label={t("chartType")}
+              value={filters.visType}
+              onChange={(e) => setFilters({ ...filters, visType: e.target.value })}
+              size="small"
+              select
+              sx={{ mb: 2 }}
+            >
+              <MenuItem value="hnet">{t("chartHnet")}</MenuItem>
+              <MenuItem value="dfg">{t("chartDfg")}</MenuItem>
+              <MenuItem value="pt">{t("chartPt")}</MenuItem>
+              <MenuItem value="bpmn">{t("chartBpmn")}</MenuItem>
+            </TextField>
+
+            <TextField
+              fullWidth
+              label={t("startActivity")}
+              value={selectedCaseId ? "All" : filters.startActivity}
+              onChange={(e) => setFilters({ ...filters, startActivity: e.target.value })}
+              size="small"
+              select
+              disabled={Boolean(selectedCaseId)}
+              sx={{ mb: 2 }}
+            >
+              <MenuItem value="All">{t("all")}</MenuItem>
+              {startActivities.map((act) => (
+                <MenuItem key={`start-${act}`} value={act}>
+                  {act.replace(/\b\w/g, (c) => c.toUpperCase())}
+                </MenuItem>
+              ))}
+            </TextField>
+
+            <TextField
+              fullWidth
+              label={t("endActivity")}
+              value={selectedCaseId ? "All" : filters.endActivity}
+              onChange={(e) => setFilters({ ...filters, endActivity: e.target.value })}
+              size="small"
+              select
+              disabled={Boolean(selectedCaseId)}
+              sx={{ mb: 1 }}
+            >
+              <MenuItem value="All">{t("all")}</MenuItem>
+              {endActivities.map((act) => (
+                <MenuItem key={`end-${act}`} value={act}>
+                  {act.replace(/\b\w/g, (c) => c.toUpperCase())}
+                </MenuItem>
+              ))}
+            </TextField>
+          </AccordionDetails>
+        </Accordion>
       </Drawer>
 
 
@@ -566,7 +607,7 @@ const ProcessMiningDashboard = () => {
           {[
             { text: t("home"), icon: <HomeIcon /> },
             { text: t("processMining"), icon: <AccountTreeIcon /> },
-            { text: t("analysis"), icon: <AnalyticsIcon /> },
+            { text: t("reports"), icon: <AnalyticsIcon /> },
           ].map((item) => (
             <ListItem key={item.text}>
               <ListItemButton>
@@ -595,43 +636,7 @@ const ProcessMiningDashboard = () => {
         >
           <MuiDatePicker filters={filters} setFilters={setFilters} myLabel={t("startDate")}></MuiDatePicker>
           <MuiDateEnd filters={filters} setFilters={setFilters} myLabel={t("endDate")}></MuiDateEnd>
-          <TextField
-            label={t("startActivity")}
-            value={selectedCaseId ? "All" : filters.startActivity}
-            onChange={(e) =>
-              setFilters({ ...filters, startActivity: e.target.value })
-            }
-            size="small"
-            sx={{ minWidth: 160 }}
-            select
-            disabled={Boolean(selectedCaseId)}
-          >
-            <MenuItem value="All">{t("all")}</MenuItem>
-            {startActivities.map((act) => (
-              <MenuItem key={`start-${act}`} value={act}>
-                {act.replace(/\b\w/g, (c) => c.toUpperCase())}
-              </MenuItem>
-            ))}
-          </TextField>
-          <TextField
-            label={t("endActivity")}
-            value={selectedCaseId ? "All" : filters.endActivity}
-            onChange={(e) =>
-              setFilters({ ...filters, endActivity: e.target.value })
-            }
-            size="small"
-            sx={{ minWidth: 160 }}
-            select
-            disabled={Boolean(selectedCaseId)}
-          >
-            <MenuItem value="All">{t("all")}</MenuItem>
-            {endActivities.map((act) => (
-              <MenuItem key={`end-${act}`} value={act}>
-                {act.replace(/\b\w/g, (c) => c.toUpperCase())}
-              </MenuItem>
-            ))}
-          </TextField>
-          
+
           <IconButton onClick={() => setSidebarRightOpen(true)}>
             <FilterAltIcon />
           </IconButton>
