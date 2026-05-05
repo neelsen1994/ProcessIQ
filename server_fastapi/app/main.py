@@ -1402,6 +1402,156 @@ async def pm_report(req: ReportRequest):
     )
 
 
+@app.get("/pm-bi-overview/")
+async def pm_bi_overview(
+    perspective_id: str,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    top_n: int = 10,
+):
+    """Plot-ready BI snapshot for the Overview page's "BI Overview" tab.
+
+    Reads the most recent ``report_<perspective_id>.json`` artifact (produced
+    by /pm-report/ or onboarding) and reshapes it into a compact,
+    Plotly-friendly payload. ``start_date`` / ``end_date`` only narrow the
+    monthly throughput series — the rest of the bundle is a snapshot from the
+    last bundle build and is returned as-is.
+    """
+    if not perspective_id:
+        raise HTTPException(status_code=400, detail="perspective_id is required")
+
+    bundle = _report_bundle.latest_report(perspective_id)
+    if bundle is None:
+        raise HTTPException(
+            status_code=404,
+            detail=(
+                f"No report bundle found for perspective '{perspective_id}'. "
+                "Click 'Bericht erstellen' once to generate one, or run onboarding."
+            ),
+        )
+
+    overview = bundle.get("overview", {}) or {}
+    case_kpis = bundle.get("case_kpis", {}) or {}
+    activity_kpis = bundle.get("activity_kpis", {}) or {}
+    variants = bundle.get("variants", {}) or {}
+    bi = bundle.get("bi", {}) or {}
+
+    # KPI cards.
+    kpis = [
+        {"key": "totalCases", "value": overview.get("total_cases", 0)},
+        {"key": "totalEvents", "value": overview.get("total_events", 0)},
+        {"key": "nActivities", "value": overview.get("n_activities", 0)},
+        {"key": "nVariants", "value": overview.get("n_variants", 0)},
+        {"key": "avgCaseDurationDays", "value": case_kpis.get("avg_case_duration_days", 0)},
+        {"key": "medianCaseDurationDays", "value": case_kpis.get("median_case_duration_days", 0)},
+        {"key": "p95CaseDurationDays", "value": case_kpis.get("p95_case_duration_days", 0)},
+        {"key": "reworkRate", "value": variants.get("rework_rate", 0)},
+    ]
+
+    # Case-duration summary as a small bar (min/median/avg/p95/max).
+    case_duration_summary = [
+        {"label": "min", "days": case_kpis.get("min_case_duration_days", 0) or 0},
+        {"label": "median", "days": case_kpis.get("median_case_duration_days", 0) or 0},
+        {"label": "avg", "days": case_kpis.get("avg_case_duration_days", 0) or 0},
+        {"label": "p95", "days": case_kpis.get("p95_case_duration_days", 0) or 0},
+        {"label": "max", "days": case_kpis.get("max_case_duration_days", 0) or 0},
+    ]
+
+    # Top-N activity frequency.
+    freqs = activity_kpis.get("activity_frequencies", {}) or {}
+    activity_top = sorted(freqs.items(), key=lambda kv: kv[1] or 0, reverse=True)[:top_n]
+    activity_frequency = [{"activity": a, "count": c} for a, c in activity_top]
+
+    # Top-N waiting times by mean_days.
+    wts = activity_kpis.get("waiting_time_summary", {}) or {}
+    wt_items = []
+    for act, info in wts.items():
+        if not isinstance(info, dict):
+            continue
+        wt_items.append({
+            "activity": act,
+            "mean_days": info.get("mean_days", 0) or 0,
+            "median_days": info.get("median_days", 0) or 0,
+            "max_days": info.get("max_days", 0) or 0,
+            "n_transitions": info.get("n_transitions", 0) or 0,
+        })
+    wt_items.sort(key=lambda r: r["mean_days"], reverse=True)
+    waiting_time_top = wt_items[:top_n]
+
+    # Throughput monthly — optionally filter to the user's date range.
+    throughput_raw = bundle.get("throughput_monthly", {}) or {}
+    def _ym_in_range(ym: str) -> bool:
+        try:
+            y, m = ym.split("-")
+            ym_dt = datetime(int(y), int(m), 1)
+        except Exception:
+            return False
+        if start_date:
+            try:
+                if ym_dt < datetime.strptime(start_date, "%Y-%m-%d").replace(day=1):
+                    return False
+            except Exception:
+                pass
+        if end_date:
+            try:
+                if ym_dt > datetime.strptime(end_date, "%Y-%m-%d").replace(day=1):
+                    return False
+            except Exception:
+                pass
+        return True
+
+    throughput_monthly = [
+        {"month": ym, "events": cnt}
+        for ym, cnt in sorted(throughput_raw.items())
+        if _ym_in_range(ym)
+    ]
+
+    # Variants — small bar of "case count per top variant" (variant index 1..N).
+    top_variants = variants.get("top_variants", []) or []
+    variant_counts = [
+        {
+            "rank": i + 1,
+            "cases": (v.get("count") if isinstance(v, dict) else None) or 0,
+            "length": len(v.get("variant", [])) if isinstance(v, dict) else 0,
+        }
+        for i, v in enumerate(top_variants[:top_n])
+    ]
+
+    # BI per-table — keep it slim (table, row_count, top measure label+sum).
+    per_table = bi.get("per_table", []) or []
+    bi_tables = []
+    for row in per_table:
+        if not isinstance(row, dict):
+            continue
+        measures = row.get("measures") or []
+        top_measure = None
+        if measures:
+            top_measure = max(
+                measures,
+                key=lambda m: abs((m.get("sum") or 0) if isinstance(m, dict) else 0),
+            )
+        bi_tables.append({
+            "table": row.get("table"),
+            "row_count": row.get("row_count", 0),
+            "top_measure_label": (top_measure or {}).get("label") if top_measure else None,
+            "top_measure_sum": (top_measure or {}).get("sum") if top_measure else None,
+        })
+    bi_tables.sort(key=lambda r: r.get("row_count") or 0, reverse=True)
+
+    return {
+        "perspective_id": perspective_id,
+        "generated_at": bundle.get("generated_at"),
+        "kpis": kpis,
+        "case_duration_summary": case_duration_summary,
+        "activity_frequency": activity_frequency,
+        "waiting_time_top": waiting_time_top,
+        "throughput_monthly": throughput_monthly,
+        "variants_top": variant_counts,
+        "bi_tables": bi_tables[:top_n],
+        "bi_totals": bi.get("totals", {}),
+    }
+
+
 @app.post("/pm-db-visualization/")
 async def process_mining_db(request: RequestModel):
     """

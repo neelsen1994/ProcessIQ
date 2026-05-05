@@ -49,6 +49,7 @@ import CaseTimeline from "./components/CaseTimeline";
 
 const ChatbotBox = lazy(() => import("./components/ChatbotBox"));
 const ERDiagramTab = lazy(() => import("./components/ERDiagramTab"));
+const BIOverviewTab = lazy(() => import("./components/BIOverviewTab"));
 import FormControl from "@mui/material/FormControl";
 import InputLabel from "@mui/material/InputLabel";
 import { AnalyticsTables } from "./components/AnalyticsTable";
@@ -110,7 +111,9 @@ const ProcessMiningDashboard = () => {
   const [llmInsights, setLlmInsights] = useState("");
   const [reportLoading, setReportLoading] = useState(false);
   const [reportMode, setReportMode] = useState("simple"); // "simple" | "detailed"
-  const [graphTab, setGraphTab] = useState(0); // 0: process graph, 1: ER diagram
+  const [graphTab, setGraphTab] = useState(0); // 0: process graph, 1: ER diagram, 2: BI overview
+  // Bumped on each Apply Filter so the BI tab refetches even when perspective/dates haven't changed.
+  const [biRefreshKey, setBiRefreshKey] = useState(0);
   const [splitRatio, setSplitRatio] = useState(0.75);
   const splitContainerRef = useRef(null);
   const draggingRef = useRef(false);
@@ -250,6 +253,9 @@ const ProcessMiningDashboard = () => {
     setLlmInsights("");
     setGraphError("");
     setLoading(true);
+    // Bump the BI tab refresh key so BIOverviewTab refetches on every click,
+    // even if perspective/dates didn't change.
+    setBiRefreshKey((k) => k + 1);
     try {
       console.log("Request body:", {
         start_date: filters.startDate || null,
@@ -724,6 +730,7 @@ const ProcessMiningDashboard = () => {
               >
                 <Tab label={t("tabProcessGraph")} sx={{ textTransform: "none", minHeight: 36 }} />
                 <Tab label={t("tabErDiagram")} sx={{ textTransform: "none", minHeight: 36 }} />
+                <Tab label={t("tabBiOverview")} sx={{ textTransform: "none", minHeight: 36 }} />
               </Tabs>
               {graphTab === 0 && (
                 <Autocomplete
@@ -783,6 +790,18 @@ const ProcessMiningDashboard = () => {
                 <Box sx={{ flex: 1, minHeight: 0, p: 1 }}>
                   <Suspense fallback={<Box sx={{ display: "flex", justifyContent: "center", p: 2 }}><CircularProgress size={24} /></Box>}>
                     <ERDiagramTab />
+                  </Suspense>
+                </Box>
+              )}
+              {graphTab === 2 && (
+                <Box sx={{ flex: 1, minHeight: 0, p: 1, display: "flex", flexDirection: "column" }}>
+                  <Suspense fallback={<Box sx={{ display: "flex", justifyContent: "center", p: 2 }}><CircularProgress size={24} /></Box>}>
+                    <BIOverviewTab
+                      perspectiveId={filters.perspective}
+                      startDate={filters.startDate}
+                      endDate={filters.endDate}
+                      refreshKey={biRefreshKey}
+                    />
                   </Suspense>
                 </Box>
               )}
