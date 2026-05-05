@@ -5,7 +5,7 @@ A perspective describes, for a chosen case-id column, which tables are
 activity tables and which timestamp columns in them represent events.
 This module turns that spec into a unified DataFrame with columns
 ``project_id``, ``activity``, ``timestamp`` — the same shape the legacy
-reitervogt MySQL pipeline produced, so downstream pm4py code is reusable.
+legacy Falkner MySQL pipeline produced, so downstream pm4py code is reusable.
 """
 from __future__ import annotations
 
@@ -25,30 +25,84 @@ _PERSPECTIVES_FILE = "perspectives.json"
 # ─── Artifact access ─────────────────────────────────────────────────────────
 
 def _load_latest_perspectives() -> List[Dict[str, Any]]:
+    """Back-compat helper: latest perspectives.json across all partners."""
     data = _artifacts.latest_artifact(_PERSPECTIVES_FILE)
     if not data:
         return []
     return data if isinstance(data, list) else []
 
 
+def _summarize(p: Dict[str, Any], partner: Optional[str]) -> Dict[str, Any]:
+    return {
+        "perspective_id": p.get("perspective_id"),
+        "label": p.get("label"),
+        "case_id_column": p.get("case_id_column"),
+        "anchor_table": p.get("anchor_table"),
+        "activity_table_count": p.get("activity_table_count"),
+        "coverage": p.get("coverage"),
+        "confidence": p.get("confidence"),
+        "detection_method": p.get("_detection_method"),
+        "software_partner": partner,
+    }
+
+
 def list_perspectives_summary() -> List[Dict[str, Any]]:
-    """Lightweight list for the frontend dropdown."""
-    out = []
-    for p in _load_latest_perspectives():
-        out.append({
-            "perspective_id": p.get("perspective_id"),
-            "label": p.get("label"),
-            "case_id_column": p.get("case_id_column"),
-            "anchor_table": p.get("anchor_table"),
-            "activity_table_count": p.get("activity_table_count"),
-            "coverage": p.get("coverage"),
-            "confidence": p.get("confidence"),
-            "detection_method": p.get("_detection_method"),
-        })
+    """Lightweight list for the frontend dropdown.
+
+    Iterates over every partner folder in the artifacts dir and returns the
+    union of their latest ``perspectives.json`` entries, tagged with the
+    partner the artifact lives under.
+    """
+    out: List[Dict[str, Any]] = []
+    seen_ids: set = set()
+
+    # Partner-scoped folders.
+    seen_partners: set = set()
+    for _run_id, slug, _path in _artifacts._iter_run_dirs(partner=None):
+        if slug is None or slug in seen_partners:
+            continue
+        seen_partners.add(slug)
+        data = _artifacts.latest_artifact(_PERSPECTIVES_FILE, partner=slug)
+        if not isinstance(data, list):
+            continue
+        partner_name = _artifacts.partner_from_slug(slug)
+        for p in data:
+            pid = p.get("perspective_id")
+            if pid in seen_ids:
+                continue
+            seen_ids.add(pid)
+            out.append(_summarize(p, partner_name))
+
+    # Legacy flat layout — fall back to a default partner when present.
+    flat_data = _load_latest_perspectives()
+    if flat_data:
+        flat_partner = _artifacts.partner_from_slug(
+            _artifacts.partner_slug(_artifacts._DEFAULT_PARTNER)
+        )
+        for p in flat_data:
+            pid = p.get("perspective_id")
+            if pid in seen_ids:
+                continue
+            seen_ids.add(pid)
+            out.append(_summarize(p, flat_partner))
+
     return out
 
 
 def _find_perspective(perspective_id: str) -> Optional[Dict[str, Any]]:
+    """Find a perspective by id by scanning every partner's latest artifact."""
+    seen_partners: set = set()
+    for _run_id, slug, _path in _artifacts._iter_run_dirs(partner=None):
+        if slug is None or slug in seen_partners:
+            continue
+        seen_partners.add(slug)
+        data = _artifacts.latest_artifact(_PERSPECTIVES_FILE, partner=slug)
+        if not isinstance(data, list):
+            continue
+        for p in data:
+            if p.get("perspective_id") == perspective_id:
+                return p
+    # Legacy flat layout fallback.
     for p in _load_latest_perspectives():
         if p.get("perspective_id") == perspective_id:
             return p

@@ -54,6 +54,21 @@ import InputLabel from "@mui/material/InputLabel";
 import { AnalyticsTables } from "./components/AnalyticsTable";
 import { useLanguage } from "./i18n/LanguageContext";
 
+// Falkner is the only legacy MySQL dataset; the sentinel perspective_id
+// `legacy_Falkner` selects the hard-coded MySQL pipeline. All Postgres-
+// onboarded perspectives currently belong to Reiter & Vogt Bau.
+const LEGACY_Falkner_ID = "legacy_Falkner";
+const DEFAULT_PARTNER = "Reiter & Vogt Bau";
+
+const partnerOf = (p) =>
+  p?.software_partner ||
+  (p?.perspective_id === LEGACY_Falkner_ID ? "Falkner" : DEFAULT_PARTNER);
+
+const filterPerspectivesByPartner = (perspectives, partner) =>
+  partner === "All"
+    ? perspectives
+    : perspectives.filter((p) => partnerOf(p) === partner);
+
 const ProcessMiningDashboard = () => {
   const { language, t } = useLanguage();
   const [images, setImages] = useState([]);
@@ -77,12 +92,13 @@ const ProcessMiningDashboard = () => {
     endActivity: "All",
     outputFormat: "png",
     visType: "hnet",
-    perspective: "legacy_reitervogt",
+    perspective: LEGACY_Falkner_ID,
     projectType: "fensterbauer",
     projectVolume: "100",
-    partnerType: "All"
+    partnerType: DEFAULT_PARTNER,
   });
   const [perspectives, setPerspectives] = useState([]);
+  const [perspectivesLoaded, setPerspectivesLoaded] = useState(false);
   const [startActivities, setStartActivities] = useState([]);
   const [endActivities, setEndActivities] = useState([]);
   const [caseIds, setCaseIds] = useState([]);
@@ -133,8 +149,27 @@ const ProcessMiningDashboard = () => {
     api
       .get("/pm-db/perspectives/")
       .then((res) => setPerspectives(res.data?.perspectives || []))
-      .catch((err) => console.warn("Failed to load perspectives:", err));
+      .catch((err) => console.warn("Failed to load perspectives:", err))
+      .finally(() => setPerspectivesLoaded(true));
   }, []);
+
+  // Keep the data-source selection consistent with the chosen software
+  // partner: if the current perspective doesn't belong to the partner,
+  // snap to the first one that does (or clear it when the partner has no
+  // perspectives onboarded yet). Wait until perspectives have loaded —
+  // otherwise we'd briefly clear `filters.perspective` to "" on mount and
+  // wipe the activities dropdowns before the first valid perspective is
+  // chosen.
+  useEffect(() => {
+    if (!perspectivesLoaded) return;
+    const allowed = filterPerspectivesByPartner(perspectives, filters.partnerType);
+    const allowedIds = allowed.map((p) => p.perspective_id);
+    if (filters.perspective && allowedIds.includes(filters.perspective)) return;
+    const next = allowedIds[0] || "";
+    if (next !== filters.perspective) {
+      setFilters((prev) => ({ ...prev, perspective: next }));
+    }
+  }, [filters.partnerType, filters.perspective, perspectives, perspectivesLoaded]);
 
   // Re-load start/end activity options whenever the selected perspective changes.
   useEffect(() => {
@@ -466,27 +501,35 @@ const ProcessMiningDashboard = () => {
         </Typography>
         <Divider sx={{ mb: 4 }} />
 
-        <TextField
-          fullWidth
-          label={t("dataSource")}
-          value={filters.perspective}
-          onChange={(e) => setFilters({ ...filters, perspective: e.target.value })}
-          size="small"
-          select
-          sx={{ mb: 2 }}
-        >
-          {perspectives.length === 0 && (
-            <MenuItem value="legacy_reitervogt">reitervogt (legacy MySQL)</MenuItem>
-          )}
-          {perspectives.map((p) => (
-            <MenuItem key={p.perspective_id} value={p.perspective_id}>
-              {p.label}
-              {p.activity_table_count
-                ? ` · ${p.activity_table_count} ${language === "en" ? "tables" : "Tabellen"}`
-                : ""}
-            </MenuItem>
-          ))}
-        </TextField>
+        {(() => {
+          const visiblePerspectives = filterPerspectivesByPartner(
+            perspectives,
+            filters.partnerType
+          );
+          const hasOptions = visiblePerspectives.length > 0;
+          return (
+            <TextField
+              fullWidth
+              label={t("dataSource")}
+              value={hasOptions ? filters.perspective : ""}
+              onChange={(e) => setFilters({ ...filters, perspective: e.target.value })}
+              size="small"
+              select
+              disabled={!hasOptions}
+              helperText={hasOptions ? undefined : t("noDataSourceForPartner")}
+              sx={{ mb: 2 }}
+            >
+              {visiblePerspectives.map((p) => (
+                <MenuItem key={p.perspective_id} value={p.perspective_id}>
+                  {p.label}
+                  {p.activity_table_count
+                    ? ` · ${p.activity_table_count} ${language === "en" ? "tables" : "Tabellen"}`
+                    : ""}
+                </MenuItem>
+              ))}
+            </TextField>
+          );
+        })()}
 
         <TextField
           fullWidth
