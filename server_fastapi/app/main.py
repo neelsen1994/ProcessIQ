@@ -360,8 +360,8 @@ class RequestModel(BaseModel):
     output_format: str = Form("png")
     vis_type: str = Form("hnet")
     # When set, build the event log from the named perspective in the latest
-    # onboarding artifact (PostgreSQL). The sentinel "legacy_konzschafer"
-    # (or None) selects the hard-coded MySQL 5-table pipeline.
+    # onboarding artifact (PostgreSQL). The sentinel "legacy_bohnert" (or
+    # None) selects the hard-coded MySQL 5-table pipeline (Bohnert dataset).
     perspective_id: Optional[str] = None
     # When provided, restrict the event log to these case (project) IDs
     # before mining. Empty/None means no case filtering.
@@ -1132,8 +1132,9 @@ async def list_pm_perspectives():
         logger.error(f"Failed to load perspectives artifact: {exc}")
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     legacy = {
-        "perspective_id": "legacy_konzschafer",
-        "label": "Konz-Schafer (legacy MySQL)",
+        "perspective_id": "legacy_bohnert",
+        "label": "Bohnert (legacy MySQL)",
+        "software_partner": "bohnert",
         "case_id_column": "project_id",
         "anchor_table": None,
         "activity_table_count": 5,
@@ -1208,7 +1209,12 @@ async def list_perspective_activities(perspective_id: str, refresh: bool = False
         logger.error(f"Failed to compute activities for '{perspective_id}': {exc}")
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
-    _PERSPECTIVE_ACTIVITY_CACHE[perspective_id] = computed
+    # Only cache non-empty results: an empty list usually means the event log
+    # was momentarily unavailable (DB hiccup, legacy MySQL pipeline failure,
+    # transient empty fetch). Caching that pins the dropdown to empty until
+    # the process restarts.
+    if computed.get("start_activities") or computed.get("end_activities"):
+        _PERSPECTIVE_ACTIVITY_CACHE[perspective_id] = computed
     return {
         "perspective_id": perspective_id,
         **computed,
@@ -1287,7 +1293,7 @@ class ReportRequest(BaseModel):
 
 def _build_log_for_perspective(perspective_id: str, start_date: Optional[str], end_date: Optional[str]):
     """Build a pm4py log for the given perspective id, honouring optional date filters."""
-    use_legacy = (not perspective_id) or perspective_id == "legacy_konzschafer"
+    use_legacy = (not perspective_id) or perspective_id == "legacy_bohnert"
     if use_legacy:
         df_inv = process_invoice_db(load_table_to_dataframe("modul_invoice_important"))
         invoice = load_table_to_dataframe("modul_invoice_important")
@@ -1416,13 +1422,13 @@ async def process_mining_db(request: RequestModel):
     try:
         use_legacy = (
             not request.perspective_id
-            or request.perspective_id == "legacy_konzschafer"
+            or request.perspective_id == "legacy_bohnert"
         )
         logger.debug(f"Output format requested: {request.output_format}")
         logger.debug(f"VisType requested: {request.vis_type}")
 
         if use_legacy:
-            logger.info("Starting process mining from MySQL database (legacy Konz-Schafer)")
+            logger.info("Starting process mining from MySQL database (legacy Bohnert)")
             df_inv = process_invoice_db(load_table_to_dataframe("modul_invoice_important"))
             invoice = load_table_to_dataframe("modul_invoice_important")
             df_paid = process_paid_db(load_table_to_dataframe("modul_invoice_paid_important"), invoice)
