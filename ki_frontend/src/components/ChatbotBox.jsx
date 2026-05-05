@@ -123,9 +123,32 @@ function StructuredContent({ structured }) {
       visualization_spec?.data ||
       [];
     const cols = tableData.length > 0 ? Object.keys(tableData[0]) : [];
+    // Strip markdown tables from content so the structured MUI table below
+    // isn't duplicated by the same table rendered as HTML.
+    const contentWithoutTables = content
+      ? content.replace(/(?:^\|.*\|\s*\n)+/gm, "").trim()
+      : "";
+    const proseHtml = contentWithoutTables ? markdownToHtml(contentWithoutTables) : "";
+    const proseBlock = proseHtml ? (
+      <Box
+        sx={{
+          fontSize: "0.875rem",
+          lineHeight: 1.65,
+          "& h1,& h2,& h3,& h4": { mt: 1.5, mb: 0.5, fontWeight: "bold" },
+          "& ul,& ol": { pl: 2.5, mb: 1 },
+          "& li": { mb: 0.25 },
+          "& code": { fontFamily: "monospace", fontSize: "0.8em", bgcolor: "grey.200", px: 0.5, borderRadius: 0.5 },
+          "& pre": { bgcolor: "grey.200", p: 1, borderRadius: 1, overflowX: "auto", fontSize: "0.8em", my: 1 },
+          "& strong": { fontWeight: "bold" },
+          "& em": { fontStyle: "italic" },
+          "& p": { mb: 0.75 },
+        }}
+        dangerouslySetInnerHTML={{ __html: proseHtml }}
+      />
+    ) : null;
     return (
       <>
-        {textBlock}
+        {proseBlock}
         {cols.length > 0 && (
           <TableContainer sx={{ mt: 1, maxHeight: 280, overflowX: "auto" }}>
             <Table size="small" stickyHeader>
