@@ -38,6 +38,7 @@ from pydantic import BaseModel
 
 from app.db.artifacts import latest_artifact
 from app.db.query import execute_sql_safe
+from app.analytics import report_bundle as _report_bundle
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 
@@ -51,6 +52,13 @@ class ChatV2Request(BaseModel):
     question: str
     ollama_model: Optional[str] = None
     language: Optional[str] = "de"  # "de" | "en"
+    # Perspective + filter context from the Overview page. When a perspective
+    # is set we inject a compact BI snapshot into the prompt so PM-shaped
+    # questions (top activities, waiting times, case duration, variants,
+    # rework) are answered without a SQL roundtrip.
+    perspective_id: Optional[str] = None
+    start_date: Optional[str] = None
+    end_date: Optional[str] = None
 
 
 class StructuredResponse(BaseModel):
@@ -138,12 +146,31 @@ _TOOL_SYSTEM_PROMPT = """
 You are an expert assistant for Process Mining and Business Intelligence (BI).
 You are connected to a PostgreSQL database described in the context below.
 
-Rules:
-- For ANY question that needs actual data (counts, sums, lists, trends, comparisons):
-  call the execute_sql_safe tool with a correct SELECT query.
+Source-of-truth rules:
+- The context below MAY contain a "## Current perspective snapshot" section with
+  pre-computed process-mining metrics for the user's currently selected perspective.
+- For questions about ANY of the following, answer DIRECTLY from that snapshot
+  without calling any tool — the snapshot is authoritative for these:
+    * which activities are most/least frequent, repeated, or rare
+    * which activities have the longest / shortest waiting times
+    * case duration metrics (avg, median, p95, min, max)
+    * number of cases, events, distinct activities, distinct variants
+    * top process variants and rework rate
+    * which BI tables are largest / which measures dominate
+- Use the execute_sql_safe tool ONLY when:
+    * the snapshot is missing, OR
+    * the user asks for raw BI on the live DB (revenue, customers, joins,
+      column-level aggregations not in the snapshot), OR
+    * the user explicitly asks for live data, a specific date range, or a
+      specific case/row that the snapshot can't answer.
+- When you answer from the snapshot, mention it is the snapshot value
+  (e.g. "as of <generated_at>") so the user knows it isn't a live query.
+- NEVER invent or guess numbers. If neither the snapshot nor SQL can answer,
+  say so plainly.
+
+Other rules:
 - For conceptual or general questions (what is X, explain Y):
   answer directly without calling any tool.
-- NEVER invent or guess numbers — always query the database.
 
 After receiving tool results, format your answer clearly:
 1. State the key finding in one or two sentences.
@@ -177,18 +204,27 @@ Rules:
 - For large tables use LIMIT 100 unless an exact count or total is requested.
 - COUNT / SUM / AVG queries do not need LIMIT.
 - If the question cannot be answered with SQL (conceptual/greeting), reply exactly: NO_SQL
+- If the context contains a "## Current perspective snapshot" section AND the
+  user's question is about activity frequencies, waiting times, case durations,
+  variants, or rework — reply exactly: NO_SQL (the snapshot is the source of
+  truth for those; the format step will answer from it).
 - Do NOT add any prose. Only the SQL block or NO_SQL.
 """.strip()
 
 _FORMAT_SYSTEM_PROMPT = """
 You are an expert assistant for Process Mining and Business Intelligence.
-Format the SQL results into a clear, human-readable response.
+Format the result into a clear, human-readable response.
 
 Rules:
 1. For a single number (COUNT, SUM, AVG) — state it in one sentence.
 2. For multiple rows — render a markdown table.
 3. For lists — use bullet points.
 4. For SQL errors — explain the issue and suggest a fix.
+5. If the user prompt contains a "## Current perspective snapshot" section
+   instead of SQL results, answer DIRECTLY from that snapshot for any
+   process-mining question (top activities, waiting times, case durations,
+   variants, rework, BI table sizes). Cite the snapshot's generated_at timestamp
+   so the user knows the value is from the last bundle build, not a live query.
 
 Always end with a JSON block:
 ```json
@@ -312,6 +348,156 @@ def _load_description_context() -> str:
         )
 
     return "\n\n".join(parts) if parts else "No database context available. Run preprocessing first."
+
+
+def _fmt_num(v: Any) -> str:
+    if v is None:
+        return "—"
+    if isinstance(v, float):
+        return f"{v:,.2f}" if abs(v) < 1000 else f"{v:,.0f}"
+    if isinstance(v, int):
+        return f"{v:,}"
+    return str(v)
+
+
+def _load_bi_context(
+    perspective_id: Optional[str],
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    top_n: int = 10,
+) -> str:
+    """Render a compact, model-readable snapshot of the latest report bundle
+    for ``perspective_id``. Returns ``""`` when no perspective is selected or
+    no bundle has been generated yet.
+
+    Kept small (~1–3 KB) so it can sit in every chat turn's system context
+    without bloating prompts.
+    """
+    if not perspective_id:
+        return ""
+    try:
+        bundle = _report_bundle.latest_report(perspective_id)
+    except Exception as exc:
+        logger.debug("BI snapshot load failed for {!r}: {}", perspective_id, exc)
+        return ""
+    if not bundle:
+        return ""
+
+    persp = bundle.get("perspective", {}) or {}
+    overview = bundle.get("overview", {}) or {}
+    case_kpis = bundle.get("case_kpis", {}) or {}
+    activity_kpis = bundle.get("activity_kpis", {}) or {}
+    variants = bundle.get("variants", {}) or {}
+    bi = bundle.get("bi", {}) or {}
+
+    lines: List[str] = ["## Current perspective snapshot"]
+    label = persp.get("label") or perspective_id
+    case_col = persp.get("case_id_column") or "?"
+    lines.append(f"Perspective: **{label}** (case_id_column = `{case_col}`)")
+    if bundle.get("generated_at"):
+        lines.append(f"Snapshot generated at: {bundle['generated_at']}")
+    if start_date or end_date:
+        lines.append(
+            f"Active date filter: start={start_date or '—'}, end={end_date or '—'} "
+            "(snapshot is NOT re-aggregated to this filter; use SQL if the user needs precise live filtering)"
+        )
+
+    lines.append("")
+    lines.append("Overview:")
+    lines.append(f"- total cases: {_fmt_num(overview.get('total_cases'))}")
+    lines.append(f"- total events: {_fmt_num(overview.get('total_events'))}")
+    lines.append(f"- distinct activity types: {_fmt_num(overview.get('n_activities'))}")
+    lines.append(f"- distinct variants: {_fmt_num(overview.get('n_variants'))}")
+
+    lines.append("")
+    lines.append(
+        "Case duration (days): "
+        f"min={_fmt_num(case_kpis.get('min_case_duration_days'))} | "
+        f"median={_fmt_num(case_kpis.get('median_case_duration_days'))} | "
+        f"avg={_fmt_num(case_kpis.get('avg_case_duration_days'))} | "
+        f"p95={_fmt_num(case_kpis.get('p95_case_duration_days'))} | "
+        f"max={_fmt_num(case_kpis.get('max_case_duration_days'))}"
+    )
+
+    freqs = activity_kpis.get("activity_frequencies", {}) or {}
+    if freqs:
+        top_acts = sorted(freqs.items(), key=lambda kv: kv[1] or 0, reverse=True)[:top_n]
+        lines.append("")
+        lines.append(f"Top activities by frequency (descending, top {len(top_acts)}):")
+        for i, (act, cnt) in enumerate(top_acts, start=1):
+            lines.append(f"  {i}. {act} — {_fmt_num(cnt)}")
+
+    wts = activity_kpis.get("waiting_time_summary", {}) or {}
+    if wts:
+        wt_items = []
+        for act, info in wts.items():
+            if not isinstance(info, dict):
+                continue
+            wt_items.append((
+                act,
+                info.get("mean_days") or 0,
+                info.get("median_days") or 0,
+                info.get("max_days") or 0,
+                info.get("n_transitions") or 0,
+            ))
+        wt_items.sort(key=lambda r: r[1], reverse=True)
+        wt_top = wt_items[:top_n]
+        if wt_top:
+            lines.append("")
+            lines.append(f"Longest mean waiting times (top {len(wt_top)}):")
+            for i, (act, mean_d, med_d, max_d, n_tr) in enumerate(wt_top, start=1):
+                lines.append(
+                    f"  {i}. {act} — mean {_fmt_num(mean_d)} d "
+                    f"(median {_fmt_num(med_d)} d, max {_fmt_num(max_d)} d, n={_fmt_num(n_tr)})"
+                )
+
+    rework_rate = variants.get("rework_rate")
+    distinct_v = variants.get("distinct_variants")
+    if distinct_v is not None or rework_rate is not None:
+        lines.append("")
+        lines.append("Variants and rework:")
+        if distinct_v is not None:
+            lines.append(f"- distinct variants: {_fmt_num(distinct_v)}")
+        if rework_rate is not None:
+            lines.append(f"- rework rate: {_fmt_num(rework_rate)}")
+        top_variants = variants.get("top_variants") or []
+        for i, v in enumerate(top_variants[:3], start=1):
+            if not isinstance(v, dict):
+                continue
+            cases = v.get("count") or v.get("cases") or 0
+            length = len(v.get("variant", []))
+            lines.append(f"  variant #{i}: {_fmt_num(cases)} cases, {length} steps")
+
+    per_table = bi.get("per_table", []) or []
+    if per_table:
+        rows = sorted(
+            (r for r in per_table if isinstance(r, dict)),
+            key=lambda r: r.get("row_count") or 0,
+            reverse=True,
+        )[:top_n]
+        if rows:
+            lines.append("")
+            lines.append(f"Top BI tables by row count (top {len(rows)}):")
+            for r in rows:
+                table = r.get("table", "?")
+                rc = _fmt_num(r.get("row_count"))
+                top_m = None
+                measures = r.get("measures") or []
+                if measures:
+                    top_m = max(
+                        measures,
+                        key=lambda m: abs((m.get("sum") or 0) if isinstance(m, dict) else 0),
+                    )
+                if isinstance(top_m, dict):
+                    lines.append(
+                        f"  - {table} ({rc} rows; top measure: "
+                        f"{top_m.get('label', top_m.get('column', '?'))} "
+                        f"sum={_fmt_num(top_m.get('sum'))})"
+                    )
+                else:
+                    lines.append(f"  - {table} ({rc} rows)")
+
+    return "\n".join(lines)
 
 
 # ─── Response parsing helpers ─────────────────────────────────────────────────
@@ -442,6 +628,15 @@ async def chat_v2(req: ChatV2Request):
         await _log_ollama_ps(client)
 
         sql_context = _load_sql_context()
+        bi_context = _load_bi_context(req.perspective_id, req.start_date, req.end_date)
+        if bi_context:
+            logger.info(
+                "BI snapshot loaded for perspective={!r} ({} chars)",
+                req.perspective_id, len(bi_context),
+            )
+        prompt_context = (
+            f"{sql_context}\n\n{bi_context}" if bi_context else sql_context
+        )
 
         # ═══════════════════════════════════════════════════════════════════
         # PATH A — Tool Calling
@@ -451,7 +646,7 @@ async def chat_v2(req: ChatV2Request):
         try:
             tool_messages: List[Dict] = [
                 {"role": "system", "content": _with_language(_TOOL_SYSTEM_PROMPT, lang)},
-                {"role": "user",   "content": f"{sql_context}\n\n---\n\nUser question: {req.question}"},
+                {"role": "user",   "content": f"{prompt_context}\n\n---\n\nUser question: {req.question}"},
             ]
 
             step1 = await client.chat(
@@ -550,7 +745,7 @@ async def chat_v2(req: ChatV2Request):
                     model=model,
                     messages=[
                         {"role": "system", "content": _SQL_SYSTEM_PROMPT},
-                        {"role": "user",   "content": f"{sql_context}\n\n---\n\nUser question ({'English' if lang == 'en' else 'German'}): {req.question}"},
+                        {"role": "user",   "content": f"{prompt_context}\n\n---\n\nUser question ({'English' if lang == 'en' else 'German'}): {req.question}"},
                     ],
                     stream=False,
                 )
@@ -593,8 +788,12 @@ async def chat_v2(req: ChatV2Request):
                     "Explain the issue and suggest a corrected query."
                 )
             else:
-                # NO_SQL — conceptual question
-                format_user = f"{_load_description_context()}\n\n---\n\nUser question: {req.question}"
+                # NO_SQL — either a conceptual question, or a PM question that
+                # the snapshot can answer (so the SQL stage replied NO_SQL on
+                # purpose). Pass the snapshot context if we have one,
+                # otherwise fall back to descriptions.
+                conceptual_ctx = bi_context if bi_context else _load_description_context()
+                format_user = f"{conceptual_ctx}\n\n---\n\nUser question: {req.question}"
 
             try:
                 async for chunk in await client.chat(

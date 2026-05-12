@@ -185,7 +185,7 @@ function StructuredContent({ structured }) {
 
 // ─── ChatbotBox ───────────────────────────────────────────────────────────────
 
-const ChatbotBox = () => {
+const ChatbotBox = ({ filters } = {}) => {
   const { language, t } = useLanguage();
   const [messages, setMessages] = useState([
     {
@@ -258,7 +258,13 @@ const ChatbotBox = () => {
       const response = await fetch(`${API_BASE_URL}/chat/v2`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question, language }),
+        body: JSON.stringify({
+          question,
+          language,
+          perspective_id: filters?.perspective || null,
+          start_date: filters?.startDate || null,
+          end_date: filters?.endDate || null,
+        }),
       });
 
       if (!response.ok) {
