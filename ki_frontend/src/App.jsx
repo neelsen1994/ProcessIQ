@@ -49,11 +49,13 @@ import CaseTimeline from "./components/CaseTimeline";
 
 const ChatbotBox = lazy(() => import("./components/ChatbotBox"));
 const ERDiagramTab = lazy(() => import("./components/ERDiagramTab"));
-const BIOverviewTab = lazy(() => import("./components/BIOverviewTab"));
+const BIDashboardTab = lazy(() => import("./components/BIDashboardTab"));
+import BIFilterPanel from "./components/BIFilterPanel";
 import FormControl from "@mui/material/FormControl";
 import InputLabel from "@mui/material/InputLabel";
 import { AnalyticsTables } from "./components/AnalyticsTable";
 import { useLanguage } from "./i18n/LanguageContext";
+import { SIZE_ORDER, CUR_YEAR } from "./components/bi/biUtils";
 
 // Bohnert is the only legacy MySQL dataset; the sentinel perspective_id
 // `legacy_bohnert` selects the hard-coded MySQL pipeline. All Postgres-
@@ -114,6 +116,42 @@ const ProcessMiningDashboard = () => {
   const [graphTab, setGraphTab] = useState(0); // 0: process graph, 1: ER diagram, 2: BI overview
   // Bumped on each Apply Filter so the BI tab refetches even when perspective/dates haven't changed.
   const [biRefreshKey, setBiRefreshKey] = useState(0);
+
+  // BI Dashboard state
+  const [biSubTab, setBiSubTab] = useState(0);
+  const DEFAULT_BI_FILTERS = {
+    finance:   { yearRange: [2010, CUR_YEAR], quarters: [1,2,3,4], statuses: [], costCenters: [], ccSources: ["Salaries", "Liabilities"] },
+    clients:   { yearRange: [2010, CUR_YEAR], countries: [], custType: "all", sizes: [...SIZE_ORDER], minProjects: 1, minValue: 0 },
+    coworkers: { yearRange: [2010, CUR_YEAR], teamNames: [], months: [], statuses: [] },
+    material:  { yearRange: [2010, CUR_YEAR], minMaterial: 0, topNProjects: 20, topNSuppliers: 15, procAgg: "Monthly" },
+    sales:     { yearRange: [2010, CUR_YEAR], countries: [], custType: "all", minRevenue: 0, minProjects: 1, topN: 10 },
+  };
+  const [biFilters, setBiFilters] = useState(DEFAULT_BI_FILTERS);
+  const [biOptions, setBiOptions] = useState({ finance: {}, clients: {}, coworkers: {}, material: {}, sales: {} });
+  const updateBiFilter = (tabKey, patch) =>
+    setBiFilters((prev) => ({ ...prev, [tabKey]: { ...prev[tabKey], ...patch } }));
+  const handleBiOptionsReady = (tabKey, opts) => {
+    setBiOptions((prev) => ({ ...prev, [tabKey]: { ...prev[tabKey], ...opts } }));
+    // Pre-populate multi-select filters with all available options on first data load
+    setBiFilters((prev) => {
+      const tab = prev[tabKey];
+      const patches = {};
+      if (tabKey === "finance") {
+        if (tab.statuses.length === 0 && opts.statuses?.length)     patches.statuses     = opts.statuses;
+        if (tab.costCenters.length === 0 && opts.costCenters?.length) patches.costCenters = opts.costCenters;
+      }
+      if (tabKey === "clients" || tabKey === "sales") {
+        if (tab.countries.length === 0 && opts.countries?.length) patches.countries = opts.countries;
+      }
+      if (tabKey === "coworkers") {
+        if (tab.statuses.length === 0 && opts.statuses?.length) patches.statuses = opts.statuses;
+      }
+      return Object.keys(patches).length
+        ? { ...prev, [tabKey]: { ...tab, ...patches } }
+        : prev;
+    });
+  };
+
   const [splitRatio, setSplitRatio] = useState(0.75);
   const splitContainerRef = useRef(null);
   const draggingRef = useRef(false);
@@ -640,6 +678,15 @@ const ProcessMiningDashboard = () => {
             </TextField>
           </AccordionDetails>
         </Accordion>
+
+        {graphTab === 2 && (
+          <BIFilterPanel
+            biSubTab={biSubTab}
+            biFilters={biFilters}
+            updateBiFilter={updateBiFilter}
+            biOptions={biOptions}
+          />
+        )}
       </Drawer>
 
 
@@ -698,23 +745,9 @@ const ProcessMiningDashboard = () => {
         <MuiBreadcrumbs></MuiBreadcrumbs>
       </Box>
       
-      <Box sx={{ flex: 1, p: 1, mt: 0, width: "70%", maxWidth: "none", mx: "auto", overflowY: "auto", borderRadius: 2, boxShadow: 3, backgroundColor: "#f1f1f1", display: "flex", flexDirection: "row"}}>
+      <Box sx={{ flex: 1, p: 1, mt: 0, width: "95%", maxWidth: "none", mx: "auto", overflowY: "auto", borderRadius: 2, boxShadow: 3, backgroundColor: "#f1f1f1", display: "flex", flexDirection: "row"}}>
         {/* Left Section - 2/3 width */}
         <Box sx={{ flex: 3, display: "flex", flexDirection: "column", overflowY: "auto"}}>
-          {/* Parameter Cards item xs={3} sm={6} md={3} */}
-          <Grid container spacing={1} sx={{ mb: 1, flex: "0 0 auto" }}>
-            {parameterCards.map((card) => (
-              <Grid key={card.key} size={{ xs: 6, sm: 6, md: 3 }}>
-                <Card variant="outlined" sx={{ height: 60, display: "flex", alignItems: "center", justifyContent: "center" }}>
-                  <CardContent sx={{ p: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", "&:last-child": { pb: 1 } }}>
-                    <Typography color="textSecondary">{t(card.key)}</Typography>
-                    <Typography textAlign="center" variant="h6">{card.value}</Typography>
-                  </CardContent>
-                </Card>
-              </Grid>
-            ))}
-          </Grid>
-    
           {/* Resizable split: Graph Visualization + KI-gestützte Erkenntnisse */}
           <Box
             ref={splitContainerRef}
@@ -767,6 +800,19 @@ const ProcessMiningDashboard = () => {
             <Box sx={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
               {graphTab === 0 && (
                 <Box sx={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", p: 1 }}>
+                  {/* Parameter Cards */}
+                  <Grid container spacing={1} sx={{ mb: 1, flex: "0 0 auto" }}>
+                    {parameterCards.map((card) => (
+                      <Grid key={card.key} size={{ xs: 6, sm: 6, md: 3 }}>
+                        <Card variant="outlined" sx={{ height: 60, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                          <CardContent sx={{ p: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", "&:last-child": { pb: 1 } }}>
+                            <Typography color="textSecondary">{t(card.key)}</Typography>
+                            <Typography textAlign="center" variant="h6">{card.value}</Typography>
+                          </CardContent>
+                        </Card>
+                      </Grid>
+                    ))}
+                  </Grid>
                   {selectedCaseId && caseEvents.length > 0 ? (
                     <CaseTimeline events={caseEvents} />
                   ) : images && images.length > 0 ? (
@@ -794,13 +840,14 @@ const ProcessMiningDashboard = () => {
                 </Box>
               )}
               {graphTab === 2 && (
-                <Box sx={{ flex: 1, minHeight: 0, p: 1, display: "flex", flexDirection: "column" }}>
+                <Box sx={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
                   <Suspense fallback={<Box sx={{ display: "flex", justifyContent: "center", p: 2 }}><CircularProgress size={24} /></Box>}>
-                    <BIOverviewTab
-                      perspectiveId={filters.perspective}
-                      startDate={filters.startDate}
-                      endDate={filters.endDate}
-                      refreshKey={biRefreshKey}
+                    <BIDashboardTab
+                      biSubTab={biSubTab}
+                      setBiSubTab={setBiSubTab}
+                      biFilters={biFilters}
+                      updateBiFilter={updateBiFilter}
+                      onOptionsReady={handleBiOptionsReady}
                     />
                   </Suspense>
                 </Box>
