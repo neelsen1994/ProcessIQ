@@ -10,7 +10,7 @@ import {
 } from "@mui/material";
 import { Plot } from "../plot";
 import { useLanguage } from "../i18n/LanguageContext";
-import { api } from "../api";
+import { api, biServiceApi } from "../api";
 
 const PLOT_CONFIG = { displaylogo: false, responsive: true };
 const PLOT_LAYOUT_BASE = {
@@ -21,16 +21,13 @@ const PLOT_LAYOUT_BASE = {
   font: { size: 11 },
 };
 
-const formatNumber = (v) => {
-  if (v === null || v === undefined) return "—";
-  if (typeof v !== "number") return String(v);
-  if (Math.abs(v) >= 1000) return v.toLocaleString();
-  if (Number.isInteger(v)) return String(v);
-  return v.toFixed(2);
-};
+const fmtEur = (n) =>
+  `€ ${n.toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
 
 const BIOverviewTab = ({ perspectiveId, startDate, endDate, refreshKey }) => {
   const { t } = useLanguage();
+
+  // ── PM chart data (unchanged) ────────────────────────────────────────────
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -66,6 +63,81 @@ const BIOverviewTab = ({ perspectiveId, startDate, endDate, refreshKey }) => {
     };
   }, [perspectiveId, startDate, endDate, refreshKey]);
 
+  // ── Business KPIs from BI_Service ────────────────────────────────────────
+  const [bizData, setBizData] = useState(null);
+  const [bizLoading, setBizLoading] = useState(false);
+
+  useEffect(() => {
+    setBizLoading(true);
+    Promise.all([
+      biServiceApi.get("/finance/invoices").catch(() => null),
+      biServiceApi.get("/coworker/teams").catch(() => null),
+    ])
+      .then(([invResp, teamsResp]) => {
+        const invoices = invResp?.data || [];
+        const teams = teamsResp?.data || [];
+
+        const openStatuses = ["OPEN", "DUE_SOON", "OVERDUE", "BLOCKED"];
+        const openTotal = invoices
+          .filter((i) => openStatuses.includes(i.status))
+          .reduce((s, i) => s + (i.total_sum || 0), 0);
+
+        const validInv = invoices.filter((i) => i.year && i.month);
+        const maxYear = validInv.length
+          ? Math.max(...validInv.map((i) => i.year))
+          : 0;
+        const latestYearInvs = validInv.filter((i) => i.year === maxYear);
+        const maxMonth = latestYearInvs.length
+          ? Math.max(...latestYearInvs.map((i) => i.month))
+          : 0;
+        const monthlyRevenue = validInv
+          .filter((i) => i.year === maxYear && i.month === maxMonth)
+          .reduce((s, i) => s + (i.total_sum || 0), 0);
+
+        const overdue = invoices.filter((i) => i.status === "OVERDUE");
+        const overdueCount = overdue.reduce((s, i) => s + (i.count || 0), 0);
+        const avgDelay =
+          overdue.length
+            ? overdue.reduce((s, i) => s + (i.average_days_overdue || 0), 0) /
+              overdue.length
+            : 0;
+
+        const teamData = teams.filter((tm) => tm.performance != null && tm.year);
+        const latestTeamYear = teamData.length
+          ? Math.max(...teamData.map((tm) => tm.year))
+          : 0;
+        const latestTeams = teamData.filter((tm) => tm.year === latestTeamYear);
+        const teamPerf =
+          latestTeams.length
+            ? (latestTeams.reduce((s, tm) => s + (tm.performance || 0), 0) /
+                latestTeams.length) *
+              100
+            : null;
+
+        setBizData({ openTotal, monthlyRevenue, overdueCount, avgDelay, teamPerf });
+      })
+      .finally(() => setBizLoading(false));
+  }, []);
+
+  const bizKpis = useMemo(() => {
+    if (!bizData) return [];
+    const { openTotal, monthlyRevenue, overdueCount, avgDelay, teamPerf } = bizData;
+    return [
+      { key: "biOpenInvoices", value: fmtEur(openTotal) },
+      { key: "biMonthlyRevenue", value: fmtEur(monthlyRevenue) },
+      { key: "biOverdueBills", value: String(overdueCount) },
+      {
+        key: "biAvgPaymentDelay",
+        value: avgDelay > 0 ? `${Math.round(avgDelay)} ${t("daysUnit")}` : "—",
+      },
+      {
+        key: "biTeamPerformance",
+        value: teamPerf != null ? `${teamPerf.toFixed(1)} %` : "—",
+      },
+    ];
+  }, [bizData, t]);
+
+  // ── PM chart payloads (unchanged) ────────────────────────────────────────
   const charts = useMemo(() => {
     if (!data) return null;
 
@@ -187,9 +259,18 @@ const BIOverviewTab = ({ perspectiveId, startDate, endDate, refreshKey }) => {
     };
   }, [data, t]);
 
+  // ── Guards ───────────────────────────────────────────────────────────────
   if (!perspectiveId) {
     return (
-      <Box sx={{ flex: 1, display: "flex", justifyContent: "center", alignItems: "center", p: 2 }}>
+      <Box
+        sx={{
+          flex: 1,
+          display: "flex",
+          justifyContent: "center",
+          alignItems: "center",
+          p: 2,
+        }}
+      >
         <Typography variant="body2" color="textSecondary">
           {t("biPickPerspective")}
         </Typography>
@@ -199,7 +280,15 @@ const BIOverviewTab = ({ perspectiveId, startDate, endDate, refreshKey }) => {
 
   if (loading) {
     return (
-      <Box sx={{ flex: 1, display: "flex", justifyContent: "center", alignItems: "center", p: 2 }}>
+      <Box
+        sx={{
+          flex: 1,
+          display: "flex",
+          justifyContent: "center",
+          alignItems: "center",
+          p: 2,
+        }}
+      >
         <CircularProgress size={28} />
       </Box>
     );
@@ -207,7 +296,15 @@ const BIOverviewTab = ({ perspectiveId, startDate, endDate, refreshKey }) => {
 
   if (error) {
     return (
-      <Box sx={{ flex: 1, display: "flex", justifyContent: "center", alignItems: "center", p: 2 }}>
+      <Box
+        sx={{
+          flex: 1,
+          display: "flex",
+          justifyContent: "center",
+          alignItems: "center",
+          p: 2,
+        }}
+      >
         <Typography variant="body2" color="error" align="center">
           {error}
         </Typography>
@@ -217,7 +314,15 @@ const BIOverviewTab = ({ perspectiveId, startDate, endDate, refreshKey }) => {
 
   if (!data) {
     return (
-      <Box sx={{ flex: 1, display: "flex", justifyContent: "center", alignItems: "center", p: 2 }}>
+      <Box
+        sx={{
+          flex: 1,
+          display: "flex",
+          justifyContent: "center",
+          alignItems: "center",
+          p: 2,
+        }}
+      >
         <Typography variant="body2" color="textSecondary">
           {t("noBiData")}
         </Typography>
@@ -225,27 +330,52 @@ const BIOverviewTab = ({ perspectiveId, startDate, endDate, refreshKey }) => {
     );
   }
 
-  const kpis = data.kpis || [];
-
   return (
     <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto", p: 1 }}>
+
+      {/* Business KPI row */}
       <Grid container spacing={1} sx={{ mb: 1 }}>
-        {kpis.map((k) => (
-          <Grid key={k.key} size={{ xs: 6, sm: 4, md: 3 }}>
-            <Card variant="outlined" sx={{ height: 70 }}>
-              <CardContent sx={{ p: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", "&:last-child": { pb: 1 } }}>
-                <Typography variant="caption" color="textSecondary" align="center">
-                  {t(k.key) || k.key}
-                </Typography>
-                <Typography variant="h6" align="center">
-                  {formatNumber(k.value)}
-                </Typography>
-              </CardContent>
-            </Card>
+        {bizLoading ? (
+          <Grid size={{ xs: 12 }}>
+            <Box sx={{ display: "flex", justifyContent: "center", p: 1 }}>
+              <CircularProgress size={20} />
+            </Box>
           </Grid>
-        ))}
+        ) : (
+          bizKpis.map((k) => (
+            <Grid key={k.key} size={{ xs: 6, sm: 4, md: 3 }}>
+              <Card
+                variant="outlined"
+                sx={{ height: 70, borderColor: "primary.light" }}
+              >
+                <CardContent
+                  sx={{
+                    p: 1,
+                    display: "flex",
+                    flexDirection: "column",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    "&:last-child": { pb: 1 },
+                  }}
+                >
+                  <Typography
+                    variant="caption"
+                    color="textSecondary"
+                    align="center"
+                  >
+                    {t(k.key) || k.key}
+                  </Typography>
+                  <Typography variant="h6" align="center" fontWeight="bold">
+                    {k.value}
+                  </Typography>
+                </CardContent>
+              </Card>
+            </Grid>
+          ))
+        )}
       </Grid>
 
+      {/* PM charts */}
       <Grid container spacing={1}>
         <Grid size={{ xs: 12, md: 6 }}>
           <Paper variant="outlined" sx={{ p: 1, height: 320 }}>
