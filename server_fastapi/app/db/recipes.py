@@ -13,7 +13,14 @@ logger = logging.getLogger(__name__)
 
 # ─── Column-type heuristics ───────────────────────────────────────────────────
 
-_TIMESTAMP_TYPES = {"timestamp without time zone", "timestamp with time zone", "date", "timestamptz"}
+_TIMESTAMP_TYPES = {
+    "timestamp without time zone",
+    "timestamp with time zone",
+    "date",
+    "timestamptz",
+    "timestamp",   # Firebird native name (type 35)
+    "time",        # Firebird TIME type (type 13)
+}
 _ID_LIKE = re.compile(r"(nr|id|_id|_nr|_no|num|number|_num|code|_code)$", re.I)
 _AMOUNT_LIKE = re.compile(r"(betrag|amount|price|preis|summe|sum|kosten|cost|revenue|wert|value)", re.I)
 _STATUS_LIKE = re.compile(r"(status|zustand|state|phase|art|type|typ|flag|kz)", re.I)

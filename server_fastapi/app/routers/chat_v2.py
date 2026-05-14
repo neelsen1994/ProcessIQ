@@ -39,6 +39,7 @@ from pydantic import BaseModel
 from app.db.artifacts import latest_artifact
 from app.db.query import execute_sql_safe
 from app.analytics import report_bundle as _report_bundle
+from app.pm import pm_handcrafted as _pm_handcrafted
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 
@@ -99,6 +100,102 @@ _TOOLS = [
         },
     }
 ]
+
+
+# ─── PM algorithm knowledge (injected when a pm_ perspective is active) ──────
+
+_PM_ALGORITHM_KNOWLEDGE = """
+## Process Mining — Heuristics Miner Reference
+
+The process mining graphs on this platform are built with **pm4py's Heuristics Miner**.
+
+### Key concepts
+
+**Heuristics Net**
+A directed graph where nodes are activities and edges (arcs) represent causal
+dependencies between them. Unlike DFG, the heuristics miner filters out noise
+by only keeping statistically significant dependencies.
+
+**Dependency Threshold** (default varies by process: 0.3 – 0.5)
+Controls how strong a causal dependency must be before an arc is drawn.
+Formula: dep(A→B) = (|A→B| − |B→A|) / (|A→B| + |B→A| + 1)
+  - Value range: −1.0 to +1.0
+  - A value of 0.5 means A directly preceded B at least 3× more often than
+    B preceded A (rough rule of thumb).
+  - Higher threshold → fewer, cleaner arcs (stricter filtering).
+  - Lower threshold → more arcs shown, including weaker dependencies.
+  - The 7 Konz & Schäfer process perspectives use:
+    * Financial processes (AR Invoice, Supplier Payment): 0.5
+    * Operational processes (Project Delivery, Workforce, Procurement): 0.3
+    * Sales (Quote-to-Order): 0.4
+    * Staged Billing: 0.3
+
+**Arc weight / frequency number**
+The number printed on an arc = number of times activity A was *directly*
+followed by activity B across all cases in the event log.
+
+**Activity count in node label**
+"Invoice Created (2074)" means the activity "Invoice Created" appeared in
+2,074 events across all cases.
+
+**Start node (green circle)**
+Entry point of the process — the heuristics miner detected these activities
+most often as the first event in a case.
+
+**End node (orange/yellow circle)**
+Exit point — these activities most often close a case.
+
+**Loops in the graph**
+A self-loop (arc from A back to A) or cycle (A→B→A) indicates rework —
+the same activity repeats within a single case.
+
+**min_act_count and min_dfg_occurrences**
+Additional filters applied on this platform (both set to 2):
+  - min_act_count: an activity must appear in ≥2 cases to be a node.
+  - min_dfg_occurrences: a directly-follows edge must appear ≥2 times to be drawn.
+
+### The 7 Konz & Schäfer process perspectives
+
+| Perspective ID        | Process Type   | Case ID       | Dep. Threshold |
+|-----------------------|----------------|---------------|----------------|
+| pm_ar_invoice         | Financial      | rnummer       | 0.5            |
+| pm_project_delivery   | Operations     | objektnr      | 0.3            |
+| pm_quote_to_order     | Sales          | dokumentnr    | 0.4            |
+| pm_supplier_payment   | Financial      | ilfdnr        | 0.5            |
+| pm_staged_billing     | Financial      | kundennr-obj  | 0.3            |
+| pm_workforce          | HR/Operations  | mitarbeiter   | 0.3            |
+| pm_procurement        | Supply Chain   | artikelnr     | 0.3            |
+
+When answering questions about the graph (arc weights, node counts, dependency
+threshold, what an arc means, why an activity is missing, what loops mean):
+answer directly from the reference above and the perspective snapshot below —
+do NOT run SQL for these structural graph questions.
+""".strip()
+
+
+def _pm_perspective_context(perspective_id: str) -> str:
+    """Build a compact PM context from handcrafted perspective metadata when
+    no report bundle has been generated yet for this perspective."""
+    cfg = _pm_handcrafted.get_pm_config(perspective_id)
+    if not cfg:
+        return ""
+    lines = [
+        "## Current perspective snapshot",
+        f"Perspective: **{cfg['label']}** (case_id = `{cfg['case_id_column']}`)",
+        f"Process type: {cfg['process_type']}",
+        f"Description: {cfg['description']}",
+        "",
+        f"Heuristics Miner settings for this perspective:",
+        f"  dependency_threshold = {cfg['dependency_threshold']}",
+        f"  min_act_count        = 2",
+        f"  min_dfg_occurrences  = 2",
+        "",
+        "Note: No report bundle has been computed yet for this perspective.",
+        "Click 'Bericht erstellen' (Generate Report) on the Overview tab to",
+        "compute case counts, activity frequencies, waiting times, and variants.",
+        "Until then, SQL-based live queries are available for data questions.",
+    ]
+    return "\n".join(lines)
 
 
 def _dispatch_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
@@ -171,6 +268,11 @@ Source-of-truth rules:
 Other rules:
 - For conceptual or general questions (what is X, explain Y):
   answer directly without calling any tool.
+- For questions about the **process graph itself** — dependency threshold,
+  arc weights, what a node count means, why an activity appears/disappears,
+  what loops mean, how the Heuristics Miner filters noise — answer directly
+  from the "## Process Mining — Heuristics Miner Reference" section in the
+  context. Never run SQL for structural graph questions.
 
 After receiving tool results, format your answer clearly:
 1. State the key finding in one or two sentences.
@@ -379,8 +481,13 @@ def _load_bi_context(
         bundle = _report_bundle.latest_report(perspective_id)
     except Exception as exc:
         logger.debug("BI snapshot load failed for {!r}: {}", perspective_id, exc)
-        return ""
+        bundle = None
+
+    # For handcrafted pm_ perspectives with no bundle yet, return a static
+    # metadata snapshot so the chatbot can still answer structural questions.
     if not bundle:
+        if _pm_handcrafted.is_handcrafted(perspective_id):
+            return _pm_perspective_context(perspective_id)
         return ""
 
     persp = bundle.get("perspective", {}) or {}
@@ -634,9 +741,18 @@ async def chat_v2(req: ChatV2Request):
                 "BI snapshot loaded for perspective={!r} ({} chars)",
                 req.perspective_id, len(bi_context),
             )
-        prompt_context = (
-            f"{sql_context}\n\n{bi_context}" if bi_context else sql_context
+
+        # Inject Heuristics Miner algorithm reference whenever a pm_ process
+        # perspective is active so the chatbot can answer graph-structure
+        # questions (dependency threshold, arc weights, loops, etc.).
+        pm_algo_ctx = (
+            _PM_ALGORITHM_KNOWLEDGE
+            if req.perspective_id and _pm_handcrafted.is_handcrafted(req.perspective_id)
+            else ""
         )
+
+        parts = [p for p in [sql_context, bi_context, pm_algo_ctx] if p]
+        prompt_context = "\n\n".join(parts)
 
         # ═══════════════════════════════════════════════════════════════════
         # PATH A — Tool Calling

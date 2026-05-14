@@ -549,7 +549,7 @@ const ProcessMiningDashboard = () => {
           const visiblePerspectives = filterPerspectivesByPartner(
             perspectives,
             filters.partnerType
-          );
+          ).filter((p) => p.perspective_id?.startsWith("pm_") || p.perspective_id === "legacy_bohnert");
           const hasOptions = visiblePerspectives.length > 0;
           return (
             <TextField

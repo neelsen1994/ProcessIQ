@@ -53,6 +53,8 @@ def _dsn_kwargs(req: Optional["_DSNMixin"] = None) -> dict:
         "db_name": req.db_name if req and req.db_name else None,
         "user": req.db_user if req and req.db_user else None,
         "password": req.db_password if req and req.db_password else None,
+        "engine": getattr(req, "db_engine", None),
+        "fb_container": getattr(req, "fb_container", None),
     }
 
 
@@ -64,6 +66,8 @@ class _DSNMixin(BaseModel):
     db_name: Optional[str] = None
     db_user: Optional[str] = None
     db_password: Optional[str] = None
+    db_engine: str = "postgres"          # "postgres" | "firebird"
+    fb_container: Optional[str] = None   # Docker container name for Firebird
 
 
 class IntrospectRequest(_DSNMixin):
@@ -99,13 +103,15 @@ class PerspectivesRequest(BaseModel):
 
 @router.post("/connect", response_model=DBConnectResponse)
 def test_db_connection(req: DBConnectRequest):
-    """Test that a Postgres DB is reachable with the provided credentials."""
+    """Test that a DB is reachable with the provided credentials (Postgres or Firebird)."""
     success, msg = test_connection(
         host=req.host,
         port=req.port,
         db_name=req.db_name,
         user=req.user,
         password=req.password,
+        engine=req.db_engine,
+        fb_container=req.fb_container,
     )
     if success:
         return DBConnectResponse(success=True, message="Connected", server_version=msg)
@@ -321,17 +327,21 @@ def run_all(req: PreprocessingRunRequest):
     steps_completed: List[str] = []
     error: Optional[str] = None
 
+    is_firebird = (req.db_engine or "postgres").lower() == "firebird"
+
     dsn = {
         "host": req.db_host,
         "port": req.db_port,
         "db_name": req.db_name,
         "user": req.db_user,
         "password": req.db_password,
+        "engine": req.db_engine,
+        "fb_container": req.fb_container,
     }
 
     try:
         # Step 1: Introspect
-        logger.info("[%s] Step 1: Introspecting schema...", run_id)
+        logger.info("[%s] Step 1: Introspecting schema (engine=%s)...", run_id, req.db_engine)
         conn = get_connection(**dsn)
         tables = schema_mod.introspect_schema(conn)
         conn.close()
@@ -339,13 +349,16 @@ def run_all(req: PreprocessingRunRequest):
         steps_completed.append("introspect")
 
         # Step 2: Relationship inference
+        # For Firebird use declared_only (no pg_catalog available); validated mode
+        # requires a live cursor which Firebird's subprocess connection doesn't support.
         if req.run_relationship_inference:
-            logger.info("[%s] Step 2: Inferring relationships (mode=%s)...", run_id, req.relationship_mode)
+            rel_mode = "declared_only" if is_firebird else req.relationship_mode
+            logger.info("[%s] Step 2: Inferring relationships (mode=%s)...", run_id, rel_mode)
             rel_conn = None
-            if req.relationship_mode == "validated":
+            if rel_mode == "validated" and not is_firebird:
                 rel_conn = get_connection(**dsn)
             try:
-                graph = rel_mod.infer_relationships(tables, mode=req.relationship_mode, conn=rel_conn)
+                graph = rel_mod.infer_relationships(tables, mode=rel_mode, conn=rel_conn)
             finally:
                 if rel_conn:
                     rel_conn.close()
@@ -362,14 +375,19 @@ def run_all(req: PreprocessingRunRequest):
             art.save_artifact(run_id, "descriptions.json", descriptions)
             steps_completed.append("describe_tables")
 
-        # Step 4: Event-log recipes (with data-level validation)
+        # Step 4: Event-log recipes
+        # Firebird: skip data-level validation (conn=None) — FirebirdConnection
+        # doesn't support general SQL cursors; heuristics-only is sufficient.
         if req.run_recipes:
             logger.info("[%s] Step 4: Generating event-log recipes...", run_id)
-            recipe_conn = get_connection(**dsn)
+            recipe_conn = None if is_firebird else get_connection(**dsn)
             try:
-                recipes = rec_mod.generate_event_log_recipes(tables, descriptions or None, conn=recipe_conn)
+                recipes = rec_mod.generate_event_log_recipes(
+                    tables, descriptions or None, conn=recipe_conn
+                )
             finally:
-                recipe_conn.close()
+                if recipe_conn:
+                    recipe_conn.close()
             art.save_artifact(run_id, "recipes.json", recipes)
             steps_completed.append("generate_recipes")
 
@@ -380,10 +398,11 @@ def run_all(req: PreprocessingRunRequest):
             art.save_artifact(run_id, "bi_metadata.json", bi)
             steps_completed.append("generate_bi_metadata")
 
-        # Step 6: Process perspectives (with data-level validation)
+        # Step 6: Process perspectives
+        # Firebird: skip data-level fill-ratio validation (conn=None).
         logger.info("[%s] Step 6: Detecting process perspectives...", run_id)
         relationships_art = _try_load_artifact(run_id, "relationships.json")
-        persp_conn = get_connection(**dsn)
+        persp_conn = None if is_firebird else get_connection(**dsn)
         try:
             perspectives = persp_mod.detect_perspectives(
                 tables,
@@ -392,7 +411,8 @@ def run_all(req: PreprocessingRunRequest):
                 conn=persp_conn,
             )
         finally:
-            persp_conn.close()
+            if persp_conn:
+                persp_conn.close()
         art.save_artifact(run_id, "perspectives.json", perspectives)
         steps_completed.append("detect_perspectives")
 

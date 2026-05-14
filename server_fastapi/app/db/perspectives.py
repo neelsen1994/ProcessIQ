@@ -54,7 +54,7 @@ def _normalize_col(name: str) -> str:
 #   2. Short ERP abbreviations that end in "nr" or "id" (e.g. adnr, montnr, filialnr)
 _CASE_ID_PATTERNS = re.compile(
     r"("
-    # Domain-word prefixes (long form)
+    # Domain-word prefixes (long form, German + English)
     r"(projekt|project|auftrag|order|kunden?|customer|client|"
     r"liefer|vendor|supplier|mitarbeiter|employee|personal|"
     r"rechnung|invoice|bestellung|purchase|fall|case|vorgang|process|"
@@ -62,9 +62,12 @@ _CASE_ID_PATTERNS = re.compile(
     r"lfd|extern|nummer)"
     r".*(nr|id|_id|num|number|no)$"
     r"|"
-    # Bare abbreviations: Xnr, Xid, or Xnummer (1-8 char prefix)
-    # Catches e.g. rnummer (invoice ref), bnummer, gnummer, sfid, kinchiid
+    # Bare abbreviations without underscore: sfid, kinchiid, rnummer, etc.
     r"^[a-z]{1,8}(nr|id|nummer)$"
+    r"|"
+    # ERP-style 2-6 letter prefix + underscore + ID/NR suffix
+    # Covers Firebird-style columns: ORD_ID, EMP_ID, ORC_ID, ADA_ID, CIN_ID …
+    r"^[A-Za-z]{2,6}_(ID|NR|NO|NUM|NUMBER)$"
     r")",
     re.I,
 )
@@ -72,12 +75,14 @@ _CASE_ID_PATTERNS = re.compile(
 # Minimum number of tables a column must appear in to be a perspective candidate
 _MIN_COVERAGE = 3
 
-# Timestamp column types
+# Timestamp column types (PostgreSQL long-form names + Firebird native names)
 _TIMESTAMP_TYPES = {
     "timestamp without time zone",
     "timestamp with time zone",
     "date",
     "timestamptz",
+    "timestamp",   # Firebird native name (type 35)
+    "time",        # Firebird TIME type (type 13)
 }
 
 # Column names whose timestamps are semantically wrong for process mining
@@ -108,23 +113,58 @@ _ACTIVITY_LABEL_MAP = [
 ]
 
 _PERSPECTIVE_LABEL_MAP = [
-    (re.compile(r"projekt|project",           re.I), "project",    "Project Process"),
-    (re.compile(r"auftrag|order",             re.I), "order",      "Order Process"),
-    (re.compile(r"kunden?|customer|client",   re.I), "customer",   "Customer Process"),
-    (re.compile(r"liefer|vendor|supplier",    re.I), "vendor",     "Vendor / Supplier Process"),
-    (re.compile(r"mitarbeiter|employee|personal", re.I), "employee","Employee Process"),
-    (re.compile(r"rechnung|invoice",          re.I), "invoice",    "Invoice Process"),
-    (re.compile(r"^rnummer$",                 re.I), "invoice",    "Invoice / Reference Number Process"),
-    (re.compile(r"bestellung|purchase",       re.I), "purchase",   "Purchase Process"),
-    (re.compile(r"mandant",                   re.I), "client",     "Client / Mandant Process"),
-    (re.compile(r"filial",                    re.I), "branch",     "Branch / Filiale Process"),
-    (re.compile(r"artikel|materi",            re.I), "material",   "Material / Article Process"),
-    (re.compile(r"maschine|anlage",           re.I), "asset",      "Machine / Asset Process"),
-    (re.compile(r"kostenstelle",              re.I), "cost_center","Cost Centre Process"),
-    (re.compile(r"^lfdnr$|^lfd",             re.I), "sequence",   "Sequential Record Process"),
-    (re.compile(r"^adnr$",                   re.I), "address",    "Address Process"),
-    (re.compile(r"^montnr$",                 re.I), "month",      "Monthly Record Process"),
-    (re.compile(r"vorgang|process|fall|case", re.I), "case",      "Generic Case Process"),
+    # ─── German / English domain-word patterns ────────────────────────────────
+    (re.compile(r"projekt|project",               re.I), "project",      "Project Process"),
+    (re.compile(r"auftrag|order",                 re.I), "order",        "Order Process"),
+    (re.compile(r"kunden?|customer|client",       re.I), "customer",     "Customer Process"),
+    (re.compile(r"liefer|vendor|supplier",        re.I), "vendor",       "Vendor / Supplier Process"),
+    (re.compile(r"mitarbeiter|employee|personal", re.I), "employee",     "Employee Process"),
+    (re.compile(r"rechnung|invoice",              re.I), "invoice",      "Invoice Process"),
+    (re.compile(r"^rnummer$",                     re.I), "invoice",      "Invoice / Reference Number Process"),
+    (re.compile(r"bestellung|purchase",           re.I), "purchase",     "Purchase Process"),
+    (re.compile(r"mandant",                       re.I), "client",       "Client / Mandant Process"),
+    (re.compile(r"filial",                        re.I), "branch",       "Branch / Filiale Process"),
+    (re.compile(r"artikel|materi",                re.I), "material",     "Material / Article Process"),
+    (re.compile(r"maschine|anlage",               re.I), "asset",        "Machine / Asset Process"),
+    (re.compile(r"kostenstelle",                  re.I), "cost_center",  "Cost Centre Process"),
+    (re.compile(r"^lfdnr$|^lfd",                  re.I), "sequence",    "Sequential Record Process"),
+    (re.compile(r"^adnr$",                        re.I), "address",     "Address Process"),
+    (re.compile(r"^montnr$",                      re.I), "month",       "Monthly Record Process"),
+    (re.compile(r"vorgang|process|fall|case",     re.I), "case",        "Generic Case Process"),
+    # ─── Firebird ERP 3-letter table-prefix columns (e.g. ORD_ID, EMP_ID) ───
+    (re.compile(r"^ord_",                         re.I), "order",       "Order Process"),
+    (re.compile(r"^emp_",                         re.I), "employee",    "Employee Process"),
+    (re.compile(r"^ada_",                         re.I), "address",     "Address / Contact Process"),
+    (re.compile(r"^cin_",                         re.I), "invoice",     "Customer Invoice Process"),
+    (re.compile(r"^orc_",                         re.I), "order_calc",  "Order Calculation Process"),
+    (re.compile(r"^avt_",                         re.I), "activity",    "Work Activity Process"),
+    (re.compile(r"^tem_",                         re.I), "time_entry",  "Time Entry Process"),
+    (re.compile(r"^tir_",                         re.I), "time_record", "Time Record Process"),
+    # ─── Common ERP 3-letter abbreviations ───────────────────────────────────
+    (re.compile(r"^usr_",                         re.I), "user",        "User / Operator Process"),
+    (re.compile(r"^prj_",                         re.I), "project",     "Project Process"),
+    (re.compile(r"^sup_",                         re.I), "supplier",    "Supplier Process"),
+    (re.compile(r"^cus_",                         re.I), "customer",    "Customer Process"),
+    (re.compile(r"^doc_",                         re.I), "document",    "Document Process"),
+    (re.compile(r"^job_",                         re.I), "job",         "Job / Task Process"),
+    (re.compile(r"^mat_",                         re.I), "material",    "Material Process"),
+    (re.compile(r"^dep_",                         re.I), "department",  "Department Process"),
+    (re.compile(r"^sin_",                         re.I), "srv_invoice", "Service Invoice Process"),
+    # ─── German ERP column names (konzschaefer and similar PG databases) ─────
+    (re.compile(r"^konto",                        re.I), "account",     "Account / Ledger Process"),
+    (re.compile(r"^bestell",                      re.I), "purchase",    "Purchase Order Process"),
+    (re.compile(r"^objekt",                       re.I), "object",      "Object / Property Process"),
+    (re.compile(r"^auszug",                       re.I), "statement",   "Account Statement Process"),
+    (re.compile(r"^dokument",                     re.I), "document",    "Document Process"),
+    (re.compile(r"^seriennumm",                   re.I), "serial",      "Serial Number Process"),
+    (re.compile(r"^datei",                        re.I), "file",        "File / Document Process"),
+    (re.compile(r"^text$",                        re.I), "description", "Description / Text Process"),
+    (re.compile(r"^art$",                         re.I), "article",     "Article / Item Process"),
+    # GUID / UUID — must come before suffix stripping would mangle "guid" → "gu"
+    (re.compile(r"^guid$|uuid",                   re.I), "guid",        "System Record Process"),
+    # ─── Application-specific abbreviations ──────────────────────────────────
+    (re.compile(r"kinchi",                        re.I), "kinchi_ref",  "Job Reference Process"),
+    (re.compile(r"^sf(id|nr)?$",                  re.I), "service_file","Service File Process"),
 ]
 
 
@@ -150,8 +190,17 @@ def _perspective_meta(col_name: str) -> tuple[str, str]:
     for pattern, pid, plabel in _PERSPECTIVE_LABEL_MAP:
         if pattern.search(col_name):
             return pid, plabel
-    # Generic fallback
-    return col_name.rstrip("_idnr").lower() or "unknown", f"{col_name} Process"
+    # Smart fallback: strip ID suffixes and ERP prefixes, then title-case
+    s = col_name.strip()
+    for suf in ("_id", "_nr", "_no", "_num", "_number", "id", "nr", "no", "num"):
+        if s.lower().endswith(suf) and len(s) > len(suf) + 1:
+            s = s[: -len(suf)]
+            break
+    # Strip leading ERP-style 2-4 letter prefix (e.g. "ORD_" → "")
+    s = re.sub(r"^[A-Za-z]{2,4}_", "", s)
+    label_word = s.replace("_", " ").strip().title() or col_name.title()
+    pid = label_word.lower().replace(" ", "_") or "unknown"
+    return pid, f"{label_word} Process"
 
 
 # ─── Shared helper: build event list from timestamp columns ───────────────────

@@ -22,7 +22,7 @@ from pm4py.visualization.process_tree import visualizer as pt_visualizer
 from pm4py.visualization.bpmn import visualizer as bpmn_visualizer
 from pm4py.algo.discovery.heuristics.variants import classic
 import mysql.connector
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 from pydantic import BaseModel
 import tempfile
 import traceback
@@ -309,6 +309,27 @@ B) **If the question REQUIRES DATA ANALYSIS**,
 
     return prompt
 
+def _prewarm_pm_perspectives():
+    """Build event logs for all handcrafted pm_ perspectives in the background
+    so the /activities and /case-ids endpoints are served from cache on first
+    user request instead of blocking for 10-30 s per perspective."""
+    from app.pm import pm_handcrafted as _pm_handcrafted
+    ids = list(_pm_handcrafted._REGISTRY.keys())
+    logger.info("Pre-warming {} handcrafted pm_ perspectives...", len(ids))
+    for pid in ids:
+        try:
+            log = _build_log_for_perspective(pid, None, None)
+            if log is not None:
+                computed = _compute_perspective_activities(pid)
+                if computed.get("start_activities") or computed.get("end_activities"):
+                    _PERSPECTIVE_ACTIVITY_CACHE[pid] = computed
+                logger.info("Pre-warm done: {}", pid)
+            else:
+                logger.warning("Pre-warm skipped (empty log): {}", pid)
+        except Exception as exc:
+            logger.warning("Pre-warm failed for {}: {}", pid, exc)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # STARTUP: run before server starts handling requests
@@ -321,7 +342,12 @@ async def lifespan(app: FastAPI):
         print("Ollama warm-up done ✅")
     except Exception as e:
         print(f"Failed to warm up Ollama: {e}")
-    
+
+    # Pre-warm pm_ event logs in a background thread so first-user requests
+    # are served from cache rather than building from DB.
+    import threading
+    threading.Thread(target=_prewarm_pm_perspectives, daemon=True, name="pm-prewarm").start()
+
     yield  # here the app starts serving requests
 
     # SHUTDOWN: cleanup code can go here if needed
@@ -1149,6 +1175,11 @@ async def list_pm_perspectives():
 # doesn't rebuild the event log on every perspective switch.
 _PERSPECTIVE_ACTIVITY_CACHE: Dict[str, Dict[str, List[str]]] = {}
 
+# Event log cache for unfiltered (no date range) requests.  Keyed by
+# perspective_id.  Only populated by _build_log_for_perspective when both
+# start_date and end_date are None so we never cache a partial slice.
+_EVENT_LOG_CACHE: Dict[str, Any] = {}
+
 
 def _compute_perspective_activities(perspective_id: str) -> Dict[str, List[str]]:
     """Build the event log for a perspective and return the activities that
@@ -1292,7 +1323,16 @@ class ReportRequest(BaseModel):
 
 
 def _build_log_for_perspective(perspective_id: str, start_date: Optional[str], end_date: Optional[str]):
-    """Build a pm4py log for the given perspective id, honouring optional date filters."""
+    """Build a pm4py log for the given perspective id, honouring optional date filters.
+
+    Unfiltered (no date range) logs are kept in _EVENT_LOG_CACHE so that the
+    /activities and /case-ids endpoints served right after startup don't each
+    rebuild the same event log from the database independently.
+    """
+    use_cache = not start_date and not end_date
+    if use_cache and perspective_id in _EVENT_LOG_CACHE:
+        return _EVENT_LOG_CACHE[perspective_id]
+
     use_legacy = (not perspective_id) or perspective_id == "legacy_bohnert"
     if use_legacy:
         df_inv = process_invoice_db(load_table_to_dataframe("modul_invoice_important"))
@@ -1323,7 +1363,12 @@ def _build_log_for_perspective(perspective_id: str, start_date: Optional[str], e
         ed = datetime.strptime(end_date, "%Y-%m-%d").replace(tzinfo=pytz.UTC)
         event_log = event_log[event_log["time:timestamp"] <= ed]
 
-    return log_converter.apply(event_log)
+    built = log_converter.apply(event_log)
+
+    if use_cache:
+        _EVENT_LOG_CACHE[perspective_id] = built
+
+    return built
 
 
 @app.post("/pm-report/")
@@ -1889,29 +1934,18 @@ async def process_mining_db(request: RequestModel):
 
         transitions = []
         for node in heu_net.nodes:
-            #print(hnet_node[node])
-            input_string=hnet_node[node]
+            input_string = hnet_node[node]
             pattern = r'{([^}]*)}'
-
-            # Search for the pattern in the input string
             match = re.search(pattern, str(input_string))
-            
+            keys = []
             if match:
-                # Extract the matched content
                 content = match.group(1)
-                
-                # Split the content by commas to get key-value pairs
-                pairs = content.split(', ')
-                
-                # Extract the keys and convert them to a list
-                keys = [pair.split(':')[0].strip() for pair in pairs]
-                
-                # Print the resulting list
-                print(keys)
-            else:
-                print("No match found.")
+                if content.strip():
+                    pairs = content.split(', ')
+                    keys = [pair.split(':')[0].strip() for pair in pairs if ':' in pair]
             for target_node in keys:
-                transitions.append((node, target_node))
+                if target_node:
+                    transitions.append((node, target_node))
 
         print("Complete Transitions Node.--------", set(transitions))  
         #print("Complete Transitions DFG.--------", set(dfg_filtered.keys()))
@@ -2289,13 +2323,11 @@ def calculate_performance_metrics(log):
 
     # New timestamp-based duration calculation
     for case in log:
-        case_id = case[0]['project_id']
-        #cnt += 1
-        #print("CASSSSSSSSSSEE ID-----------", case[0]['project_id'])
-        #print("TIMESTSMPS-----------", case[0]['time:timestamp'], case[len(case) - 1]['time:timestamp'])
-        casedur = (case[len(case) - 1]['time:timestamp'] - case[0]['time:timestamp']).total_seconds() / 86400 
-        #print("Case Duration in days:", casedur)
-        case_duration_dict[str(case[0]['project_id'])] = casedur
+        if len(case) == 0:
+            continue
+        case_id = case[0].get('project_id') or case.attributes.get('concept:name', 'unknown')
+        casedur = (case[len(case) - 1]['time:timestamp'] - case[0]['time:timestamp']).total_seconds() / 86400
+        case_duration_dict[str(case_id)] = casedur
         for i in range(len(case) - 1):
             src = case[i]['concept:name']
             tgt = case[i+1]['concept:name']
@@ -2510,114 +2542,72 @@ def find_bottlenecks_x(df: pd.DataFrame) -> List[Dict]: # Old Logic
 
 def analyze_connections(heu_net) -> Dict:
     """Analyze strong and weak connections in PM4Py 2.7"""
-    
-    transitions = []
-     
-    for node in heu_net.nodes:
-        print("NODE STRUCTURE----", heu_net.nodes[node])
-        print("NODE Origin----", node)
-        input_string=heu_net.nodes[node]
-        pattern = r'{([^}]*)}'
-
-        # Search for the pattern in the input string
-        match = re.search(pattern, str(input_string))
-        
-        if match:
-            # Extract the matched content
-            content = match.group(1)
-            
-            # Split the content by commas to get key-value pairs
-            pairs = content.split(', ')
-            print("PAIRS___", pairs)
-            # Extract the keys and convert them to a list
-            keys = [pair.split(':')[0].strip() for pair in pairs]
-            
-            # Print the resulting list
-            print("KEY STRUCTURE -----", keys)
-        else:
-            print("No match found.")
-        for target_node in keys:
-            transitions.append((node, target_node))
-    
     connections = {
-        "strong": [],  # dependency_strength >= 0.7
-        "medium": [],  # 0.3 < dependency_strength < 0.7
-        "weak": []     # dependency_strength <= 0.3
+        "strong": [],
+        "medium": [],
+        "weak": [],
     }
-
+    pattern = r'{([^}]*)}'
     for source_node in heu_net.nodes:
-        # Get the string representation of the node
         node_str = str(heu_net.nodes[source_node])
-        
-        # Extract connections part
-        connections_str = node_str.split("connections:")[1].strip("{}()")
-        print("CCCCCCCCCCC", connections_str)
-        
-        # Parse each connection
+        # Locate the connections block — the exact substring depends on the
+        # pm4py version and node type, so guard defensively.
+        parts = node_str.split("connections:")
+        if len(parts) < 2:
+            continue
+        connections_str = parts[1].strip("{}() ")
         for connection in connections_str.split(", "):
-            if not connection:  # Skip empty
+            if not connection or ":[" not in connection:
                 continue
-            
-            target_node, values = connection.split(":[")
-            target_node = target_node.strip()
-            strength = float(values.split("]")[0])
-            
-            # Create connection entry
+            try:
+                target_node, values = connection.split(":[", 1)
+                target_node = target_node.strip()
+                strength = float(values.split("]")[0])
+            except (ValueError, IndexError):
+                continue
             conn_data = {
                 "from": source_node,
                 "to": target_node,
                 "strength": round(strength, 4),
-                "label": f"{source_node} → {target_node}"
+                "label": f"{source_node} → {target_node}",
             }
-            
-            # Categorize
             if strength >= 0.7:
                 connections["strong"].append(conn_data)
             elif strength <= 0.3:
                 connections["weak"].append(conn_data)
             else:
                 connections["medium"].append(conn_data)
-    
-    # Sort each category by strength
     for category in connections.values():
         category.sort(key=lambda x: x["strength"], reverse=True)
-    
-    print("nectionssssss-------", connections)
     return connections
 
 def find_loops(heu_net) -> List[Dict]:
-    """Identify loops in PM4Py 2.7 heuristics net"""
+    """Identify self-loops in PM4Py 2.7 heuristics net."""
     loops = []
-    
+    pattern = r'{([^}]*)}'
     for node in heu_net.nodes:
-        input_string=heu_net.nodes[node]
-        pattern = r'{([^}]*)}'
-
-        # Search for the pattern in the input string
-        match = re.search(pattern, str(input_string))
-        
-        if match:
-            # Extract the matched content
-            content = match.group(1)
-            
-            # Split the content by commas to get key-value pairs
-            pairs = content.split(', ')
-            
-            # Extract the keys and convert them to a list
-            keys = [pair.split(':')[0].strip() for pair in pairs]
-            val = [pair.split(':')[1].strip() for pair in pairs]
-            mdict = dict(zip(keys, val))
-            if node in keys:  # Self-loop exists
-                str_strength = mdict[node]
-                strength  = float(str_strength.strip("[]"))
-                print("SELF LOOOPSSSS", strength)
-                if strength > 0.2:
-                    loops.append({
-                        "activity": node,
-                        "strength": round(strength, 4),
-                        "label": f"Repeats {round(strength*100)}%"
-                    })
-    
+        node_str = str(heu_net.nodes[node])
+        match = re.search(pattern, node_str)
+        if not match:
+            continue
+        content = match.group(1)
+        if not content.strip():
+            continue
+        pairs = [p for p in content.split(', ') if ':' in p]
+        keys = [p.split(':')[0].strip() for p in pairs]
+        vals = [p.split(':', 1)[1].strip() for p in pairs]
+        mdict = dict(zip(keys, vals))
+        if node in mdict:
+            try:
+                strength = float(mdict[node].strip("[]"))
+            except (ValueError, AttributeError):
+                continue
+            if strength > 0.2:
+                loops.append({
+                    "activity": node,
+                    "strength": round(strength, 4),
+                    "label": f"Repeats {round(strength * 100)}%",
+                })
     return sorted(loops, key=lambda x: x["strength"], reverse=True)
 
 def format_prompt(query_text: str, results):
