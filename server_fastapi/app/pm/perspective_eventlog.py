@@ -150,7 +150,15 @@ def build_event_log(perspective_id: str) -> pd.DataFrame:
     Build an event log DataFrame (columns: project_id, activity, timestamp)
     for the given perspective, sourced from PostgreSQL via
     ``app.db.connection.get_connection``.
+
+    Handcrafted pm_ perspectives (pm_ar_invoice, pm_project_delivery, …) are
+    dispatched to their purpose-built SQL builders in pm_handcrafted.py instead
+    of going through the generic activity_tables spec.
     """
+    from app.pm import pm_handcrafted  # local import — avoids circular at module load
+    if pm_handcrafted.is_handcrafted(perspective_id):
+        return pm_handcrafted.build_event_log(perspective_id)
+
     perspective = _find_perspective(perspective_id)
     if perspective is None:
         raise ValueError(

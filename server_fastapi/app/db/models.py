@@ -13,6 +13,8 @@ class DBConnectRequest(BaseModel):
     db_name: str
     user: str
     password: str
+    db_engine: str = "postgres"         # "postgres" | "firebird"
+    fb_container: Optional[str] = None  # Docker container name for Firebird
 
 
 class DBConnectResponse(BaseModel):
@@ -191,8 +193,10 @@ class PreprocessingRunRequest(BaseModel):
     db_name: Optional[str] = None
     db_user: Optional[str] = None
     db_password: Optional[str] = None
+    db_engine: str = "postgres"          # "postgres" | "firebird"
+    fb_container: Optional[str] = None   # Docker container name for Firebird
     run_relationship_inference: bool = True
-    relationship_mode: str = "inferred"   # "declared_only" | "inferred" | "validated"
+    relationship_mode: str = "inferred"  # "declared_only" | "inferred" | "validated"
     run_table_descriptions: bool = True
     run_recipes: bool = True
     run_bi_metadata: bool = True

@@ -176,9 +176,18 @@ def introspect_schema(
     skip_empty_tables: bool = True,
 ) -> List[Dict[str, Any]]:
     """
-    Introspect all user tables and return a list of table-info dicts
-    (same format as inspect_tables_detail.py outputs).
+    Introspect all user tables and return a list of table-info dicts.
+
+    Automatically delegates to firebird_schema.introspect_schema_firebird()
+    when conn is a FirebirdConnection (DB_ENGINE=firebird).
     """
+    from app.db.connection import FirebirdConnection
+    if isinstance(conn, FirebirdConnection):
+        from app.db import firebird_schema
+        return firebird_schema.introspect_schema_firebird(
+            conn, skip_empty_tables=skip_empty_tables
+        )
+
     cur = conn.cursor()
 
     placeholders = ",".join(["%s"] * len(schemas_to_skip))
