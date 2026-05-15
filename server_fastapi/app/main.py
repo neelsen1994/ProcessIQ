@@ -46,7 +46,7 @@ from app.routers import chat_v2 as chat_v2_router
 from app.routers import er_diagram as er_diagram_router
 from app.pm import perspective_eventlog
 from app.analytics import report_bundle as _report_bundle
-from app.analytics.prompt_template import build_report_prompt
+from app.analytics.prompt_template import build_report_prompt, build_bi_report_prompt
 from app.db import artifacts as _artifacts_mod
 try:
     import sys, pathlib
@@ -57,6 +57,7 @@ except Exception:
 
 _OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://localhost:1143")
 OLLAMA_URL = f"{_OLLAMA_HOST.rstrip('/')}/api/generate"
+BI_SERVICE_URL = os.getenv("BI_SERVICE_URL", "http://141.79.232.130:8003")
 
 # Step 1: Save uploaded files and process them
 df_inv_1 = pd.DataFrame()
@@ -1322,6 +1323,12 @@ class ReportRequest(BaseModel):
     mode: Optional[str] = None
 
 
+class BiReportRequest(BaseModel):
+    language: Optional[str] = "de"
+    # Which BI sub-tab is active: 0=Finance, 1=Clients, 2=Coworkers, 3=Material, 4=Sales, -1=all
+    bi_sub_tab: int = -1
+
+
 def _build_log_for_perspective(perspective_id: str, start_date: Optional[str], end_date: Optional[str]):
     """Build a pm4py log for the given perspective id, honouring optional date filters.
 
@@ -1438,6 +1445,92 @@ async def pm_report(req: ReportRequest):
                             yield f"data: {chunk.replace(chr(10), chr(92) + 'n')}\n\n"
         except Exception as exc:
             logger.error(f"LLM narrative stream failed: {exc}")
+            yield f"data: [ERROR] {exc}\n\n"
+
+    return StreamingResponse(
+        narrative_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
+    )
+
+
+@app.post("/bi-report/")
+async def bi_report(req: BiReportRequest):
+    """Fetch live data from the BI service and stream an LLM-generated BI report."""
+    bi_data: Dict[str, Any] = {}
+
+    async def _fetch(client: httpx.AsyncClient, path: str):
+        try:
+            r = await client.get(f"{BI_SERVICE_URL}{path}", timeout=15)
+            r.raise_for_status()
+            return r.json()
+        except Exception as exc:
+            logger.warning(f"BI service fetch failed for {path}: {exc}")
+            return []
+
+    async with httpx.AsyncClient() as client:
+        sub = req.bi_sub_tab
+        tasks: Dict[str, Any] = {}
+        if sub in (-1, 0):
+            tasks["invoices"] = _fetch(client, "/finance/invoices")
+            tasks["salaries"] = _fetch(client, "/finance/salaries?sortAsc=true")
+            tasks["liabilities"] = _fetch(client, "/finance/liabilities?sortAsc=true")
+        if sub in (-1, 1):
+            tasks["clients"] = _fetch(client, "/clients/?fetchProjects=true")
+        if sub in (-1, 2):
+            tasks["teams"] = _fetch(client, "/coworker/teams")
+        if sub in (-1, 3):
+            tasks["mat_projects"] = _fetch(client, "/material/projects")
+            tasks["procurement"] = _fetch(client, "/material/procurement")
+            tasks["suppliers"] = _fetch(client, "/material/suppliers")
+            tasks["ratio_by_year"] = _fetch(client, "/material/ratio-by-year")
+        if sub in (-1, 4):
+            tasks["sales_clients"] = _fetch(client, "/clients/?fetchProjects=true")
+
+        results = dict(zip(tasks.keys(), await asyncio.gather(*tasks.values())))
+
+    if sub in (-1, 0):
+        bi_data["finance"] = {
+            "invoices": results.get("invoices", []),
+            "salaries": results.get("salaries", []),
+            "liabilities": results.get("liabilities", []),
+        }
+    if sub in (-1, 1):
+        bi_data["clients"] = {"clients": results.get("clients", [])}
+    if sub in (-1, 2):
+        bi_data["coworkers"] = {"teams": results.get("teams", [])}
+    if sub in (-1, 3):
+        bi_data["material"] = {
+            "projects": results.get("mat_projects", []),
+            "procurement": results.get("procurement", []),
+            "suppliers": results.get("suppliers", []),
+            "ratio_by_year": results.get("ratio_by_year", []),
+        }
+    if sub in (-1, 4):
+        bi_data["sales"] = {"clients": results.get("sales_clients", [])}
+
+    prompt = build_bi_report_prompt(bi_data, language=(req.language or "de"), bi_sub_tab=req.bi_sub_tab)
+    payload = {"model": OLLAMA_MODEL, "prompt": prompt, "stream": True}
+
+    async def narrative_stream():
+        try:
+            async with httpx.AsyncClient(timeout=None) as client:
+                async with client.stream("POST", OLLAMA_URL, json=payload) as resp:
+                    async for line in resp.aiter_lines():
+                        if not line.strip():
+                            continue
+                        try:
+                            data = json.loads(line)
+                        except json.JSONDecodeError:
+                            continue
+                        if data.get("done"):
+                            yield "data: [DONE]\n\n"
+                            break
+                        chunk = data.get("response", "")
+                        if chunk:
+                            yield f"data: {chunk.replace(chr(10), chr(92) + 'n')}\n\n"
+        except Exception as exc:
+            logger.error(f"BI report stream failed: {exc}")
             yield f"data: [ERROR] {exc}\n\n"
 
     return StreamingResponse(

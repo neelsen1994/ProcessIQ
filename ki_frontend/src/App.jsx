@@ -464,19 +464,24 @@ const ProcessMiningDashboard = () => {
     setLlmInsights("");
     setReportLoading(true);
     try {
-      const resp = await fetch(`${API_BASE_URL}/pm-report/`, {
+      const isBiTab = graphTab === 2;
+      const url = isBiTab ? `${API_BASE_URL}/bi-report/` : `${API_BASE_URL}/pm-report/`;
+      const body = isBiTab
+        ? JSON.stringify({ language, bi_sub_tab: biSubTab })
+        : JSON.stringify({
+            perspective_id: filters.perspective,
+            start_date: filters.startDate || null,
+            end_date: filters.endDate || null,
+            include_bi: false,
+            stream_narrative: true,
+            audience: reportMode,
+            mode: reportMode,
+            language,
+          });
+      const resp = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json", "Accept": "text/event-stream" },
-        body: JSON.stringify({
-          perspective_id: filters.perspective,
-          start_date: filters.startDate || null,
-          end_date: filters.endDate || null,
-          include_bi: true,
-          stream_narrative: true,
-          audience: reportMode, // "simple" for craftsmen, "detailed" for technical
-          mode: reportMode,
-          language,
-        }),
+        body,
       });
       if (!resp.ok || !resp.body) {
         const txt = await resp.text().catch(() => resp.statusText);
