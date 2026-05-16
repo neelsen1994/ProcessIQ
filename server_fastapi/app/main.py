@@ -320,7 +320,7 @@ def _prewarm_pm_perspectives():
     so the /activities and /case-ids endpoints are served from cache on first
     user request instead of blocking for 10-30 s per perspective."""
     from app.pm import pm_handcrafted as _pm_handcrafted
-    ids = list(_pm_handcrafted._REGISTRY.keys())
+    ids = list(_pm_handcrafted.active_registry().keys())
     logger.info("Pre-warming {} handcrafted pm_ perspectives...", len(ids))
     for pid in ids:
         try:

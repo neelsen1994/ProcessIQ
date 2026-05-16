@@ -13,6 +13,7 @@ Each public builder returns a DataFrame with columns:
 from __future__ import annotations
 
 import logging
+import os
 from typing import Any, Callable, Dict, List, Optional
 
 import pandas as pd
@@ -20,6 +21,30 @@ import pandas as pd
 from app.db.connection import get_connection
 
 logger = logging.getLogger(__name__)
+
+
+def _engine() -> str:
+    return (os.getenv("DB_ENGINE", "postgres") or "postgres").lower()
+
+
+def _gottsberg_module():
+    """Lazy import to avoid a circular load when Postgres-only deployments
+    don't need the Firebird helpers."""
+    from app.pm import pm_handcrafted_gottsberg as _gb
+    return _gb
+
+
+def _active_module():
+    """Return the handcrafted module that owns the active engine's registry."""
+    if _engine() == "firebird":
+        return _gottsberg_module()
+    return None  # this module owns the Postgres registry directly
+
+
+def active_registry() -> Dict[str, Dict[str, Any]]:
+    """Engine-aware registry accessor used by main.py prewarm and elsewhere."""
+    mod = _active_module()
+    return mod._REGISTRY if mod is not None else _REGISTRY
 
 # ── Shared helpers ────────────────────────────────────────────────────────────
 
@@ -451,12 +476,18 @@ _REGISTRY: Dict[str, Dict[str, Any]] = {
 # ── Public API ────────────────────────────────────────────────────────────────
 
 def is_handcrafted(perspective_id: str) -> bool:
-    """True if perspective_id belongs to the handcrafted registry."""
+    """True if perspective_id belongs to the active engine's handcrafted registry."""
+    mod = _active_module()
+    if mod is not None:
+        return mod.is_handcrafted(perspective_id)
     return perspective_id in _REGISTRY
 
 
 def get_pm_config(perspective_id: str) -> Optional[Dict[str, Any]]:
     """Return metadata dict for a handcrafted perspective (no builder fn)."""
+    mod = _active_module()
+    if mod is not None:
+        return mod.get_pm_config(perspective_id)
     entry = _REGISTRY.get(perspective_id)
     if not entry:
         return None
@@ -465,6 +496,9 @@ def get_pm_config(perspective_id: str) -> Optional[Dict[str, Any]]:
 
 def build_event_log(perspective_id: str) -> pd.DataFrame:
     """Build the event log DataFrame for a handcrafted perspective."""
+    mod = _active_module()
+    if mod is not None:
+        return mod.build_event_log(perspective_id)
     entry = _REGISTRY.get(perspective_id)
     if not entry:
         raise ValueError(f"No handcrafted builder for perspective '{perspective_id}'")
@@ -490,6 +524,9 @@ def build_event_log(perspective_id: str) -> pd.DataFrame:
 
 def as_perspective_json() -> List[Dict[str, Any]]:
     """Return perspective dicts in the same schema as perspectives.json."""
+    mod = _active_module()
+    if mod is not None:
+        return mod.as_perspective_json()
     out = []
     for pid, cfg in _REGISTRY.items():
         out.append({
