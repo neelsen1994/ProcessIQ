@@ -6,6 +6,9 @@ export const API_BASE_URL =
 export const BI_SERVICE_URL =
   import.meta.env.VITE_BI_SERVICE_URL || "http://141.79.232.130:8003";
 
+export const BI_Ahrenfeld_URL =
+  import.meta.env.VITE_BI_Ahrenfeld_URL || "http://141.79.232.130:8005";
+
 export const api = axios.create({
   baseURL: API_BASE_URL,
   headers: { "Content-Type": "application/json" },
@@ -13,5 +16,10 @@ export const api = axios.create({
 
 export const biServiceApi = axios.create({
   baseURL: BI_SERVICE_URL,
+  headers: { "Content-Type": "application/json" },
+});
+
+export const biAhrenfeldApi = axios.create({
+  baseURL: BI_Ahrenfeld_URL,
   headers: { "Content-Type": "application/json" },
 });

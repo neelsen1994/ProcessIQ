@@ -1,5 +1,5 @@
 import React, { Suspense, lazy } from "react";
-import { Box, CircularProgress, Tab, Tabs } from "@mui/material";
+import { Alert, Box, CircularProgress, Tab, Tabs } from "@mui/material";
 import { useLanguage } from "../i18n/LanguageContext";
 
 const BIFinanceTab   = lazy(() => import("./bi/BIFinanceTab"));
@@ -8,12 +8,24 @@ const BICoworkersTab = lazy(() => import("./bi/BICoworkersTab"));
 const BIMaterialTab  = lazy(() => import("./bi/BIMaterialTab"));
 const BISalesTab     = lazy(() => import("./bi/BISalesTab"));
 
-const TAB_LABELS = [
+const BIGFinanceTab   = lazy(() => import("./bi/Ahrenfeld/BIGFinanceTab"));
+const BIGClientsTab   = lazy(() => import("./bi/Ahrenfeld/BIGClientsTab"));
+const BIGCoworkersTab = lazy(() => import("./bi/Ahrenfeld/BIGCoworkersTab"));
+const BIGMaterialsTab = lazy(() => import("./bi/Ahrenfeld/BIGMaterialsTab"));
+
+const KS_TAB_LABELS = [
   "Finance & Liquidity",
   "Clients & Projects",
   "Coworkers",
   "Material",
   "Sales",
+];
+
+const Ahrenfeld_TAB_LABELS = [
+  "Finance & Liquidity",
+  "Clients & Projects",
+  "Coworkers & Resources",
+  "Materials",
 ];
 
 const Loader = () => (
@@ -22,13 +34,42 @@ const Loader = () => (
   </Box>
 );
 
-const BIDashboardTab = ({ biSubTab, setBiSubTab, biFilters, updateBiFilter, onOptionsReady }) => {
+const ComingSoon = ({ label }) => (
+  <Box sx={{ p: 2 }}>
+    <Alert severity="info">
+      Ahrenfeld <strong>{label}</strong> tab — implementation pending. Parity for this tab is on the roadmap.
+    </Alert>
+  </Box>
+);
+
+const BIDashboardTab = ({ biSubTab, setBiSubTab, biFilters, updateBiFilter, onOptionsReady, partnerType }) => {
   const { t } = useLanguage();
+  const isAhrenfeld = partnerType === "Ahrenfeld";
+  const tabLabels = isAhrenfeld ? Ahrenfeld_TAB_LABELS : KS_TAB_LABELS;
 
   const passProps = (tabKey) => ({
     filters:        biFilters[tabKey],
     onOptionsReady: (opts) => onOptionsReady(tabKey, opts),
   });
+
+  const renderReiterVogt = () => (
+    <>
+      {biSubTab === 0 && <BIFinanceTab   {...passProps("finance")} />}
+      {biSubTab === 1 && <BIClientsTab   {...passProps("clients")} />}
+      {biSubTab === 2 && <BICoworkersTab {...passProps("coworkers")} />}
+      {biSubTab === 3 && <BIMaterialTab  {...passProps("material")} />}
+      {biSubTab === 4 && <BISalesTab     {...passProps("sales")} />}
+    </>
+  );
+
+  const renderAhrenfeld = () => (
+    <>
+      {biSubTab === 0 && <BIGFinanceTab   {...passProps("gFinance")} />}
+      {biSubTab === 1 && <BIGClientsTab   {...passProps("gClients")} />}
+      {biSubTab === 2 && <BIGCoworkersTab {...passProps("gCoworkers")} />}
+      {biSubTab === 3 && <BIGMaterialsTab {...passProps("gMaterials")} />}
+    </>
+  );
 
   return (
     <Box sx={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
@@ -39,18 +80,14 @@ const BIDashboardTab = ({ biSubTab, setBiSubTab, biFilters, updateBiFilter, onOp
         scrollButtons="auto"
         sx={{ borderBottom: 1, borderColor: "divider", minHeight: 40, flexShrink: 0 }}
       >
-        {TAB_LABELS.map((label, i) => (
+        {tabLabels.map((label, i) => (
           <Tab key={i} label={label} sx={{ minHeight: 40, py: 0.5, textTransform: "none", fontSize: "0.8rem" }} />
         ))}
       </Tabs>
 
       <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
         <Suspense fallback={<Loader />}>
-          {biSubTab === 0 && <BIFinanceTab   {...passProps("finance")} />}
-          {biSubTab === 1 && <BIClientsTab   {...passProps("clients")} />}
-          {biSubTab === 2 && <BICoworkersTab {...passProps("coworkers")} />}
-          {biSubTab === 3 && <BIMaterialTab  {...passProps("material")} />}
-          {biSubTab === 4 && <BISalesTab     {...passProps("sales")} />}
+          {isAhrenfeld ? renderAhrenfeld() : renderReiterVogt()}
         </Suspense>
       </Box>
     </Box>

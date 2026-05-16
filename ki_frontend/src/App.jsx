@@ -119,15 +119,29 @@ const ProcessMiningDashboard = () => {
 
   // BI Dashboard state
   const [biSubTab, setBiSubTab] = useState(0);
+
+  // Reset BI sub-tab when partner changes so the active index always points to a valid tab
+  // (Ahrenfeld has 4 tabs vs Reiter & Vogt Bau's 5).
+  useEffect(() => {
+    setBiSubTab(0);
+  }, [filters.partnerType]);
   const DEFAULT_BI_FILTERS = {
     finance:   { yearRange: [2010, CUR_YEAR], quarters: [1,2,3,4], statuses: [], costCenters: [], ccSources: ["Salaries", "Liabilities"] },
     clients:   { yearRange: [2010, CUR_YEAR], countries: [], custType: "all", sizes: [...SIZE_ORDER], minProjects: 1, minValue: 0 },
     coworkers: { yearRange: [2010, CUR_YEAR], teamNames: [], months: [], statuses: [] },
     material:  { yearRange: [2010, CUR_YEAR], minMaterial: 0, topNProjects: 20, topNSuppliers: 15, procAgg: "Monthly" },
     sales:     { yearRange: [2010, CUR_YEAR], countries: [], custType: "all", minRevenue: 0, minProjects: 1, topN: 10 },
+    // Ahrenfeld tabs (Firebird-backed service on :8005)
+    gFinance:   { yearRange: [2010, CUR_YEAR], quarters: [1,2,3,4], statuses: [], showCumulative: false },
+    gClients:   { yearRange: [2010, CUR_YEAR], countries: [], orderStatuses: [], projectStatuses: [], topN: 20 },
+    gCoworkers: { yearRange: [2010, CUR_YEAR], costCenters: [] },
+    gMaterials: { yearRange: [2010, CUR_YEAR], materialTypes: [], topN: 20 },
   };
   const [biFilters, setBiFilters] = useState(DEFAULT_BI_FILTERS);
-  const [biOptions, setBiOptions] = useState({ finance: {}, clients: {}, coworkers: {}, material: {}, sales: {} });
+  const [biOptions, setBiOptions] = useState({
+    finance: {}, clients: {}, coworkers: {}, material: {}, sales: {},
+    gFinance: {}, gClients: {}, gCoworkers: {}, gMaterials: {},
+  });
   const updateBiFilter = (tabKey, patch) =>
     setBiFilters((prev) => ({ ...prev, [tabKey]: { ...prev[tabKey], ...patch } }));
   const handleBiOptionsReady = (tabKey, opts) => {
@@ -145,6 +159,23 @@ const ProcessMiningDashboard = () => {
       }
       if (tabKey === "coworkers") {
         if (tab.statuses.length === 0 && opts.statuses?.length) patches.statuses = opts.statuses;
+      }
+      if (tabKey === "gFinance") {
+        if (tab.statuses.length === 0 && opts.statuses?.length) patches.statuses = opts.statuses;
+      }
+      if (tabKey === "gClients") {
+        // Match Streamlit: countries default to none-selected (= "all"), order/project
+        // statuses default to all-selected so unfiltered view shows everything.
+        if (tab.orderStatuses.length === 0 && opts.orderStatuses?.length)
+          patches.orderStatuses = opts.orderStatuses;
+        if (tab.projectStatuses.length === 0 && opts.projectStatuses?.length)
+          patches.projectStatuses = opts.projectStatuses;
+      }
+      if (tabKey === "gCoworkers") {
+        if (tab.costCenters.length === 0 && opts.costCenters?.length) patches.costCenters = opts.costCenters;
+      }
+      if (tabKey === "gMaterials") {
+        if (tab.materialTypes.length === 0 && opts.materialTypes?.length) patches.materialTypes = opts.materialTypes;
       }
       return Object.keys(patches).length
         ? { ...prev, [tabKey]: { ...tab, ...patches } }
@@ -464,20 +495,37 @@ const ProcessMiningDashboard = () => {
     setLlmInsights("");
     setReportLoading(true);
     try {
-      const isBiTab = graphTab === 2;
-      const url = isBiTab ? `${API_BASE_URL}/bi-report/` : `${API_BASE_URL}/pm-report/`;
-      const body = isBiTab
-        ? JSON.stringify({ language, bi_sub_tab: biSubTab })
-        : JSON.stringify({
-            perspective_id: filters.perspective,
-            start_date: filters.startDate || null,
-            end_date: filters.endDate || null,
-            include_bi: false,
-            stream_narrative: true,
-            audience: reportMode,
-            mode: reportMode,
-            language,
-          });
+      const isBiTab     = graphTab === 2;
+      const isAhrenfeld = filters.partnerType === "Ahrenfeld";
+
+      // Ahrenfeld has no PM dimension — always route through the BI-only Ahrenfeld
+      // endpoint. When the user is on the BI overview tab, focus the report on the
+      // active sub-tab; otherwise cover all 4 Ahrenfeld tabs.
+      let url, body;
+      if (isAhrenfeld) {
+        url = `${API_BASE_URL}/Ahrenfeld-bi-report/`;
+        body = JSON.stringify({
+          language,
+          bi_sub_tab: isBiTab ? biSubTab : -1,
+          audience: reportMode,
+          mode: reportMode,
+        });
+      } else if (isBiTab) {
+        url = `${API_BASE_URL}/bi-report/`;
+        body = JSON.stringify({ language, bi_sub_tab: biSubTab });
+      } else {
+        url = `${API_BASE_URL}/pm-report/`;
+        body = JSON.stringify({
+          perspective_id: filters.perspective,
+          start_date: filters.startDate || null,
+          end_date: filters.endDate || null,
+          include_bi: false,
+          stream_narrative: true,
+          audience: reportMode,
+          mode: reportMode,
+          language,
+        });
+      }
       const resp = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json", "Accept": "text/event-stream" },
@@ -485,7 +533,7 @@ const ProcessMiningDashboard = () => {
       });
       if (!resp.ok || !resp.body) {
         const txt = await resp.text().catch(() => resp.statusText);
-        throw new Error(`/pm-report/ failed: ${resp.status} ${txt}`);
+        throw new Error(`Report endpoint failed: ${resp.status} ${txt}`);
       }
       const reader = resp.body.getReader();
       const decoder = new TextDecoder();
@@ -690,6 +738,7 @@ const ProcessMiningDashboard = () => {
             biFilters={biFilters}
             updateBiFilter={updateBiFilter}
             biOptions={biOptions}
+            partnerType={filters.partnerType}
           />
         )}
       </Drawer>
@@ -853,6 +902,7 @@ const ProcessMiningDashboard = () => {
                       biFilters={biFilters}
                       updateBiFilter={updateBiFilter}
                       onOptionsReady={handleBiOptionsReady}
+                      partnerType={filters.partnerType}
                     />
                   </Suspense>
                 </Box>

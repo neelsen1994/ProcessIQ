@@ -360,3 +360,228 @@ Verwende die genauen Zahlen oben. Keine neuen Zahlen erfinden.
 {directive}
 """
     return prompt
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Ahrenfeld BI report prompt
+# ─────────────────────────────────────────────────────────────────────────────
+def build_Ahrenfeld_bi_report_prompt(
+    bi_data: Dict[str, Any],
+    language: str = "de",
+    bi_sub_tab: int = -1,
+) -> str:
+    """Build an LLM prompt for the Ahrenfeld BI-focused report.
+
+    bi_data keys (each is the raw list returned by the Ahrenfeld backend):
+      finance:   { invoices, labour, liabilities }
+      clients:   { clients, orders, projects }
+      coworkers: { planning, time }
+      materials: { monthly, top, by_type, stock }
+    bi_sub_tab: which Ahrenfeld BI sub-tab is active
+        -1 = all, 0 = Finance, 1 = Clients & Projects, 2 = Coworkers, 3 = Materials
+    """
+    lang = "en" if (language or "de").lower().startswith("en") else "de"
+    directive = _language_directive(lang)
+    lang_label = "English" if lang == "en" else "Deutsch"
+
+    finance   = bi_data.get("finance", {})   or {}
+    clients   = bi_data.get("clients", {})   or {}
+    coworkers = bi_data.get("coworkers", {}) or {}
+    materials = bi_data.get("materials", {}) or {}
+
+    sections: List[str] = []
+
+    # ── Finance & Liquidity ──────────────────────────────────────────────────
+    if bi_sub_tab in (-1, 0):
+        invoices    = finance.get("invoices", [])    or []
+        labour      = finance.get("labour", [])      or []
+        liabilities = finance.get("liabilities", []) or []
+
+        total_gross = sum(_num(r.get("total_gross"))     for r in invoices)
+        total_paid  = sum(_num(r.get("paid_sum"))        for r in invoices)
+        total_out   = sum(_num(r.get("outstanding_sum")) for r in invoices)
+        out_pct     = (total_out / total_gross * 100) if total_gross else 0.0
+        n_invoices  = sum(int(r.get("invoice_count") or 0) for r in invoices)
+
+        status_counts: Dict[str, int] = {}
+        for r in invoices:
+            s = str(r.get("status", "?"))
+            status_counts[s] = status_counts.get(s, 0) + int(r.get("invoice_count") or 0)
+        overdue_rows = [r for r in invoices if str(r.get("status")) == "OVERDUE"]
+        avg_overdue = (
+            sum(_num(r.get("avg_days_overdue")) for r in overdue_rows) / len(overdue_rows)
+            if overdue_rows else 0
+        )
+
+        labour_total = sum(_num(r.get("total_timecost")) for r in labour)
+        labour_hours = sum(_num(r.get("total_hours"))    for r in labour)
+        cost_per_hr  = (labour_total / labour_hours) if labour_hours else 0
+
+        supplier_gross = sum(_num(r.get("total_gross"))     for r in liabilities)
+        supplier_paid  = sum(_num(r.get("paid_sum"))        for r in liabilities)
+        supplier_out   = sum(_num(r.get("outstanding_sum")) for r in liabilities)
+        # Top 3 cost-center IDs (names are empty in the source DB; we use the IDs)
+        cc_map: Dict[Any, float] = {}
+        for r in liabilities:
+            cid = r.get("cost_center_id")
+            if cid is None:
+                continue
+            cc_map[cid] = cc_map.get(cid, 0.0) + _num(r.get("total_gross"))
+        top_cc = sorted(cc_map.items(), key=lambda kv: kv[1], reverse=True)[:3]
+
+        fin_lines = [
+            f"Kundenrechnungen — Brutto gesamt: **{_fmt_num(total_gross)} €**, bezahlt **{_fmt_num(total_paid)} €**, offen **{_fmt_num(total_out)} €** ({_fmt_num(out_pct, 1)}%)",
+            f"Rechnungen gesamt: **{n_invoices}**, Status-Verteilung: " + (", ".join(f"{k}={v}" for k, v in status_counts.items()) or "—"),
+            f"Überfällige Rechnungen Ø Verzug: **{_fmt_num(avg_overdue, 1)} Tage**",
+            f"Lohnkosten (Cost Center Results): **{_fmt_num(labour_total)} €** über {_fmt_num(labour_hours)} h (Ø **{_fmt_num(cost_per_hr, 2)} €/h**)",
+            f"Lieferanten-Rechnungen — Brutto **{_fmt_num(supplier_gross)} €**, bezahlt **{_fmt_num(supplier_paid)} €**, offen **{_fmt_num(supplier_out)} €**",
+        ] + [
+            f"Top-Kostenstelle CC #{cid}: **{_fmt_num(amt)} €** Lieferantenvolumen"
+            for cid, amt in top_cc
+        ]
+        sections.append("# Finance & Liquidity\n" + _bullets(fin_lines))
+
+    # ── Clients & Projects ───────────────────────────────────────────────────
+    if bi_sub_tab in (-1, 1):
+        client_list = clients.get("clients", [])  or []
+        order_list  = clients.get("orders", [])   or []
+        project_list = clients.get("projects", []) or []
+
+        total_clients   = len(client_list)
+        active_clients  = sum(1 for c in client_list if int(c.get("order_count") or 0) > 0)
+        total_invoiced  = sum(_num(c.get("total_invoiced_gross")) for c in client_list)
+        avg_per_active  = (total_invoiced / active_clients) if active_clients else 0
+        n_orders   = len(order_list)
+        n_projects = len(project_list)
+
+        countries: Dict[str, int] = {}
+        for c in client_list:
+            cn = (c.get("country_name") or "").strip() or "Unbekannt"
+            countries[cn] = countries.get(cn, 0) + 1
+        top_country = max(countries, key=lambda k: countries[k]) if countries else "—"
+
+        # Top 3 customers by invoiced_gross
+        top_customers = sorted(
+            client_list,
+            key=lambda c: _num(c.get("total_invoiced_gross")),
+            reverse=True,
+        )[:3]
+
+        # Order status mix (top 5)
+        ord_status: Dict[str, int] = {}
+        for o in order_list:
+            s = (o.get("order_status") or "—").strip() or "—"
+            ord_status[s] = ord_status.get(s, 0) + 1
+        top_ord_status = sorted(ord_status.items(), key=lambda kv: kv[1], reverse=True)[:5]
+
+        cli_lines = [
+            f"Kunden gesamt: **{total_clients}**, aktiv (mit Aufträgen): **{active_clients}**",
+            f"Gesamt fakturiert (brutto): **{_fmt_num(total_invoiced)} €**, Ø **{_fmt_num(avg_per_active)} €** pro aktivem Kunden",
+            f"Aufträge gesamt: **{n_orders}**, Projekte gesamt: **{n_projects}**",
+            f"Stärkstes Land: **{top_country}** ({countries.get(top_country, 0)} Kunden, {len(countries)} Länder insgesamt)",
+        ] + [
+            f"Top-Kunde **{(c.get('customer_name') or '?').strip()}** ({(c.get('country_name') or '—').strip()}): {_fmt_num(_num(c.get('total_invoiced_gross')))} € brutto, {int(c.get('order_count') or 0)} Aufträge"
+            for c in top_customers
+        ] + [
+            f"Auftrags-Status '{s}': **{n}** Aufträge"
+            for s, n in top_ord_status
+        ]
+        sections.append("# Clients & Projects\n" + _bullets(cli_lines))
+
+    # ── Coworkers & Resources ────────────────────────────────────────────────
+    if bi_sub_tab in (-1, 2):
+        planning = coworkers.get("planning", []) or []
+        time_agg = coworkers.get("time", [])     or []
+
+        max_team       = max((int(p.get("team_size") or 0) for p in planning), default=0)
+        total_planned  = sum(_num(p.get("planned_hours"))   for p in planning)
+        total_contgnt  = sum(_num(p.get("contingent_hours")) for p in planning)
+        utilization    = (total_planned / total_contgnt * 100) if total_contgnt else 0
+
+        total_labour   = sum(_num(t.get("total_labour_cost")) for t in time_agg)
+        # Avg employees per active month
+        months = set((t.get("year"), t.get("month")) for t in time_agg if t.get("year") and t.get("month"))
+        sum_emp        = sum(int(t.get("employee_count") or 0) for t in time_agg)
+        avg_emp_month  = (sum_emp / len(months)) if months else 0
+
+        # Top 3 cost centers by labour cost (IDs since names empty)
+        cc_map: Dict[Any, float] = {}
+        for t in time_agg:
+            cid = t.get("cost_center_id")
+            if cid is None:
+                continue
+            cc_map[cid] = cc_map.get(cid, 0.0) + _num(t.get("total_labour_cost"))
+        top_cc = sorted(cc_map.items(), key=lambda kv: kv[1], reverse=True)[:3]
+
+        cw_lines = [
+            f"Maximale Teamgröße (Woche): **{max_team}** Mitarbeitende",
+            f"Geplante Stunden gesamt: **{_fmt_num(total_planned)} h**, Kapazität (Kontingent): **{_fmt_num(total_contgnt)} h**, Auslastung: **{_fmt_num(utilization, 1)}%**",
+            f"Lohnkosten (Zeiterfassungen): **{_fmt_num(total_labour)} €**",
+            f"Ø Mitarbeiter-Einträge pro Monat: **{_fmt_num(avg_emp_month, 1)}** über {len(months)} Monate",
+            f"Planungswochen erfasst: **{len(planning)}**, Zeiterfassungs-Aggregate: **{len(time_agg)}**",
+        ] + [
+            f"Top-Kostenstelle CC #{cid}: **{_fmt_num(amt)} €** Lohnkosten"
+            for cid, amt in top_cc
+        ]
+        sections.append("# Coworkers & Resources\n" + _bullets(cw_lines))
+
+    # ── Materials ────────────────────────────────────────────────────────────
+    if bi_sub_tab in (-1, 3):
+        monthly  = materials.get("monthly", [])  or []
+        top_mats = materials.get("top", [])      or []
+        by_type  = materials.get("by_type", [])  or []
+        stock    = materials.get("stock", [])    or []
+
+        total_spend = sum(_num(m.get("total_cost")) for m in monthly)
+        n_events    = sum(int(m.get("usage_events") or 0) for m in monthly)
+        n_types     = len({t.get("material_type") for t in by_type if t.get("material_type")})
+        in_stock    = sum(1 for s in stock if _num(s.get("stock_quantity")) > 0)
+
+        type_spend = sorted(
+            [(t.get("material_type") or "?", _num(t.get("total_cost"))) for t in by_type],
+            key=lambda kv: kv[1], reverse=True,
+        )[:5]
+        top3_mats = sorted(top_mats, key=lambda m: _num(m.get("total_cost")), reverse=True)[:3]
+
+        mat_lines = [
+            f"Materialeinsatz gesamt: **{_fmt_num(total_spend)} €** über **{n_events}** Vorgänge",
+            f"Material-Typen erfasst: **{n_types}**, lagernde Positionen: **{in_stock}**",
+        ] + [
+            f"Typ '{t}': **{_fmt_num(v)} €** Materialeinsatz"
+            for t, v in type_spend if t
+        ] + [
+            f"Top-Material '{(m.get('material_name') or '?').strip()}' ({m.get('material_type') or '?'}): {_fmt_num(_num(m.get('total_cost')))} € über {int(m.get('usage_count') or 0)} Verwendungen"
+            for m in top3_mats
+        ]
+        sections.append("# Materials\n" + _bullets(mat_lines))
+
+    combined = "\n\n".join(sections) if sections else "- (Keine BI-Daten verfügbar)"
+
+    tab_names = ["Finance & Liquidity", "Clients & Projects", "Coworkers & Resources", "Materials"]
+    active_tab_note = (
+        f"Aktiver Tab: **{tab_names[bi_sub_tab]}**" if 0 <= bi_sub_tab < len(tab_names)
+        else "Alle Ahrenfeld BI-Tabs"
+    )
+
+    prompt = f"""{directive}
+
+Du bist Business-Analyst für Ahrenfeld (Bauunternehmen, Firebird-ERP). Erstelle einen
+klaren, strukturierten BI-Bericht auf {lang_label} (Markdown) basierend auf den folgenden
+Kennzahlen. {active_tab_note}. Schreibe nüchtern, konkret, ohne Floskeln.
+Priorisiere: (1) finanzielle Risiken und Chancen, (2) operative Auffälligkeiten,
+(3) konkrete Handlungsempfehlungen.
+
+{combined}
+
+---
+Struktur des Berichts:
+1. **Executive Summary** (3–5 Sätze: wichtigste Erkenntnisse, größte Risiken/Chancen)
+2. **Kennzahlen-Analyse** (pro verfügbarem Bereich: Interpretation der Zahlen)
+3. **Auffälligkeiten & Risiken** (was ist besorgniserregend oder positiv überraschend?)
+4. **Handlungsempfehlungen** (konkret, priorisiert)
+
+Verwende die genauen Zahlen oben. Keine neuen Zahlen erfinden.
+
+{directive}
+"""
+    return prompt

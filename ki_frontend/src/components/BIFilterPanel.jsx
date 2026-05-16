@@ -1,7 +1,7 @@
 import React from "react";
 import {
   Accordion, AccordionSummary, AccordionDetails,
-  Autocomplete, Box, Chip, MenuItem, Slider,
+  Autocomplete, Box, Checkbox, Chip, FormControlLabel, MenuItem, Slider,
   TextField, ToggleButton, ToggleButtonGroup, Typography,
 } from "@mui/material";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
@@ -353,12 +353,207 @@ const SalesFilters = ({ filters, update, options }) => {
   );
 };
 
-// ── Main Panel ─────────────────────────────────────────────────────────────────
-const BIFilterPanel = ({ biSubTab, biFilters, updateBiFilter, biOptions }) => {
-  const { t } = useLanguage();
+// ── Ahrenfeld Finance filters ──────────────────────────────────────────────────
+const GFinanceFilters = ({ filters, update, options }) => {
+  return (
+    <>
+      <YearRangeSlider
+        value={filters.yearRange}
+        onChange={(v) => update({ yearRange: v })}
+        min={options?.yearMin}
+        max={options?.yearMax}
+      />
+      <SectionLabel text="Quarters" />
+      <ToggleButtonGroup
+        size="small"
+        value={filters.quarters}
+        onChange={(_, v) => v.length > 0 && update({ quarters: v })}
+        sx={{ flexWrap: "wrap", gap: 0.5, mt: 0.5 }}
+      >
+        {[1, 2, 3, 4].map((q) => (
+          <ToggleButton key={q} value={q} sx={{ px: 1.5, py: 0.25, minWidth: 0 }}>Q{q}</ToggleButton>
+        ))}
+      </ToggleButtonGroup>
 
-  const tabKey = ["finance", "clients", "coworkers", "material", "sales"][biSubTab] || "finance";
-  const update = (patch) => updateBiFilter(tabKey, patch);
+      {options?.statuses?.length > 0 && (
+        <>
+          <SectionLabel text="Invoice Statuses" />
+          <Autocomplete
+            multiple size="small"
+            options={options.statuses}
+            value={filters.statuses}
+            onChange={(_, v) => update({ statuses: v })}
+            renderTags={(val, getProps) =>
+              val.map((opt, idx) => <Chip key={opt} label={opt} size="small" {...getProps({ index: idx })} />)
+            }
+            renderInput={(params) => <TextField {...params} placeholder="Invoice Statuses" />}
+          />
+        </>
+      )}
+
+      <FormControlLabel
+        sx={{ mt: 1 }}
+        control={
+          <Checkbox
+            size="small"
+            checked={!!filters.showCumulative}
+            onChange={(e) => update({ showCumulative: e.target.checked })}
+          />
+        }
+        label={<Typography variant="caption">Show cumulative outstanding</Typography>}
+      />
+    </>
+  );
+};
+
+// ── Ahrenfeld Clients filters ──────────────────────────────────────────────────
+const GClientsFilters = ({ filters, update, options }) => {
+  return (
+    <>
+      <YearRangeSlider
+        value={filters.yearRange}
+        onChange={(v) => update({ yearRange: v })}
+        min={options?.yearMin}
+        max={options?.yearMax}
+      />
+
+      {options?.countries?.length > 0 && (
+        <>
+          <SectionLabel text="Countries" />
+          <Autocomplete
+            multiple size="small"
+            options={options.countries}
+            value={filters.countries}
+            onChange={(_, v) => update({ countries: v })}
+            renderTags={(val, getProps) =>
+              val.map((opt, idx) => <Chip key={opt} label={opt} size="small" {...getProps({ index: idx })} />)
+            }
+            renderInput={(params) => <TextField {...params} placeholder="Countries" />}
+          />
+        </>
+      )}
+
+      {options?.orderStatuses?.length > 0 && (
+        <>
+          <SectionLabel text="Order Status" />
+          <Autocomplete
+            multiple size="small"
+            options={options.orderStatuses}
+            value={filters.orderStatuses}
+            onChange={(_, v) => update({ orderStatuses: v })}
+            renderTags={(val, getProps) =>
+              val.map((opt, idx) => <Chip key={opt} label={opt} size="small" {...getProps({ index: idx })} />)
+            }
+            renderInput={(params) => <TextField {...params} placeholder="Order Status" />}
+          />
+        </>
+      )}
+
+      {options?.projectStatuses?.length > 0 && (
+        <>
+          <SectionLabel text="Project Status" />
+          <Autocomplete
+            multiple size="small"
+            options={options.projectStatuses}
+            value={filters.projectStatuses}
+            onChange={(_, v) => update({ projectStatuses: v })}
+            renderTags={(val, getProps) =>
+              val.map((opt, idx) => <Chip key={opt} label={opt} size="small" {...getProps({ index: idx })} />)
+            }
+            renderInput={(params) => <TextField {...params} placeholder="Project Status" />}
+          />
+        </>
+      )}
+
+      <SectionLabel text="Top N clients" />
+      <Slider
+        value={filters.topN || 20}
+        onChange={(_, v) => update({ topN: v })}
+        min={10} max={50} step={5} marks valueLabelDisplay="auto" size="small" sx={{ mt: 1 }}
+      />
+    </>
+  );
+};
+
+// ── Ahrenfeld Coworkers filters ────────────────────────────────────────────────
+const GCoworkersFilters = ({ filters, update, options }) => {
+  return (
+    <>
+      <YearRangeSlider
+        value={filters.yearRange}
+        onChange={(v) => update({ yearRange: v })}
+        min={options?.yearMin}
+        max={options?.yearMax}
+      />
+
+      {options?.costCenters?.length > 0 && (
+        <>
+          <SectionLabel text="Cost Centers" />
+          <Autocomplete
+            multiple size="small"
+            options={options.costCenters}
+            value={filters.costCenters}
+            onChange={(_, v) => update({ costCenters: v })}
+            getOptionLabel={(opt) => String(opt)}
+            renderTags={(val, getProps) =>
+              val.map((opt, idx) => <Chip key={String(opt)} label={String(opt)} size="small" {...getProps({ index: idx })} />)
+            }
+            renderInput={(params) => <TextField {...params} placeholder="Cost Centers" />}
+          />
+        </>
+      )}
+    </>
+  );
+};
+
+// ── Ahrenfeld Materials filters ────────────────────────────────────────────────
+const GMaterialsFilters = ({ filters, update, options }) => {
+  return (
+    <>
+      <YearRangeSlider
+        value={filters.yearRange}
+        onChange={(v) => update({ yearRange: v })}
+        min={options?.yearMin}
+        max={options?.yearMax}
+      />
+
+      {options?.materialTypes?.length > 0 && (
+        <>
+          <SectionLabel text="Material Types" />
+          <Autocomplete
+            multiple size="small"
+            options={options.materialTypes}
+            value={filters.materialTypes}
+            onChange={(_, v) => update({ materialTypes: v })}
+            renderTags={(val, getProps) =>
+              val.map((opt, idx) => <Chip key={opt} label={opt} size="small" {...getProps({ index: idx })} />)
+            }
+            renderInput={(params) => <TextField {...params} placeholder="Material Types" />}
+          />
+        </>
+      )}
+
+      <SectionLabel text="Top N materials" />
+      <Slider
+        value={filters.topN || 20}
+        onChange={(_, v) => update({ topN: v })}
+        min={10} max={50} step={5} marks valueLabelDisplay="auto" size="small" sx={{ mt: 1 }}
+      />
+    </>
+  );
+};
+
+// ── Main Panel ─────────────────────────────────────────────────────────────────
+const KS_TAB_KEYS        = ["finance", "clients", "coworkers", "material", "sales"];
+const Ahrenfeld_TAB_KEYS = ["gFinance", "gClients", "gCoworkers", "gMaterials"];
+
+const BIFilterPanel = ({ biSubTab, biFilters, updateBiFilter, biOptions, partnerType }) => {
+  const { t } = useLanguage();
+  const isAhrenfeld = partnerType === "Ahrenfeld";
+  const tabKeys = isAhrenfeld ? Ahrenfeld_TAB_KEYS : KS_TAB_KEYS;
+
+  const tabKey  = tabKeys[biSubTab] || tabKeys[0];
+  const update  = (patch) => updateBiFilter(tabKey, patch);
   const filters = biFilters[tabKey] || {};
   const options = biOptions[tabKey] || {};
 
@@ -369,11 +564,16 @@ const BIFilterPanel = ({ biSubTab, biFilters, updateBiFilter, biOptions }) => {
       </AccordionSummary>
       <AccordionDetails sx={{ px: 0, pt: 0 }}>
         <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
-          {biSubTab === 0 && <FinanceFilters   filters={filters} update={update} options={options} />}
-          {biSubTab === 1 && <ClientsFilters   filters={filters} update={update} options={options} />}
-          {biSubTab === 2 && <CoworkersFilters filters={filters} update={update} options={options} />}
-          {biSubTab === 3 && <MaterialFilters  filters={filters} update={update} options={options} />}
-          {biSubTab === 4 && <SalesFilters     filters={filters} update={update} options={options} />}
+          {!isAhrenfeld && biSubTab === 0 && <FinanceFilters   filters={filters} update={update} options={options} />}
+          {!isAhrenfeld && biSubTab === 1 && <ClientsFilters   filters={filters} update={update} options={options} />}
+          {!isAhrenfeld && biSubTab === 2 && <CoworkersFilters filters={filters} update={update} options={options} />}
+          {!isAhrenfeld && biSubTab === 3 && <MaterialFilters  filters={filters} update={update} options={options} />}
+          {!isAhrenfeld && biSubTab === 4 && <SalesFilters     filters={filters} update={update} options={options} />}
+
+          {isAhrenfeld && biSubTab === 0 && <GFinanceFilters   filters={filters} update={update} options={options} />}
+          {isAhrenfeld && biSubTab === 1 && <GClientsFilters   filters={filters} update={update} options={options} />}
+          {isAhrenfeld && biSubTab === 2 && <GCoworkersFilters filters={filters} update={update} options={options} />}
+          {isAhrenfeld && biSubTab === 3 && <GMaterialsFilters filters={filters} update={update} options={options} />}
         </Box>
       </AccordionDetails>
     </Accordion>
