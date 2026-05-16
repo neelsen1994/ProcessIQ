@@ -46,7 +46,11 @@ from app.routers import chat_v2 as chat_v2_router
 from app.routers import er_diagram as er_diagram_router
 from app.pm import perspective_eventlog
 from app.analytics import report_bundle as _report_bundle
-from app.analytics.prompt_template import build_report_prompt, build_bi_report_prompt
+from app.analytics.prompt_template import (
+    build_report_prompt,
+    build_bi_report_prompt,
+    build_gottsberg_bi_report_prompt,
+)
 from app.db import artifacts as _artifacts_mod
 try:
     import sys, pathlib
@@ -58,6 +62,7 @@ except Exception:
 _OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://localhost:1143")
 OLLAMA_URL = f"{_OLLAMA_HOST.rstrip('/')}/api/generate"
 BI_SERVICE_URL = os.getenv("BI_SERVICE_URL", "http://141.79.232.130:8003")
+BI_GOTTSBERG_URL = os.getenv("BI_GOTTSBERG_URL", "http://141.79.232.130:8005")
 
 # Step 1: Save uploaded files and process them
 df_inv_1 = pd.DataFrame()
@@ -1329,6 +1334,18 @@ class BiReportRequest(BaseModel):
     bi_sub_tab: int = -1
 
 
+class GottsbergBiReportRequest(BaseModel):
+    """Gottsberg has no PM data — this endpoint produces a BI-only narrative
+    sourced from the Gottsberg Firebird BI service (port 8005)."""
+    language: Optional[str] = "de"
+    # Which Gottsberg BI sub-tab is active:
+    # 0=Finance, 1=Clients & Projects, 2=Coworkers, 3=Materials, -1=all
+    bi_sub_tab: int = -1
+    # Accepted for frontend compatibility (simple/detailed); currently unused.
+    audience: Optional[str] = None
+    mode: Optional[str] = None
+
+
 def _build_log_for_perspective(perspective_id: str, start_date: Optional[str], end_date: Optional[str]):
     """Build a pm4py log for the given perspective id, honouring optional date filters.
 
@@ -1531,6 +1548,104 @@ async def bi_report(req: BiReportRequest):
                             yield f"data: {chunk.replace(chr(10), chr(92) + 'n')}\n\n"
         except Exception as exc:
             logger.error(f"BI report stream failed: {exc}")
+            yield f"data: [ERROR] {exc}\n\n"
+
+    return StreamingResponse(
+        narrative_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
+    )
+
+
+@app.post("/gottsberg-bi-report/")
+async def gottsberg_bi_report(req: GottsbergBiReportRequest):
+    """Stream an LLM-generated BI narrative built from the Gottsberg Firebird
+    BI service (port 8005). The Gottsberg backend has no PM dimension, so this
+    is the equivalent of /pm-report/ for Gottsberg users."""
+    bi_data: Dict[str, Any] = {}
+
+    async def _fetch(client: httpx.AsyncClient, path: str, timeout: float = 30.0):
+        try:
+            r = await client.get(f"{BI_GOTTSBERG_URL}{path}", timeout=timeout)
+            r.raise_for_status()
+            return r.json()
+        except Exception as exc:
+            logger.warning(f"Gottsberg BI fetch failed for {path}: {exc}")
+            return []
+
+    sub = req.bi_sub_tab
+    async with httpx.AsyncClient() as client:
+        tasks: Dict[str, Any] = {}
+        if sub in (-1, 0):  # Finance
+            tasks["invoices"]    = _fetch(client, "/finance/invoices")
+            tasks["labour"]      = _fetch(client, "/finance/labour")
+            tasks["liabilities"] = _fetch(client, "/finance/liabilities")
+        if sub in (-1, 1):  # Clients & Projects — /clients/ is slow (~2½ min)
+            tasks["clients"]  = _fetch(client, "/clients/",  timeout=240.0)
+            tasks["orders"]   = _fetch(client, "/orders/",   timeout=60.0)
+            tasks["projects"] = _fetch(client, "/projects/", timeout=60.0)
+        if sub in (-1, 2):  # Coworkers
+            tasks["planning"] = _fetch(client, "/coworkers/planning")
+            tasks["time"]     = _fetch(client, "/coworkers/time")
+        if sub in (-1, 3):  # Materials
+            tasks["mat_monthly"] = _fetch(client, "/materials/monthly")
+            tasks["mat_top"]     = _fetch(client, "/materials/top")
+            tasks["mat_by_type"] = _fetch(client, "/materials/by-type")
+            tasks["mat_stock"]   = _fetch(client, "/materials/stock")
+
+        results = dict(zip(tasks.keys(), await asyncio.gather(*tasks.values())))
+
+    if sub in (-1, 0):
+        bi_data["finance"] = {
+            "invoices":    results.get("invoices", []),
+            "labour":      results.get("labour", []),
+            "liabilities": results.get("liabilities", []),
+        }
+    if sub in (-1, 1):
+        bi_data["clients"] = {
+            "clients":  results.get("clients", []),
+            "orders":   results.get("orders", []),
+            "projects": results.get("projects", []),
+        }
+    if sub in (-1, 2):
+        bi_data["coworkers"] = {
+            "planning": results.get("planning", []),
+            "time":     results.get("time", []),
+        }
+    if sub in (-1, 3):
+        bi_data["materials"] = {
+            "monthly": results.get("mat_monthly", []),
+            "top":     results.get("mat_top", []),
+            "by_type": results.get("mat_by_type", []),
+            "stock":   results.get("mat_stock", []),
+        }
+
+    prompt = build_gottsberg_bi_report_prompt(
+        bi_data,
+        language=(req.language or "de"),
+        bi_sub_tab=req.bi_sub_tab,
+    )
+    payload = {"model": OLLAMA_MODEL, "prompt": prompt, "stream": True}
+
+    async def narrative_stream():
+        try:
+            async with httpx.AsyncClient(timeout=None) as client:
+                async with client.stream("POST", OLLAMA_URL, json=payload) as resp:
+                    async for line in resp.aiter_lines():
+                        if not line.strip():
+                            continue
+                        try:
+                            data = json.loads(line)
+                        except json.JSONDecodeError:
+                            continue
+                        if data.get("done"):
+                            yield "data: [DONE]\n\n"
+                            break
+                        chunk = data.get("response", "")
+                        if chunk:
+                            yield f"data: {chunk.replace(chr(10), chr(92) + 'n')}\n\n"
+        except Exception as exc:
+            logger.error(f"Gottsberg BI report stream failed: {exc}")
             yield f"data: [ERROR] {exc}\n\n"
 
     return StreamingResponse(
