@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
+from app.analytics.business_context import bi_anchor_snippet, business_context_for
+
 
 def _num(v: Any) -> float:
     """Coerce a BI value to float. The BI service returns some numeric columns
@@ -194,12 +196,26 @@ def _build_simple_pm_prompt(bundle: Dict[str, Any], lang: str) -> str:
     if _has_severe_dq(bundle.get("data_quality", {})):
         dq_block = "# Datenqualität\n" + _simple_dq_warning(bundle.get("data_quality", {}))
 
+    biz_ctx = business_context_for(persp.get("perspective_id"), persp.get("process_type"))
+    biz_block = f"# Geschäftlicher Kontext\n{biz_ctx}" if biz_ctx else ""
+
+    volume_snippet = bi_anchor_snippet(bundle)
+    volume_block = (
+        "# Geschäftliches Volumen (für Impact-Schätzung)\n"
+        "Die folgenden Beträge sind die in den beteiligten Tabellen aggregierten "
+        "Summen. Nutze sie, wenn du in den Empfehlungen eine konkrete Euro-Wirkung "
+        "schätzt (z.B. 'verzögert ca. X € Working Capital um N Tage').\n"
+        f"{volume_snippet}"
+    ) if volume_snippet else ""
+
     prompt = f"""{directive}
 
 Du bist erfahrener Unternehmensberater für Handwerks- und Mittelstandsbetriebe.
 Schreibe einen Bericht auf {lang_label} (Markdown), der dem Inhaber oder
 Geschäftsführer in 2 Minuten klarmacht, was im Prozess passiert, wo Geld
 oder Zeit verloren geht und was er konkret diese Woche tun sollte.
+
+{biz_block}
 
 Sprache & Stil:
 - Keine Fachbegriffe aus Prozessmining oder Statistik im Fließtext.
@@ -213,6 +229,10 @@ Sprache & Stil:
     Median                   → typischer Wert
     P95 / 95. Perzentil      → "in 95% der Fälle höchstens"
 - Nur Zahlen aus den Daten unten verwenden, nichts erfinden oder schätzen.
+- Konkrete Euro-Beträge nur nennen, wenn sie aus dem Abschnitt "Geschäftliches
+  Volumen" plausibel ableitbar sind (z.B. anteilig nach Wartetagen oder
+  Häufigkeit). Ist keine plausible Schätzung möglich, beschreibe die Wirkung
+  in Worten statt eine Zahl zu erfinden.
 - Empfehlungen sind nur dann nützlich, wenn sie eine handelnde Rolle nennen
   (Inhaber, Buchhaltung, Polier, Einkauf, Vertrieb) und einen klaren ersten Schritt.
 
@@ -233,10 +253,15 @@ Verfügbare Daten:
 # Wiederholungen / Nachbesserungen
 {_simple_loops_section(bundle.get("loops", []))}
 
+{volume_block}
+
 {dq_block}
 
 ---
-Struktur des Berichts (genau diese Überschriften und Reihenfolge verwenden):
+Struktur des Berichts. Beginne mit dem folgenden Titel als allererster Zeile,
+dann genau diese Überschriften in dieser Reihenfolge:
+
+# {persp.get('label') or persp.get('perspective_id')}
 
 # Auf einen Blick
 Zwei bis drei Sätze: Was sagt diese Auswertung dem Inhaber? Ist der Prozess
@@ -250,8 +275,11 @@ Daten oben. Nüchtern, aber motivierend.
 Drei Stichpunkte, jeweils mit:
 - der konkreten Aktivität oder dem Wartepunkt (Name aus den Daten),
 - der Dauer oder Häufigkeit aus den Daten,
-- einer Einschätzung der Geschäftswirkung in Worten
-  (z.B. "verzögert den Zahlungseingang um durchschnittlich X Tage").
+- einer Einschätzung der Geschäftswirkung. Wenn der Abschnitt "Geschäftliches
+  Volumen" Beträge enthält, leite einen konkreten Euro-Effekt ab
+  (z.B. "blockiert ca. X € Working Capital für Ø Y Tage"). Liegen keine
+  passenden Volumenzahlen vor, beschreibe die Wirkung in Worten oder Tagen
+  ("verzögert den Zahlungseingang um durchschnittlich X Tage").
 
 # Was Sie diese Woche tun sollten
 Genau drei Aktionen, priorisiert. Jede Aktion in folgendem Format:
