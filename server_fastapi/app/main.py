@@ -1334,7 +1334,9 @@ class ReportRequest(BaseModel):
     stream_narrative: bool = False
     # Output language for the narrative: "de" (default) or "en".
     language: Optional[str] = "de"
-    # Unused here but accepted for frontend compatibility.
+    # "simple" → plain-language consultant report for non-technical owners.
+    # Anything else (or None) → detailed analyst report (legacy default).
+    # `audience` is kept for backward compatibility but currently unused.
     audience: Optional[str] = None
     mode: Optional[str] = None
 
@@ -1451,7 +1453,11 @@ async def pm_report(req: ReportRequest):
     if not req.stream_narrative:
         return JSONResponse(content={"run_id": run_id, "bundle": bundle})
 
-    prompt = build_report_prompt(bundle, language=(req.language or "de"))
+    prompt = build_report_prompt(
+        bundle,
+        language=(req.language or "de"),
+        mode=req.mode,
+    )
     payload = {
         "model":      OLLAMA_MODEL,
         "prompt":     prompt,
