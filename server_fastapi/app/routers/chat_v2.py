@@ -46,6 +46,20 @@ router = APIRouter(prefix="/chat", tags=["chat"])
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "gpt-oss:120b")
 OLLAMA_HOST  = os.getenv("OLLAMA_HOST", "")
 
+# Performance tuning passed with every Ollama request.
+# - num_ctx 8192: enough headroom for schema + BI snapshot + PM reference
+#   without paying for an excessively long context window.
+# - num_predict 1024: caps runaway responses; chat answers are usually shorter.
+# - temperature 0: deterministic, matches the TEMPERATURE=0 env hint in compose.
+# - keep_alive 30m: keeps the model resident in VRAM between requests so the
+#   first call after idle doesn't pay the reload cost.
+_OLLAMA_OPTIONS: Dict[str, Any] = {
+    "num_ctx":     8192,
+    "num_predict": 1024,
+    "temperature": 0,
+}
+_KEEP_ALIVE = "30m"
+
 
 # ─── Pydantic models ──────────────────────────────────────────────────────────
 
@@ -770,6 +784,8 @@ async def chat_v2(req: ChatV2Request):
                 messages=tool_messages,
                 tools=_TOOLS,
                 stream=False,
+                options=_OLLAMA_OPTIONS,
+                keep_alive=_KEEP_ALIVE,
             )
 
             tool_calls = getattr(step1.message, "tool_calls", None)
@@ -822,6 +838,8 @@ async def chat_v2(req: ChatV2Request):
                         model=model,
                         messages=tool_messages,
                         stream=True,
+                        options=_OLLAMA_OPTIONS,
+                        keep_alive=_KEEP_ALIVE,
                     ):
                         token = _chunk_token(chunk)
                         if token:
@@ -864,6 +882,8 @@ async def chat_v2(req: ChatV2Request):
                         {"role": "user",   "content": f"{prompt_context}\n\n---\n\nUser question ({'English' if lang == 'en' else 'German'}): {req.question}"},
                     ],
                     stream=False,
+                    options=_OLLAMA_OPTIONS,
+                    keep_alive=_KEEP_ALIVE,
                 )
             except Exception as exc:
                 logger.error("SQL generation failed: {}", exc)
@@ -919,6 +939,8 @@ async def chat_v2(req: ChatV2Request):
                         {"role": "user",   "content": format_user},
                     ],
                     stream=True,
+                    options=_OLLAMA_OPTIONS,
+                    keep_alive=_KEEP_ALIVE,
                 ):
                     token = _chunk_token(chunk)
                     if token:
