@@ -450,6 +450,17 @@ os.makedirs("imgs", exist_ok=True)
 
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "gpt-oss:120b")
 
+# Ollama performance tuning for the report-generation endpoints
+# (/pm-report/, /bi-report/, /Ahrenfeld-bi-report/).
+# Reports are long-form prose so num_predict is higher than the chatbot.
+# keep_alive 30m keeps the model resident between requests.
+_OLLAMA_REPORT_OPTIONS = {
+    "num_ctx":     8192,
+    "num_predict": 4096,
+    "temperature": 0,
+}
+_OLLAMA_KEEP_ALIVE = "30m"
+
 ######################################### LLM model initialization #######################################################
 ### This can be moved into a separate utility module or cache the model at app startup for performance.
 ##########################################################################################################################
@@ -1441,7 +1452,13 @@ async def pm_report(req: ReportRequest):
         return JSONResponse(content={"run_id": run_id, "bundle": bundle})
 
     prompt = build_report_prompt(bundle, language=(req.language or "de"))
-    payload = {"model": OLLAMA_MODEL, "prompt": prompt, "stream": True}
+    payload = {
+        "model":      OLLAMA_MODEL,
+        "prompt":     prompt,
+        "stream":     True,
+        "keep_alive": _OLLAMA_KEEP_ALIVE,
+        "options":    _OLLAMA_REPORT_OPTIONS,
+    }
 
     async def narrative_stream():
         try:
@@ -1527,7 +1544,13 @@ async def bi_report(req: BiReportRequest):
         bi_data["sales"] = {"clients": results.get("sales_clients", [])}
 
     prompt = build_bi_report_prompt(bi_data, language=(req.language or "de"), bi_sub_tab=req.bi_sub_tab)
-    payload = {"model": OLLAMA_MODEL, "prompt": prompt, "stream": True}
+    payload = {
+        "model":      OLLAMA_MODEL,
+        "prompt":     prompt,
+        "stream":     True,
+        "keep_alive": _OLLAMA_KEEP_ALIVE,
+        "options":    _OLLAMA_REPORT_OPTIONS,
+    }
 
     async def narrative_stream():
         try:
@@ -1625,7 +1648,13 @@ async def Ahrenfeld_bi_report(req: AhrenfeldBiReportRequest):
         language=(req.language or "de"),
         bi_sub_tab=req.bi_sub_tab,
     )
-    payload = {"model": OLLAMA_MODEL, "prompt": prompt, "stream": True}
+    payload = {
+        "model":      OLLAMA_MODEL,
+        "prompt":     prompt,
+        "stream":     True,
+        "keep_alive": _OLLAMA_KEEP_ALIVE,
+        "options":    _OLLAMA_REPORT_OPTIONS,
+    }
 
     async def narrative_stream():
         try:
