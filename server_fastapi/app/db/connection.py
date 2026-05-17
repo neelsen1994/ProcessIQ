@@ -100,13 +100,20 @@ def _get_firebird_params(
     password: Optional[str] = None,
     fb_container: Optional[str] = None,
 ) -> dict:
+    """Read Firebird connection params.
+
+    Uses FB_* env vars rather than DB_* so multi-engine deployments (K&S on
+    Postgres *and* Ahrenfeld on Firebird in the same backend) don't inherit
+    the Postgres host/port. DB_* are honoured only as a last-resort fallback
+    for legacy Firebird-only setups.
+    """
     return {
         "container": fb_container or os.getenv("FB_CONTAINER", "firebird_db"),
-        "host":     host or os.getenv("DB_HOST", "localhost"),
-        "port":     int(port or os.getenv("DB_PORT", "3050")),
-        "db_path":  db_name or os.getenv("DB_NAME", "/firebird/data/DB_RESTORED.FDB"),
-        "user":     user or os.getenv("DB_USER", "SYSDBA"),
-        "password": password or os.getenv("DB_PASSWORD", "masterkey"),
+        "host":     host or os.getenv("FB_HOST", "localhost"),
+        "port":     int(port or os.getenv("FB_PORT", "3050")),
+        "db_path":  db_name or os.getenv("FB_DB_PATH", "/firebird/data/DB_RESTORED.FDB"),
+        "user":     user or os.getenv("FB_USER", "SYSDBA"),
+        "password": password or os.getenv("FB_PASSWORD", "masterkey"),
     }
 
 

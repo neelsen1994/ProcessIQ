@@ -34,17 +34,40 @@ def _Ahrenfeld_module():
     return _gb
 
 
-def _active_module():
-    """Return the handcrafted module that owns the active engine's registry."""
-    if _engine() == "firebird":
-        return _Ahrenfeld_module()
-    return None  # this module owns the Postgres registry directly
+def _owning_module(perspective_id: str):
+    """Return the handcrafted module that owns ``perspective_id``.
+
+    Ahrenfeld perspectives are dispatched to ``pm_handcrafted_Ahrenfeld``
+    (which opens a Firebird connection explicitly); everything else stays
+    in this module's Postgres registry. Returns ``None`` for unknown IDs.
+    """
+    if perspective_id in _REGISTRY:
+        return None  # local (Postgres / K&S) registry
+    try:
+        gb = _Ahrenfeld_module()
+    except Exception:  # noqa: BLE001 — optional Firebird helpers
+        return False
+    if perspective_id in gb._REGISTRY:
+        return gb
+    return False  # neither registry owns this id
 
 
 def active_registry() -> Dict[str, Dict[str, Any]]:
-    """Engine-aware registry accessor used by main.py prewarm and elsewhere."""
-    mod = _active_module()
-    return mod._REGISTRY if mod is not None else _REGISTRY
+    """Union of both handcrafted registries (Postgres + Firebird).
+
+    Used by main.py prewarm and the perspectives listing endpoint. Each entry
+    stays bound to its own builder, which opens the right engine internally,
+    so a single backend instance can serve both partners.
+    """
+    merged: Dict[str, Dict[str, Any]] = dict(_REGISTRY)
+    try:
+        gb = _Ahrenfeld_module()
+        for pid, cfg in gb._REGISTRY.items():
+            if pid not in merged:
+                merged[pid] = cfg
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Skipping Ahrenfeld registry merge: %s", exc)
+    return merged
 
 # ── Shared helpers ────────────────────────────────────────────────────────────
 
@@ -476,16 +499,20 @@ _REGISTRY: Dict[str, Dict[str, Any]] = {
 # ── Public API ────────────────────────────────────────────────────────────────
 
 def is_handcrafted(perspective_id: str) -> bool:
-    """True if perspective_id belongs to the active engine's handcrafted registry."""
-    mod = _active_module()
-    if mod is not None:
-        return mod.is_handcrafted(perspective_id)
-    return perspective_id in _REGISTRY
+    """True if perspective_id belongs to *either* handcrafted registry."""
+    mod = _owning_module(perspective_id)
+    if mod is False:
+        return False
+    if mod is None:
+        return perspective_id in _REGISTRY
+    return True
 
 
 def get_pm_config(perspective_id: str) -> Optional[Dict[str, Any]]:
     """Return metadata dict for a handcrafted perspective (no builder fn)."""
-    mod = _active_module()
+    mod = _owning_module(perspective_id)
+    if mod is False:
+        return None
     if mod is not None:
         return mod.get_pm_config(perspective_id)
     entry = _REGISTRY.get(perspective_id)
@@ -495,15 +522,20 @@ def get_pm_config(perspective_id: str) -> Optional[Dict[str, Any]]:
 
 
 def build_event_log(perspective_id: str) -> pd.DataFrame:
-    """Build the event log DataFrame for a handcrafted perspective."""
-    mod = _active_module()
+    """Build the event log DataFrame for a handcrafted perspective.
+
+    Dispatches by perspective_id (not by env-level DB_ENGINE), so a single
+    backend instance can serve K&S (Postgres) and Ahrenfeld (Firebird) at
+    the same time. Each module opens its own engine-specific connection.
+    """
+    mod = _owning_module(perspective_id)
+    if mod is False:
+        raise ValueError(f"No handcrafted builder for perspective '{perspective_id}'")
     if mod is not None:
         return mod.build_event_log(perspective_id)
-    entry = _REGISTRY.get(perspective_id)
-    if not entry:
-        raise ValueError(f"No handcrafted builder for perspective '{perspective_id}'")
+    entry = _REGISTRY[perspective_id]
     builder: Callable = entry["builder"]
-    conn = get_connection()
+    conn = get_connection(engine="postgres")
     try:
         df = builder(conn)
     finally:
@@ -522,16 +554,19 @@ def build_event_log(perspective_id: str) -> pd.DataFrame:
     return df
 
 
-def as_perspective_json() -> List[Dict[str, Any]]:
-    """Return perspective dicts in the same schema as perspectives.json."""
-    mod = _active_module()
-    if mod is not None:
-        return mod.as_perspective_json()
+def as_perspective_json(partner: str = "Reiter & Vogt Bau") -> List[Dict[str, Any]]:
+    """Return perspective dicts in the same schema as perspectives.json.
+
+    Only this module's (Postgres / K&S) entries are returned. Use
+    ``pm_handcrafted_Ahrenfeld.as_perspective_json()`` for the Firebird side
+    and merge them in the listing endpoint.
+    """
     out = []
     for pid, cfg in _REGISTRY.items():
         out.append({
             "perspective_id":         pid,
             "label":                  cfg["label"],
+            "software_partner":       partner,
             "case_id_column":         cfg["case_id_column"],
             "anchor_table":           cfg["anchor_table"],
             "coverage":               cfg["activity_table_count"],

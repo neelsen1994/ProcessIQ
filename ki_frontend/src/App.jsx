@@ -72,6 +72,14 @@ const filterPerspectivesByPartner = (perspectives, partner) =>
     ? perspectives
     : perspectives.filter((p) => partnerOf(p) === partner);
 
+// The Data Source dropdown only surfaces hand-curated process perspectives
+// (pm_* prefix) plus the Falkner legacy sentinel. Use this when deriving
+// `filters.perspective` so auto-snap can never select a raw fk_* id that
+// the user has no way to see in the UI.
+const isUserFacingPerspective = (p) =>
+  p?.perspective_id?.startsWith("pm_") ||
+  p?.perspective_id === "legacy_Falkner";
+
 const ProcessMiningDashboard = () => {
   const { language, t } = useLanguage();
   const [images, setImages] = useState([]);
@@ -234,7 +242,8 @@ const ProcessMiningDashboard = () => {
   // chosen.
   useEffect(() => {
     if (!perspectivesLoaded) return;
-    const allowed = filterPerspectivesByPartner(perspectives, filters.partnerType);
+    const allowed = filterPerspectivesByPartner(perspectives, filters.partnerType)
+      .filter(isUserFacingPerspective);
     const allowedIds = allowed.map((p) => p.perspective_id);
     if (filters.perspective && allowedIds.includes(filters.perspective)) return;
     const next = allowedIds[0] || "";
@@ -498,15 +507,15 @@ const ProcessMiningDashboard = () => {
       const isBiTab     = graphTab === 2;
       const isAhrenfeld = filters.partnerType === "Ahrenfeld";
 
-      // Ahrenfeld has no PM dimension — always route through the BI-only Ahrenfeld
-      // endpoint. When the user is on the BI overview tab, focus the report on the
-      // active sub-tab; otherwise cover all 4 Ahrenfeld tabs.
+      // Ahrenfeld PM perspectives (pm_gb_*) flow through the standard /pm-report/
+      // endpoint — same dispatch as K&S, just hits Firebird under the hood.
+      // /Ahrenfeld-bi-report/ is reserved for the BI overview sub-tabs.
       let url, body;
-      if (isAhrenfeld) {
+      if (isAhrenfeld && isBiTab) {
         url = `${API_BASE_URL}/Ahrenfeld-bi-report/`;
         body = JSON.stringify({
           language,
-          bi_sub_tab: isBiTab ? biSubTab : -1,
+          bi_sub_tab: biSubTab,
           audience: reportMode,
           mode: reportMode,
         });
@@ -602,7 +611,7 @@ const ProcessMiningDashboard = () => {
           const visiblePerspectives = filterPerspectivesByPartner(
             perspectives,
             filters.partnerType
-          ).filter((p) => p.perspective_id?.startsWith("pm_") || p.perspective_id === "legacy_Falkner");
+          ).filter(isUserFacingPerspective);
           const hasOptions = visiblePerspectives.length > 0;
           return (
             <TextField
