@@ -93,6 +93,61 @@ def _dq_section(dq: Dict[str, Any]) -> str:
     return _bullets(lines)
 
 
+# ── Simple-mode section formatters ────────────────────────────────────────────
+# These mirror the technical formatters above but strip jargon ("Schwelle",
+# "Impact", "Stärke") that means nothing to a non-PM audience. Kept separate
+# from the detailed formatters so the existing detailed report is untouched.
+
+def _simple_bottleneck_section(bn: Dict[str, Any]) -> str:
+    by_act = _top(bn.get("by_activity", []), 5)
+    rows = [
+        f"**{b['activity']}** — Ø {b['avg_waiting_days']} Tage Wartezeit, "
+        f"{b['frequency']}× betroffen"
+        for b in by_act
+    ]
+    return _bullets(rows)
+
+
+def _simple_connections_section(conn: Dict[str, Any]) -> str:
+    strong = _top(conn.get("strong", []), 3)
+    rows = [f"{c['from']} → {c['to']}" for c in strong]
+    return _bullets(rows)
+
+
+def _simple_loops_section(loops: List[Dict[str, Any]]) -> str:
+    return _bullets([f"{lp.get('activity')}" for lp in _top(loops, 5)])
+
+
+_SEVERE_NULL_RATIO = 0.20  # >20% missing timestamps → worth flagging
+
+
+def _has_severe_dq(dq: Dict[str, Any]) -> bool:
+    """Return True only when data-quality issues are bad enough that a
+    non-technical reader should be warned. Anything below threshold is noise
+    and gets hidden from the simple report."""
+    for s in dq.get("sources", []) or []:
+        if (s.get("null_timestamp_ratio") or 0) > _SEVERE_NULL_RATIO:
+            return True
+    return False
+
+
+def _simple_dq_warning(dq: Dict[str, Any]) -> str:
+    sources = dq.get("sources", []) or []
+    worst = max(
+        sources,
+        key=lambda s: s.get("null_timestamp_ratio") or 0,
+        default=None,
+    )
+    if not worst:
+        return ""
+    pct = (worst.get("null_timestamp_ratio") or 0) * 100
+    return (
+        f"Hinweis: Die Quelle `{worst.get('table')}.{worst.get('timestamp_column')}` "
+        f"hat {_fmt_num(pct, 1)}% fehlende Zeitstempel — einige Zahlen können "
+        f"dadurch leicht ungenau sein."
+    )
+
+
 def _language_directive(lang: str) -> str:
     if lang == "en":
         return (
@@ -109,8 +164,125 @@ def _language_directive(lang: str) -> str:
     )
 
 
-def build_report_prompt(bundle: Dict[str, Any], language: str = "de") -> str:
+def _build_simple_pm_prompt(bundle: Dict[str, Any], lang: str) -> str:
+    """Plain-language PM report aimed at SME craftsmen owners and managers.
+
+    Differs from the detailed report in three ways:
+      1. Consultant persona (not "Prozessanalyst").
+      2. Section structure is action-oriented: what's good, where loss
+         happens, what to do this week.
+      3. Glossary embedded so the model translates PM jargon on the fly.
+    """
+    directive = _language_directive(lang)
+    lang_label = "English" if lang == "en" else "Deutsch"
+
+    persp = bundle.get("perspective", {})
+    ov = bundle.get("overview", {})
+    ck = bundle.get("case_kpis", {})
+
+    overview = (
+        f"- Prozess: **{persp.get('label') or persp.get('perspective_id')}**\n"
+        f"- Vorgänge insgesamt: **{ov.get('total_cases', 0):,}**\n"
+        f"- Ereignisse insgesamt: **{ov.get('total_events', 0):,}**\n"
+        f"- Aktivitätsarten: {ov.get('n_activities', 0)} | "
+        f"Verschiedene Abläufe: {ov.get('n_variants', 0)}\n"
+        f"- Typische Vorgangsdauer: {_fmt_num(ck.get('median_case_duration_days'))} Tage "
+        f"(in 95% der Fälle höchstens {_fmt_num(ck.get('p95_case_duration_days'))} Tage)"
+    )
+
+    dq_block = ""
+    if _has_severe_dq(bundle.get("data_quality", {})):
+        dq_block = "# Datenqualität\n" + _simple_dq_warning(bundle.get("data_quality", {}))
+
+    prompt = f"""{directive}
+
+Du bist erfahrener Unternehmensberater für Handwerks- und Mittelstandsbetriebe.
+Schreibe einen Bericht auf {lang_label} (Markdown), der dem Inhaber oder
+Geschäftsführer in 2 Minuten klarmacht, was im Prozess passiert, wo Geld
+oder Zeit verloren geht und was er konkret diese Woche tun sollte.
+
+Sprache & Stil:
+- Keine Fachbegriffe aus Prozessmining oder Statistik im Fließtext.
+- Wenn etwas Technisches erklärt werden muss, übersetze es ins Alltagsdeutsch.
+- Übersetzungs-Glossar (verwende immer die rechte Spalte, nie die linke):
+    Bottleneck / Engpass     → Wartepunkt, Stockung im Ablauf
+    Variante                 → tatsächlicher Ablauf eines Vorgangs
+    Loop / Schleife          → Wiederholung oder Nachbesserung
+    Heuristics Net           → (gar nicht erwähnen)
+    Throughput / Durchsatz   → Bearbeitungstempo
+    Median                   → typischer Wert
+    P95 / 95. Perzentil      → "in 95% der Fälle höchstens"
+- Nur Zahlen aus den Daten unten verwenden, nichts erfinden oder schätzen.
+- Empfehlungen sind nur dann nützlich, wenn sie eine handelnde Rolle nennen
+  (Inhaber, Buchhaltung, Polier, Einkauf, Vertrieb) und einen klaren ersten Schritt.
+
+Verfügbare Daten:
+
+# Überblick
+{overview}
+
+# Wartepunkte im Ablauf (häufigste & längste)
+{_simple_bottleneck_section(bundle.get("bottlenecks", {}))}
+
+# Häufigste tatsächliche Abläufe
+{_variants_section(bundle.get("variants", {}))}
+
+# Typische Übergänge
+{_simple_connections_section(bundle.get("connections", {}))}
+
+# Wiederholungen / Nachbesserungen
+{_simple_loops_section(bundle.get("loops", []))}
+
+{dq_block}
+
+---
+Struktur des Berichts (genau diese Überschriften und Reihenfolge verwenden):
+
+# Auf einen Blick
+Zwei bis drei Sätze: Was sagt diese Auswertung dem Inhaber? Ist der Prozess
+gesund, oder gibt es einen klaren Hebel? Eine konkrete Zahl als Anker.
+
+# Was läuft gut
+Drei Stichpunkte. Beziehe dich auf konkrete Aktivitäten oder Abläufe aus den
+Daten oben. Nüchtern, aber motivierend.
+
+# Wo Sie Zeit oder Geld verlieren
+Drei Stichpunkte, jeweils mit:
+- der konkreten Aktivität oder dem Wartepunkt (Name aus den Daten),
+- der Dauer oder Häufigkeit aus den Daten,
+- einer Einschätzung der Geschäftswirkung in Worten
+  (z.B. "verzögert den Zahlungseingang um durchschnittlich X Tage").
+
+# Was Sie diese Woche tun sollten
+Genau drei Aktionen, priorisiert. Jede Aktion in folgendem Format:
+**1. [Aktion]** — *Verantwortlich: [Rolle]*
+Erster Schritt: ein konkreter Satz, was als nächstes passieren muss.
+
+# Wichtige Zahlen im Kontext
+Vier bis sechs Kernzahlen aus den Daten oben, jeweils mit einer Halbzeile
+Interpretation (gut / neutral / kritisch — in Worten, nicht als Symbol).
+
+{directive}
+"""
+    return prompt
+
+
+def build_report_prompt(
+    bundle: Dict[str, Any],
+    language: str = "de",
+    mode: str | None = None,
+) -> str:
+    """Build the PM-report LLM prompt.
+
+    mode:
+      "simple"   → plain-language consultant report for non-technical owners.
+      otherwise  → detailed analyst report (legacy default — unchanged).
+    """
     lang = "en" if (language or "de").lower().startswith("en") else "de"
+
+    if (mode or "").lower() == "simple":
+        return _build_simple_pm_prompt(bundle, lang)
+
     directive = _language_directive(lang)
     persp = bundle.get("perspective", {})
     ov = bundle.get("overview", {})
