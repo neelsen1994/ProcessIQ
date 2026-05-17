@@ -123,14 +123,16 @@ This histogram illustrates the distribution of total case durations — how long
   // const description = current.desc || "Keine Beschreibung verfügbar.";
 
   return (
-    <Box sx={{ position: "relative", width: "100%", height: "100%" }}>
-      {/* Main image */}
-      <img
-        src={imageSrc}
-        alt={`Process Graph ${currentIndex + 1}`}
-        style={{ width: "100%", height: "100%", objectFit: "contain", cursor: "pointer" }}
-        onClick={() => setDrawerOpen(true)}
-      />
+    <Box sx={{ position: "relative", width: "100%", flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
+      {/* Scrollable image area */}
+      <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto", overflowX: "auto", display: "flex", justifyContent: "center", alignItems: "flex-start" }}>
+        <img
+          src={imageSrc}
+          alt={`Process Graph ${currentIndex + 1}`}
+          style={{ maxWidth: "100%", height: "auto", display: "block", cursor: "pointer" }}
+          onClick={() => setDrawerOpen(true)}
+        />
+      </Box>
 
       {/* Arrows */}
       {images.length > 1 && (

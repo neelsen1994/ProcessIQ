@@ -43,7 +43,6 @@ import FilterAltIcon from "@mui/icons-material/FilterAlt";
 import MuiAppBar from './components/MuiAppBar'
 import MuiDatePicker from './components/MuiDatePicker'
 import MuiDateEnd from './components/MuiDateEnd'
-import MuiBreadcrumbs from './components/MuiBreadcrumbs'
 import GraphCarousel from "./components/GraphCarousel";
 import CaseTimeline from "./components/CaseTimeline";
 
@@ -104,8 +103,6 @@ const ProcessMiningDashboard = () => {
     outputFormat: "png",
     visType: "hnet",
     perspective: LEGACY_BOHNERT_ID,
-    projectType: "fensterbauer",
-    projectVolume: "100",
     partnerType: DEFAULT_PARTNER,
   });
   const [perspectives, setPerspectives] = useState([]);
@@ -121,7 +118,7 @@ const ProcessMiningDashboard = () => {
   const [llmInsights, setLlmInsights] = useState("");
   const [reportLoading, setReportLoading] = useState(false);
   const [reportMode, setReportMode] = useState("simple"); // "simple" | "detailed"
-  const [graphTab, setGraphTab] = useState(0); // 0: process graph, 1: ER diagram, 2: BI overview
+  const [graphTab, setGraphTab] = useState(0); // 0: process graph, 1: BI overview, 2: ER diagram
   // Bumped on each Apply Filter so the BI tab refetches even when perspective/dates haven't changed.
   const [biRefreshKey, setBiRefreshKey] = useState(0);
 
@@ -195,6 +192,10 @@ const ProcessMiningDashboard = () => {
   const splitContainerRef = useRef(null);
   const draggingRef = useRef(false);
 
+  const [horizSplitRatio, setHorizSplitRatio] = useState(0.7);
+  const horizSplitContainerRef = useRef(null);
+  const horizDraggingRef = useRef(false);
+
   const handleSplitMouseDown = useCallback((e) => {
     e.preventDefault();
     draggingRef.current = true;
@@ -202,18 +203,30 @@ const ProcessMiningDashboard = () => {
     document.body.style.userSelect = "none";
   }, []);
 
+  const handleHorizSplitMouseDown = useCallback((e) => {
+    e.preventDefault();
+    horizDraggingRef.current = true;
+    document.body.style.cursor = "ew-resize";
+    document.body.style.userSelect = "none";
+  }, []);
+
   useEffect(() => {
     const handleMove = (e) => {
-      if (!draggingRef.current || !splitContainerRef.current) return;
-      const rect = splitContainerRef.current.getBoundingClientRect();
-      const offset = e.clientY - rect.top;
-      const ratio = offset / rect.height;
-      // clamp so neither pane collapses completely
-      setSplitRatio(Math.min(0.9, Math.max(0.1, ratio)));
+      if (draggingRef.current && splitContainerRef.current) {
+        const rect = splitContainerRef.current.getBoundingClientRect();
+        const ratio = (e.clientY - rect.top) / rect.height;
+        setSplitRatio(Math.min(0.9, Math.max(0.1, ratio)));
+      }
+      if (horizDraggingRef.current && horizSplitContainerRef.current) {
+        const rect = horizSplitContainerRef.current.getBoundingClientRect();
+        const ratio = (e.clientX - rect.left) / rect.width;
+        setHorizSplitRatio(Math.min(0.9, Math.max(0.25, ratio)));
+      }
     };
     const handleUp = () => {
-      if (!draggingRef.current) return;
+      if (!draggingRef.current && !horizDraggingRef.current) return;
       draggingRef.current = false;
+      horizDraggingRef.current = false;
       document.body.style.cursor = "";
       document.body.style.userSelect = "";
     };
@@ -504,7 +517,7 @@ const ProcessMiningDashboard = () => {
     setLlmInsights("");
     setReportLoading(true);
     try {
-      const isBiTab     = graphTab === 2;
+      const isBiTab     = graphTab === 1;
       const isGottsberg = filters.partnerType === "gottsberg";
 
       // Gottsberg PM perspectives (pm_gb_*) flow through the standard /pm-report/
@@ -607,66 +620,6 @@ const ProcessMiningDashboard = () => {
         </Typography>
         <Divider sx={{ mb: 4 }} />
 
-        {(() => {
-          const visiblePerspectives = filterPerspectivesByPartner(
-            perspectives,
-            filters.partnerType
-          ).filter(isUserFacingPerspective);
-          const hasOptions = visiblePerspectives.length > 0;
-          return (
-            <TextField
-              fullWidth
-              label={t("dataSource")}
-              value={hasOptions ? filters.perspective : ""}
-              onChange={(e) => setFilters({ ...filters, perspective: e.target.value })}
-              size="small"
-              select
-              disabled={!hasOptions}
-              helperText={hasOptions ? undefined : t("noDataSourceForPartner")}
-              sx={{ mb: 2 }}
-            >
-              {visiblePerspectives.map((p) => (
-                <MenuItem key={p.perspective_id} value={p.perspective_id}>
-                  {p.label}
-                  {p.activity_table_count
-                    ? ` · ${p.activity_table_count} ${language === "en" ? "tables" : "Tabellen"}`
-                    : ""}
-                </MenuItem>
-              ))}
-            </TextField>
-          );
-        })()}
-
-        <TextField
-          fullWidth
-          label={t("projectType")}
-          value={filters.projectType}
-          onChange={(e) => setFilters({ ...filters, projectType: e.target.value })}
-          size="small"
-          select
-          sx={{ mb: 4 }}
-        >
-          <MenuItem value="elektriker">{t("electrician")}</MenuItem>
-          <MenuItem value="heizungsbauer">{t("heating")}</MenuItem>
-          <MenuItem value="fliesenleger">{t("tiler")}</MenuItem>
-          <MenuItem value="holzverarbeitung">{t("woodworking")}</MenuItem>
-          <MenuItem value="fensterbauer">{t("windowBuilder")}</MenuItem>
-        </TextField>
-
-        <TextField
-          fullWidth
-          label={t("projectVolume")}
-          value={filters.projectVolume}
-          onChange={(e) => setFilters({ ...filters, projectVolume: e.target.value })}
-          size="small"
-          select
-          sx={{ mb: 4 }}
-        >
-          <MenuItem value="100">100</MenuItem>
-          <MenuItem value="B">1000</MenuItem>
-          <MenuItem value="C">10000</MenuItem>
-        </TextField>
-        
         <TextField
           fullWidth
           label={t("softwarePartner")}
@@ -674,7 +627,7 @@ const ProcessMiningDashboard = () => {
           onChange={(e) => setFilters({ ...filters, partnerType: e.target.value })}
           size="small"
           select
-          sx={{ mb: 4 }}
+          sx={{ mb: 2 }}
         >
           <MenuItem value="All">{t("all")}</MenuItem>
           <MenuItem value="konz and schaefer">Konz & Schaefer</MenuItem>
@@ -683,11 +636,46 @@ const ProcessMiningDashboard = () => {
           <MenuItem value="gottsberg">Gottsberg</MenuItem>
         </TextField>
 
-        <Accordion disableGutters elevation={0} sx={{ mt: 1, '&:before': { display: 'none' } }}>
+        <Accordion disableGutters elevation={0} defaultExpanded sx={{ mt: 1, '&:before': { display: 'none' } }}>
           <AccordionSummary expandIcon={<ExpandMoreIcon />} sx={{ px: 0 }}>
-            <Typography variant="subtitle2">{t("advanced")}</Typography>
+            <Typography variant="subtitle2">{t("pmFilters")}</Typography>
           </AccordionSummary>
           <AccordionDetails sx={{ px: 0, pt: 1 }}>
+            <Box sx={{ display: "flex", flexDirection: "column", gap: 1, mb: 2 }}>
+              <MuiDatePicker filters={filters} setFilters={setFilters} myLabel={t("startDate")} />
+              <MuiDateEnd filters={filters} setFilters={setFilters} myLabel={t("endDate")} />
+            </Box>
+
+            {(() => {
+              const visiblePerspectives = filterPerspectivesByPartner(
+                perspectives,
+                filters.partnerType
+              ).filter(isUserFacingPerspective);
+              const hasOptions = visiblePerspectives.length > 0;
+              return (
+                <TextField
+                  fullWidth
+                  label={t("dataSource")}
+                  value={hasOptions ? filters.perspective : ""}
+                  onChange={(e) => setFilters({ ...filters, perspective: e.target.value })}
+                  size="small"
+                  select
+                  disabled={!hasOptions}
+                  helperText={hasOptions ? undefined : t("noDataSourceForPartner")}
+                  sx={{ mb: 2 }}
+                >
+                  {visiblePerspectives.map((p) => (
+                    <MenuItem key={p.perspective_id} value={p.perspective_id}>
+                      {p.label}
+                      {p.activity_table_count
+                        ? ` · ${p.activity_table_count} ${language === "en" ? "tables" : "Tabellen"}`
+                        : ""}
+                    </MenuItem>
+                  ))}
+                </TextField>
+              );
+            })()}
+
             <TextField
               fullWidth
               label={t("chartType")}
@@ -741,7 +729,7 @@ const ProcessMiningDashboard = () => {
           </AccordionDetails>
         </Accordion>
 
-        {graphTab === 2 && (
+        {graphTab === 1 && (
           <BIFilterPanel
             biSubTab={biSubTab}
             biFilters={biFilters}
@@ -787,30 +775,26 @@ const ProcessMiningDashboard = () => {
         {/* Filter Panel (Top-Right) */}
         <Paper
           sx={{
-            p: 2,            
+            px: 2,
+            py: 0.5,
             display: "flex",
-            gap: 2,
+            gap: 1.5,
+            alignItems: "center",
             justifyContent: "flex-end",
           }}
         >
-          <MuiDatePicker filters={filters} setFilters={setFilters} myLabel={t("startDate")}></MuiDatePicker>
-          <MuiDateEnd filters={filters} setFilters={setFilters} myLabel={t("endDate")}></MuiDateEnd>
-
-          <IconButton onClick={() => setSidebarRightOpen(true)}>
+          <IconButton size="small" onClick={() => setSidebarRightOpen(true)}>
             <FilterAltIcon />
           </IconButton>
-          <Button variant="contained" onClick={fetchProcessMiningData} sx={{backgroundColor: "#000000", width: "180px"}}>{loading ? <CircularProgress size={24} /> : t("applyFilter")}</Button>
-          <Button variant="outlined" onClick={fetchReport} disabled={reportLoading} sx={{ ml: 1, width: "180px" }}>{reportLoading ? <CircularProgress size={24} /> : t("createReport")}</Button>
-          
+          <Button size="small" variant="contained" onClick={fetchProcessMiningData} sx={{backgroundColor: "#000000", width: "180px"}}>{loading ? <CircularProgress size={20} /> : t("applyFilter")}</Button>
+          <Button size="small" variant="outlined" onClick={fetchReport} disabled={reportLoading} sx={{ ml: 1, width: "180px" }}>{reportLoading ? <CircularProgress size={20} /> : t("createReport")}</Button>
+
         </Paper>
       </Box>
-      <Box sx={{ p: 1, mt:  { xs: "120px", md: "140px" }}}>
-        <MuiBreadcrumbs></MuiBreadcrumbs>
-      </Box>
-      
-      <Box sx={{ flex: 1, p: 1, mt: 0, width: "95%", maxWidth: "none", mx: "auto", overflowY: "auto", borderRadius: 2, boxShadow: 3, backgroundColor: "#f1f1f1", display: "flex", flexDirection: "row"}}>
-        {/* Left Section - 2/3 width */}
-        <Box sx={{ flex: 3, display: "flex", flexDirection: "column", overflowY: "auto"}}>
+
+      <Box ref={horizSplitContainerRef} sx={{ flex: 1, p: 1, mt: { xs: "108px", md: "116px" }, width: "98%", maxWidth: "none", mx: "auto", overflowY: "auto", borderRadius: 2, boxShadow: 3, backgroundColor: "#f1f1f1", display: "flex", flexDirection: "row"}}>
+        {/* Left Section — resizable */}
+        <Box sx={{ flex: horizSplitRatio, minWidth: 0, display: "flex", flexDirection: "column", overflowY: "auto"}}>
           {/* Resizable split: Graph Visualization + KI-gestützte Erkenntnisse */}
           <Box
             ref={splitContainerRef}
@@ -825,8 +809,8 @@ const ProcessMiningDashboard = () => {
                 sx={{ minHeight: 36, flex: 1 }}
               >
                 <Tab label={t("tabProcessGraph")} sx={{ textTransform: "none", minHeight: 36 }} />
-                <Tab label={t("tabErDiagram")} sx={{ textTransform: "none", minHeight: 36 }} />
                 <Tab label={t("tabBiOverview")} sx={{ textTransform: "none", minHeight: 36 }} />
+                <Tab label={t("tabErDiagram")} sx={{ textTransform: "none", minHeight: 36 }} />
               </Tabs>
               {graphTab === 0 && (
                 <Autocomplete
@@ -895,14 +879,14 @@ const ProcessMiningDashboard = () => {
                   )}
                 </Box>
               )}
-              {graphTab === 1 && (
+              {graphTab === 2 && (
                 <Box sx={{ flex: 1, minHeight: 0, p: 1 }}>
                   <Suspense fallback={<Box sx={{ display: "flex", justifyContent: "center", p: 2 }}><CircularProgress size={24} /></Box>}>
                     <ERDiagramTab />
                   </Suspense>
                 </Box>
               )}
-              {graphTab === 2 && (
+              {graphTab === 1 && (
                 <Box sx={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
                   <Suspense fallback={<Box sx={{ display: "flex", justifyContent: "center", p: 2 }}><CircularProgress size={24} /></Box>}>
                     <BIDashboardTab
@@ -1027,11 +1011,29 @@ const ProcessMiningDashboard = () => {
           </Box>
         </Box>
 
-        {/* Right Section - 1/3 width (Chatbot) */}
+        {/* Draggable vertical divider */}
+        <Box
+          onMouseDown={handleHorizSplitMouseDown}
+          sx={{
+            width: "8px",
+            cursor: "ew-resize",
+            backgroundColor: "transparent",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            flex: "0 0 auto",
+            mx: 0.5,
+            "&:hover > div, &:active > div": { backgroundColor: "primary.main" },
+          }}
+        >
+          <Box sx={{ width: "4px", height: "60px", borderRadius: 2, backgroundColor: "grey.400" }} />
+        </Box>
+
+        {/* Right Section — resizable (Chatbot) */}
         <Box
           sx={{
-            flex: 1,
-            ml: 1,
+            flex: 1 - horizSplitRatio,
+            minWidth: 0,
             display: "flex",
             flexDirection: "column",
           }}
