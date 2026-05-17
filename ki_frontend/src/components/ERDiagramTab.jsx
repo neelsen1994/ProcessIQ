@@ -27,7 +27,7 @@ import CloseIcon from "@mui/icons-material/Close";
 import { useLanguage } from "../i18n/LanguageContext";
 import { API_BASE_URL as API_BASE } from "../api";
 
-const ERDiagramTab = () => {
+const ERDiagramTab = ({ partnerType }) => {
   const { t } = useLanguage();
   const iframeRef = useRef(null);
   const [filter, setFilter] = useState("declared_fk");
@@ -42,29 +42,43 @@ const ERDiagramTab = () => {
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(25);
 
-  const iframeSrc = `${API_BASE}/er-diagram/?filter=${filter}&embed_rows=0`;
+  // Only partners with a non-Postgres source DB need a partner override on
+  // the backend; everyone else uses the default PG connection.
+  const partnerParam = partnerType === "gottsberg" ? "gottsberg" : null;
+  const partnerQS = partnerParam ? `&partner=${partnerParam}` : "";
 
-  const loadRows = useCallback(async (schema, table, limit) => {
-    setRowsLoading(true);
-    setRowsError(null);
-    setRowsData(null);
-    try {
-      const url = `${API_BASE}/er-diagram/rows?schema=${encodeURIComponent(
-        schema
-      )}&table=${encodeURIComponent(table)}&limit=${limit}`;
-      const resp = await fetch(url);
-      if (!resp.ok) {
-        const txt = await resp.text().catch(() => resp.statusText);
-        throw new Error(`${resp.status} ${txt}`);
+  const iframeSrc = `${API_BASE}/er-diagram/?filter=${filter}&embed_rows=0${partnerQS}`;
+
+  // Reload the iframe when the partner changes so the cached PG diagram
+  // doesn't linger while the user is now looking at Gottsberg (or vice versa).
+  useEffect(() => {
+    setIframeKey((k) => k + 1);
+  }, [partnerParam]);
+
+  const loadRows = useCallback(
+    async (schema, table, limit) => {
+      setRowsLoading(true);
+      setRowsError(null);
+      setRowsData(null);
+      try {
+        const url = `${API_BASE}/er-diagram/rows?schema=${encodeURIComponent(
+          schema
+        )}&table=${encodeURIComponent(table)}&limit=${limit}${partnerQS}`;
+        const resp = await fetch(url);
+        if (!resp.ok) {
+          const txt = await resp.text().catch(() => resp.statusText);
+          throw new Error(`${resp.status} ${txt}`);
+        }
+        const data = await resp.json();
+        setRowsData({ columns: data.columns || [], rows: data.rows || [] });
+      } catch (err) {
+        setRowsError(err.message || String(err));
+      } finally {
+        setRowsLoading(false);
       }
-      const data = await resp.json();
-      setRowsData({ columns: data.columns || [], rows: data.rows || [] });
-    } catch (err) {
-      setRowsError(err.message || String(err));
-    } finally {
-      setRowsLoading(false);
-    }
-  }, []);
+    },
+    [partnerQS]
+  );
 
   useEffect(() => {
     const handler = (event) => {
@@ -80,7 +94,7 @@ const ERDiagramTab = () => {
   }, [loadRows, rowLimit]);
 
   const handleDownload = () => {
-    const url = `${API_BASE}/er-diagram/?filter=${filter}&embed_rows=1&rows=${rowLimit}`;
+    const url = `${API_BASE}/er-diagram/?filter=${filter}&embed_rows=1&rows=${rowLimit}${partnerQS}`;
     window.open(url, "_blank");
   };
 

@@ -413,41 +413,15 @@ FILTER_SPECS: Dict[str, Dict[str, Any]] = {
 }
 
 
-def build_er_html(
-    conn,
+def _render_er_html(
+    tables: List[Dict[str, Any]],
+    relationships: Dict[str, Any],
     *,
-    filter_name: str = "all",
-    embed_rows: bool = False,
-    rows_per_table: int = 100,
-    skip_empty_tables: bool = True,
+    filter_name: str,
+    allowed_types: set,
+    embedded: Optional[Dict[str, Any]] = None,
 ) -> str:
-    """
-    Build a self-contained HTML string for the ER diagram.
-
-    Args:
-        conn: live psycopg2/pg8000 connection.
-        filter_name: one of FILTER_SPECS keys — drives inference mode and
-            which edge types are included in the rendered graph.
-        embed_rows: if True, embed top-N rows per table in the HTML.
-        rows_per_table: number of rows to embed per table when embed_rows=True.
-        skip_empty_tables: passed to introspect_schema.
-
-    Returns:
-        HTML string.
-    """
-    spec = FILTER_SPECS.get(filter_name)
-    if spec is None:
-        raise ValueError(
-            f"filter_name must be one of {list(FILTER_SPECS)}, got {filter_name!r}"
-        )
-    mode = spec["mode"]
-    allowed_types = spec["types"]
-
-    tables = introspect_schema(conn, skip_empty_tables=skip_empty_tables)
-    relationships = infer_relationships(
-        tables, mode=mode, conn=conn if mode == "validated" else None
-    )
-
+    """Compose the final HTML from already-loaded tables + relationships."""
     all_edges = relationships.get("edges") or []
     filtered_edges = [e for e in all_edges if e["type"] in allowed_types]
     relationships = {**relationships, "edges": filtered_edges}
@@ -455,11 +429,9 @@ def build_er_html(
     net, edge_type_map = _build_network(tables, relationships)
     html = net.generate_html(notebook=False)
 
-    embedded: Dict[str, Any] = {}
-    if embed_rows:
-        embedded = _sample_all_tables(conn, tables, rows_per_table)
-
-    embedded_json = json.dumps(embedded, default=_json_default) if embedded else "null"
+    embedded_json = (
+        json.dumps(embedded, default=_json_default) if embedded else "null"
+    )
     edge_map_json = json.dumps(edge_type_map)
     active_types_json = json.dumps(sorted(allowed_types))
     script = (
@@ -477,3 +449,66 @@ def build_er_html(
         html += extras
 
     return html
+
+
+def build_er_html(
+    conn,
+    *,
+    filter_name: str = "all",
+    embed_rows: bool = False,
+    rows_per_table: int = 100,
+    skip_empty_tables: bool = True,
+) -> str:
+    """
+    Build a self-contained HTML string for the ER diagram (live PG connection).
+    """
+    spec = FILTER_SPECS.get(filter_name)
+    if spec is None:
+        raise ValueError(
+            f"filter_name must be one of {list(FILTER_SPECS)}, got {filter_name!r}"
+        )
+    mode = spec["mode"]
+    allowed_types = spec["types"]
+
+    tables = introspect_schema(conn, skip_empty_tables=skip_empty_tables)
+    relationships = infer_relationships(
+        tables, mode=mode, conn=conn if mode == "validated" else None
+    )
+
+    embedded: Optional[Dict[str, Any]] = None
+    if embed_rows:
+        embedded = _sample_all_tables(conn, tables, rows_per_table)
+
+    return _render_er_html(
+        tables,
+        relationships,
+        filter_name=filter_name,
+        allowed_types=allowed_types,
+        embedded=embedded,
+    )
+
+
+def build_er_html_from_artifacts(
+    tables: List[Dict[str, Any]],
+    relationships: Dict[str, Any],
+    *,
+    filter_name: str = "all",
+    embedded: Optional[Dict[str, Any]] = None,
+) -> str:
+    """
+    Build the ER diagram from pre-loaded artifacts (introspect.json /
+    relationships.json) — used for partners whose schema is not introspected
+    live (e.g. Gottsberg, where the source DB is Firebird).
+    """
+    spec = FILTER_SPECS.get(filter_name)
+    if spec is None:
+        raise ValueError(
+            f"filter_name must be one of {list(FILTER_SPECS)}, got {filter_name!r}"
+        )
+    return _render_er_html(
+        tables,
+        relationships,
+        filter_name=filter_name,
+        allowed_types=spec["types"],
+        embedded=embedded,
+    )

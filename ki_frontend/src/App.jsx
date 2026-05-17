@@ -882,7 +882,7 @@ const ProcessMiningDashboard = () => {
               {graphTab === 2 && (
                 <Box sx={{ flex: 1, minHeight: 0, p: 1 }}>
                   <Suspense fallback={<Box sx={{ display: "flex", justifyContent: "center", p: 2 }}><CircularProgress size={24} /></Box>}>
-                    <ERDiagramTab />
+                    <ERDiagramTab partnerType={filters.partnerType} />
                   </Suspense>
                 </Box>
               )}
