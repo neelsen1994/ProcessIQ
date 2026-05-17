@@ -414,3 +414,38 @@ def introspect_schema_firebird(
         "Firebird introspection complete: %d tables returned", len(result)
     )
     return result
+
+
+# ─── Row sampling for the ER diagram dialog ───────────────────────────────────
+
+def fetch_table_rows_firebird(
+    conn: Any,
+    table: str,
+    limit: int = 100,
+) -> Dict[str, Any]:
+    """
+    Fetch up to `limit` rows from a Firebird table via docker exec isql.
+
+    Returns {"columns": [...], "rows": [{col: val, ...}, ...]}, matching the
+    shape of er_diagram.fetch_table_rows() so the JSON contract stays the same.
+    """
+    fb = {
+        "container": conn.container,
+        "host":      conn.host,
+        "port":      conn.port,
+        "db_path":   conn.db_path,
+        "user":      conn.user,
+        "password":  conn.password,
+    }
+    safe_table = table.replace('"', '')
+    n = max(1, min(int(limit), 500))
+    sql = f'SELECT FIRST {n} * FROM "{safe_table}"'
+    output = _run_isql(sql, **fb)
+    col_names, rows = _parse_isql_output(output)
+    return {
+        "columns": col_names,
+        "rows": [
+            {c: v for c, v in zip(col_names, r)}
+            for r in rows
+        ],
+    }
