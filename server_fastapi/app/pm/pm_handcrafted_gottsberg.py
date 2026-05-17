@@ -602,7 +602,7 @@ def _build_delivery_billing(conn: FirebirdConnection) -> pd.DataFrame:
 # ── Registry ──────────────────────────────────────────────────────────────────
 
 _REGISTRY: Dict[str, Dict[str, Any]] = {
-    "pm_order_lifecycle": {
+    "pm_gb_order_lifecycle": {
         "label":                "Order State Machine",
         "builder":              _build_order_lifecycle,
         "process_type":         "Operations",
@@ -618,7 +618,7 @@ _REGISTRY: Dict[str, Dict[str, Any]] = {
         "anchor_table":         "firebird.ORDERS",
         "activity_table_count": 3,
     },
-    "pm_ar_invoice": {
+    "pm_gb_ar_invoice": {
         "label":                "AR Invoice Lifecycle (with Dunning)",
         "builder":              _build_ar_invoice,
         "process_type":         "Financial",
@@ -633,7 +633,7 @@ _REGISTRY: Dict[str, Dict[str, Any]] = {
         "anchor_table":         "firebird.CUSTOMERINVOICE",
         "activity_table_count": 3,
     },
-    "pm_ap_invoice": {
+    "pm_gb_ap_invoice": {
         "label":                "AP Invoice Lifecycle (with Skonto)",
         "builder":              _build_ap_invoice,
         "process_type":         "Financial",
@@ -646,7 +646,7 @@ _REGISTRY: Dict[str, Dict[str, Any]] = {
         "anchor_table":         "firebird.SUPPLIERINVOICE",
         "activity_table_count": 2,
     },
-    "pm_procurement_chain": {
+    "pm_gb_procurement": {
         "label":                "Procurement Chain (PO → GR → Pay)",
         "builder":              _build_procurement_chain,
         "process_type":         "Supply Chain",
@@ -660,7 +660,7 @@ _REGISTRY: Dict[str, Dict[str, Any]] = {
         "anchor_table":         "firebird.ORDERINGS",
         "activity_table_count": 4,
     },
-    "pm_workforce_bde": {
+    "pm_gb_workforce": {
         "label":                "Workforce — Daily Time Tracking",
         "builder":              _build_workforce_bde,
         "process_type":         "HR / Operations",
@@ -674,7 +674,7 @@ _REGISTRY: Dict[str, Dict[str, Any]] = {
         "anchor_table":         "firebird.TIMERECORDS",
         "activity_table_count": 2,
     },
-    "pm_field_craftsman": {
+    "pm_gb_field_craftsman": {
         "label":                "Mobile Field Activity (CraftNote)",
         "builder":              _build_field_craftsman,
         "process_type":         "Operations / Field",
@@ -688,7 +688,7 @@ _REGISTRY: Dict[str, Dict[str, Any]] = {
         "anchor_table":         "firebird.CRAFTNOTELOG",
         "activity_table_count": 3,
     },
-    "pm_delivery_billing": {
+    "pm_gb_delivery_billing": {
         "label":                "Delivery → Invoice → Payment (per Order)",
         "builder":              _build_delivery_billing,
         "process_type":         "Sales / Financial",
@@ -725,11 +725,11 @@ def build_event_log(perspective_id: str) -> pd.DataFrame:
             f"No handcrafted Gottsberg builder for perspective '{perspective_id}'"
         )
     builder: Callable = entry["builder"]
-    conn = get_connection()
+    conn = get_connection(engine="firebird")
     if not isinstance(conn, FirebirdConnection):
         raise RuntimeError(
-            "pm_handcrafted_gottsberg requires a Firebird connection "
-            f"(got {type(conn).__name__}). Set DB_ENGINE=firebird in your env."
+            "Expected a FirebirdConnection for Gottsberg perspectives "
+            f"(got {type(conn).__name__})."
         )
     try:
         df = builder(conn)
@@ -749,12 +749,13 @@ def build_event_log(perspective_id: str) -> pd.DataFrame:
     return df
 
 
-def as_perspective_json() -> List[Dict[str, Any]]:
+def as_perspective_json(partner: str = "gottsberg") -> List[Dict[str, Any]]:
     out = []
     for pid, cfg in _REGISTRY.items():
         out.append({
             "perspective_id":         pid,
             "label":                  cfg["label"],
+            "software_partner":       partner,
             "case_id_column":         cfg["case_id_column"],
             "anchor_table":           cfg["anchor_table"],
             "coverage":               cfg["activity_table_count"],

@@ -7,7 +7,9 @@ WORKDIR /app
 # Copy the application code to the container
 COPY . /app
 
-# Install system dependencies for Graphviz
+# Install system dependencies for Graphviz + the docker CLI (the Gottsberg
+# PM perspectives shell out to `docker exec firebird_db isql` via the
+# mounted /var/run/docker.sock).
 RUN apt-get update && apt-get install -y \
     sqlite3 \
     libsqlite3-dev \
@@ -15,6 +17,7 @@ RUN apt-get update && apt-get install -y \
     graphviz \
     libgraphviz-dev \
     build-essential \
+    docker.io \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 

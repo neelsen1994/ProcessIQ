@@ -19,9 +19,32 @@ logger = logging.getLogger(__name__)
 
 
 def _find_perspective(perspective_id: str) -> Optional[Dict[str, Any]]:
+    """Locate the perspective metadata across every partner artifact and the
+    code-defined handcrafted registries. The legacy flat-artifact lookup
+    misses Gottsberg's handcrafted perspectives because they live in
+    ``pm_handcrafted_gottsberg`` rather than any on-disk perspectives.json.
+    """
+    # Partner-scoped artifacts (K&S, Bohnert, Gottsberg auto-detected, …).
+    seen_slugs: set = set()
+    for _run, slug, _path in _artifacts._iter_run_dirs(partner=None):
+        if slug is None or slug in seen_slugs:
+            continue
+        seen_slugs.add(slug)
+        for p in (_artifacts.latest_artifact("perspectives.json", partner=slug) or []):
+            if p.get("perspective_id") == perspective_id:
+                return p
+    # Legacy flat layout.
     for p in (_artifacts.latest_artifact("perspectives.json") or []):
         if p.get("perspective_id") == perspective_id:
             return p
+    # Code-defined Gottsberg handcrafted registry (no artifact file backs them).
+    try:
+        from app.pm import pm_handcrafted_gottsberg as _gb
+        for p in _gb.as_perspective_json(partner="gottsberg"):
+            if p.get("perspective_id") == perspective_id:
+                return p
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Gottsberg handcrafted lookup failed: %s", exc)
     return None
 
 

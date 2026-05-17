@@ -52,6 +52,9 @@ def list_perspectives_summary() -> List[Dict[str, Any]]:
     Iterates over every partner folder in the artifacts dir and returns the
     union of their latest ``perspectives.json`` entries, tagged with the
     partner the artifact lives under.
+
+    Handcrafted Gottsberg perspectives live in ``pm_handcrafted_gottsberg``
+    rather than an artifact file, so we merge them in explicitly here.
     """
     out: List[Dict[str, Any]] = []
     seen_ids: set = set()
@@ -85,6 +88,20 @@ def list_perspectives_summary() -> List[Dict[str, Any]]:
                 continue
             seen_ids.add(pid)
             out.append(_summarize(p, flat_partner))
+
+    # Merge in the code-defined Gottsberg handcrafted perspectives. Their
+    # artifact file (auto-detected, 184 noisy fk_* entries) doesn't contain
+    # them, so the registry is the only source of truth.
+    try:
+        from app.pm import pm_handcrafted_gottsberg as _gb
+        for p in _gb.as_perspective_json(partner="gottsberg"):
+            pid = p.get("perspective_id")
+            if pid in seen_ids:
+                continue
+            seen_ids.add(pid)
+            out.append(_summarize(p, "gottsberg"))
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Skipping Gottsberg handcrafted merge: %s", exc)
 
     return out
 
