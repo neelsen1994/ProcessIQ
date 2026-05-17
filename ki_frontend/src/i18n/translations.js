@@ -18,15 +18,13 @@ export const translations = {
     startActivity: "Erster Schritt",
     endActivity: "Letzter Schritt",
     all: "Alle",
-    dataSource: "Datenquelle",
+    dataSource: "Prozessperspektive / Typ",
     chartType: "Diagrammtyp",
-    projectType: "Projekttyp",
-    projectVolume: "Projektvolumen",
-    softwarePartner: "Softwarepartner",
+    softwarePartner: "Handwerksbetrieb",
     noDataSourceForPartner: "Für diesen Partner ist noch keine Datenquelle angebunden.",
-    advanced: "Erweitert",
-    applyFilter: "Filter anwenden",
-    createReport: "Bericht erstellen",
+    pmFilters: "PM-Filter",
+    applyFilter: "Aktualisieren",
+    createReport: "KI-Einblicke",
 
     // Cards
     totalCases: "Aufträge",
@@ -86,7 +84,7 @@ export const translations = {
     // ER diagram
     tabProcessGraph: "Arbeitsablauf",
     tabErDiagram: "ER-Diagramm",
-    tabBiOverview: "BI-Übersicht",
+    tabBiOverview: "Self-Service BI",
 
     // BI overview tab
     noBiData: "Noch keine BI-Daten. Bitte zuerst einen Bericht erstellen.",
@@ -220,15 +218,13 @@ export const translations = {
     startActivity: "First step",
     endActivity: "Last step",
     all: "All",
-    dataSource: "Data source",
+    dataSource: "Process Perspective / Type",
     chartType: "Chart type",
-    projectType: "Project type",
-    projectVolume: "Project volume",
-    softwarePartner: "Software partner",
+    softwarePartner: "Craftsmen Company",
     noDataSourceForPartner: "No data source is connected for this partner yet.",
-    advanced: "Advanced",
-    applyFilter: "Apply filter",
-    createReport: "Create report",
+    pmFilters: "PM Filters",
+    applyFilter: "Refresh",
+    createReport: "AI Insights",
 
     totalCases: "Jobs",
     avgDuration: "Avg. job time",
@@ -279,7 +275,7 @@ export const translations = {
 
     tabProcessGraph: "Workflow",
     tabErDiagram: "ER diagram",
-    tabBiOverview: "BI overview",
+    tabBiOverview: "Self Service BI",
 
     // BI overview tab
     noBiData: "No BI data yet. Generate a report first.",
