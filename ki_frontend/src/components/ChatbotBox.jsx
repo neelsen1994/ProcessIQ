@@ -262,6 +262,7 @@ const ChatbotBox = ({ filters } = {}) => {
           question,
           language,
           perspective_id: filters?.perspective || null,
+          partner_type: filters?.partnerType || null,
           start_date: filters?.startDate || null,
           end_date: filters?.endDate || null,
         }),

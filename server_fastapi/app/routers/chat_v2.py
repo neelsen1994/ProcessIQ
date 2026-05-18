@@ -47,14 +47,16 @@ OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "gpt-oss:120b")
 OLLAMA_HOST  = os.getenv("OLLAMA_HOST", "")
 
 # Performance tuning passed with every Ollama request.
-# - num_ctx 8192: enough headroom for schema + BI snapshot + PM reference
-#   without paying for an excessively long context window.
+# - num_ctx 16384: full PG schema (60 tables × 20 cols) + BI snapshot + PM
+#   reference + system prompt can hit ~9k tokens; 8192 caused mid-prompt
+#   truncation which made the model hallucinate non-existent tables. 16384
+#   gives comfortable headroom on the H100 (model+kv stays well under VRAM).
 # - num_predict 1024: caps runaway responses; chat answers are usually shorter.
 # - temperature 0: deterministic, matches the TEMPERATURE=0 env hint in compose.
 # - keep_alive 30m: keeps the model resident in VRAM between requests so the
 #   first call after idle doesn't pay the reload cost.
 _OLLAMA_OPTIONS: Dict[str, Any] = {
-    "num_ctx":     8192,
+    "num_ctx":     16384,
     "num_predict": 1024,
     "temperature": 0,
 }
@@ -72,6 +74,13 @@ class ChatV2Request(BaseModel):
     # questions (top activities, waiting times, case duration, variants,
     # rework) are answered without a SQL roundtrip.
     perspective_id: Optional[str] = None
+    # Software partner from the Overview filter. Scopes artifact lookups to
+    # the partner's introspect.json so the model sees the schema of the DB
+    # that execute_sql_safe will actually hit. Without this the chatbot would
+    # pick whichever partner had the most recent introspect run, leading to
+    # cross-partner schema bleed (e.g. K&S session getting Ahrenfeld's
+    # Firebird tables).
+    partner_type: Optional[str] = None
     start_date: Optional[str] = None
     end_date: Optional[str] = None
 
@@ -208,6 +217,13 @@ def _pm_perspective_context(perspective_id: str) -> str:
         "Click 'Bericht erstellen' (Generate Report) on the Overview tab to",
         "compute case counts, activity frequencies, waiting times, and variants.",
         "Until then, SQL-based live queries are available for data questions.",
+        "",
+        "SNAPSHOT SCOPE — IMPORTANT: This metadata snapshot is informational "
+        "only. It does NOT contain any actual data values. For ANY question "
+        "that needs a number, list, name, count, total, or specific row — "
+        "including general BI questions about customers, projects, invoices, "
+        "suppliers, employees, materials — you MUST query the live database "
+        "with SQL. Do NOT reply NO_SQL just because a perspective is selected.",
     ]
     return "\n".join(lines)
 
@@ -254,39 +270,47 @@ def _with_language(system_prompt: str, lang: str) -> str:
 # ─── System prompts ───────────────────────────────────────────────────────────
 
 _TOOL_SYSTEM_PROMPT = """
-You are an expert assistant for Process Mining and Business Intelligence (BI).
+You are an expert assistant for Business Intelligence (BI) and Process Mining.
 You are connected to a PostgreSQL database described in the context below.
 
-Source-of-truth rules:
-- The context below MAY contain a "## Current perspective snapshot" section with
-  pre-computed process-mining metrics for the user's currently selected perspective.
-- For questions about ANY of the following, answer DIRECTLY from that snapshot
-  without calling any tool — the snapshot is authoritative for these:
-    * which activities are most/least frequent, repeated, or rare
-    * which activities have the longest / shortest waiting times
-    * case duration metrics (avg, median, p95, min, max)
-    * number of cases, events, distinct activities, distinct variants
-    * top process variants and rework rate
-    * which BI tables are largest / which measures dominate
-- Use the execute_sql_safe tool ONLY when:
-    * the snapshot is missing, OR
-    * the user asks for raw BI on the live DB (revenue, customers, joins,
-      column-level aggregations not in the snapshot), OR
-    * the user explicitly asks for live data, a specific date range, or a
-      specific case/row that the snapshot can't answer.
-- When you answer from the snapshot, mention it is the snapshot value
-  (e.g. "as of <generated_at>") so the user knows it isn't a live query.
-- NEVER invent or guess numbers. If neither the snapshot nor SQL can answer,
-  say so plainly.
+DECISION ORDER (apply in this exact order):
 
-Other rules:
-- For conceptual or general questions (what is X, explain Y):
-  answer directly without calling any tool.
-- For questions about the **process graph itself** — dependency threshold,
-  arc weights, what a node count means, why an activity appears/disappears,
-  what loops mean, how the Heuristics Miner filters noise — answer directly
-  from the "## Process Mining — Heuristics Miner Reference" section in the
-  context. Never run SQL for structural graph questions.
+STEP 1 — Is the question asking for ANY data value (number, list, name,
+count, total, ranking, row, join, time range)? Examples that MUST go through
+execute_sql_safe:
+  • "How many projects do we have?"          → SELECT COUNT(*) FROM …
+  • "Top 10 customers by invoiced amount"    → SELECT … ORDER BY … LIMIT 10
+  • "Total revenue in 2024"                  → SELECT SUM(…) WHERE year=2024
+  • "List active suppliers"                  → SELECT … FROM suppliers …
+  • "Show last 5 invoices"                   → SELECT … ORDER BY date DESC LIMIT 5
+  • "How many rows in t_akte?"               → SELECT COUNT(*) FROM t_akte
+If STEP 1 matches → CALL execute_sql_safe. Do NOT answer from memory. Do NOT
+answer from the snapshot. Do NOT refuse. The user can ask about ANY topic in
+the database (customers, invoices, projects, suppliers, employees, materials,
+schemas, tables, columns) — not only the currently selected perspective.
+
+STEP 2 — Is the question a *conceptual* one ("what is X", "explain Y", "what
+does table t_akte contain", "what does column foo mean")? Answer directly
+from the schema/description text in the context. No tool call needed.
+
+STEP 3 — Is the question *explicitly* about one of these PM-graph metrics
+ALREADY present in the "## Current perspective snapshot" section?
+  • case duration statistics (min/median/avg/p95/max)
+  • activity frequencies in the event log (most/least frequent activities)
+  • activity waiting-time statistics
+  • top process variants or rework rate
+  • dependency threshold / arc weights / node counts / loops / Heuristics Miner config
+If yes → answer from the snapshot and cite its generated_at timestamp.
+
+STEP 4 — None of the above (greeting, chit-chat, off-topic): answer briefly
+in prose.
+
+CRITICAL: NEVER answer a STEP 1 question from the snapshot. The snapshot is
+limited to the narrow PM metrics listed in STEP 3 — it does NOT contain BI
+data, schema info, customer/project/invoice values, or any specific rows.
+When unsure between STEP 1 and STEP 3, choose STEP 1 (run SQL).
+
+NEVER invent or guess numbers.
 
 After receiving tool results, format your answer clearly:
 1. State the key finding in one or two sentences.
@@ -319,16 +343,22 @@ Rules:
 - Output ONLY a SQL code block: ```sql\nSELECT ...\n```
 - For large tables use LIMIT 100 unless an exact count or total is requested.
 - COUNT / SUM / AVG queries do not need LIMIT.
-- If the question cannot be answered with SQL (conceptual/greeting), reply exactly: NO_SQL
-- If the context contains a "## Current perspective snapshot" section AND the
-  user's question is about activity frequencies, waiting times, case durations,
-  variants, or rework — reply exactly: NO_SQL (the snapshot is the source of
-  truth for those; the format step will answer from it).
+- Default to writing SQL. Any question that needs a number, list, name, total,
+  ranking, or join MUST be answered with SQL. Examples that must produce SQL:
+    * "How many projects do we have?"          → SELECT COUNT(*) …
+    * "Top 10 customers by invoiced amount"    → SELECT … ORDER BY … LIMIT 10
+    * "Total revenue in 2024"                  → SELECT SUM(…) WHERE …
+    * "List active suppliers"                  → SELECT … FROM suppliers
+    * "Show rows in t_akte"                    → SELECT * FROM t_akte LIMIT 100
+- Reply exactly NO_SQL ONLY for:
+    * greetings / chit-chat (e.g. "hi", "thanks")
+    * pure conceptual / definitional questions ("what is X", "what does
+      table foo contain", "explain Y") that need no DB data
 - Do NOT add any prose. Only the SQL block or NO_SQL.
 """.strip()
 
 _FORMAT_SYSTEM_PROMPT = """
-You are an expert assistant for Process Mining and Business Intelligence.
+You are an expert assistant for Business Intelligence and Process Mining.
 Format the result into a clear, human-readable response.
 
 Rules:
@@ -337,10 +367,17 @@ Rules:
 3. For lists — use bullet points.
 4. For SQL errors — explain the issue and suggest a fix.
 5. If the user prompt contains a "## Current perspective snapshot" section
-   instead of SQL results, answer DIRECTLY from that snapshot for any
-   process-mining question (top activities, waiting times, case durations,
-   variants, rework, BI table sizes). Cite the snapshot's generated_at timestamp
-   so the user knows the value is from the last bundle build, not a live query.
+   instead of SQL results AND the user's question is *explicitly* about a
+   PM-graph metric (case duration, activity frequencies in the event log,
+   activity waiting times, top variants, rework rate), answer from that
+   snapshot and cite the generated_at timestamp.
+6. If the user prompt contains schema/description context only (no SQL results
+   and no relevant snapshot value), the question is conceptual: explain
+   directly from the schema/descriptions in clear prose. Examples:
+   "What does table t_akte contain?", "What is X?".
+7. NEVER refuse a BI or counting question just because a perspective snapshot
+   is present — the snapshot only answers the narrow PM-graph metrics listed
+   in rule 5.
 
 Always end with a JSON block:
 ```json
@@ -401,11 +438,29 @@ async def _log_ollama_ps(client: AsyncClient) -> None:
 
 # ─── Context builders ─────────────────────────────────────────────────────────
 
-def _load_sql_context() -> str:
-    """Compact schema from introspect.json for SQL generation."""
-    introspect = latest_artifact("introspect.json")
+def _partner_for_perspective(perspective_id: Optional[str]) -> Optional[str]:
+    """Best-effort partner inference from a perspective_id, used when the
+    frontend doesn't send partner_type explicitly. `pm_gb_*` → Ahrenfeld,
+    `legacy_Falkner` → Falkner, anything else with a `pm_` prefix → K&S."""
+    if not perspective_id:
+        return None
+    if perspective_id.startswith("pm_gb_"):
+        return "Ahrenfeld"
+    if perspective_id == "legacy_Falkner":
+        return "Falkner"
+    if perspective_id.startswith("pm_"):
+        return "Reiter & Vogt Bau"
+    return None
+
+
+def _load_sql_context(partner: Optional[str] = None) -> str:
+    """Compact schema from introspect.json for SQL generation. ``partner``
+    scopes the lookup so a K&S session never sees Ahrenfeld's Firebird schema
+    (or vice versa). When omitted, falls back to the most recent introspect
+    across all partners."""
+    introspect = latest_artifact("introspect.json", partner=partner)
     if not introspect:
-        return _load_description_context()
+        return _load_description_context(partner=partner)
 
     lines = ["## PostgreSQL Schema"]
     for t in introspect[:60]:
@@ -433,11 +488,11 @@ def _load_sql_context() -> str:
     return "\n".join(lines)
 
 
-def _load_description_context() -> str:
-    """Fallback: description-based context."""
+def _load_description_context(partner: Optional[str] = None) -> str:
+    """Fallback: description-based context, partner-scoped when possible."""
     parts = []
 
-    descriptions = latest_artifact("descriptions.json")
+    descriptions = latest_artifact("descriptions.json", partner=partner)
     if descriptions:
         desc_text = "\n".join(
             f"- {d.get('_table', '?')}: {d.get('table_purpose', '')}"
@@ -446,7 +501,7 @@ def _load_description_context() -> str:
         )
         parts.append(f"## Database Tables\n{desc_text}")
 
-    relationships = latest_artifact("relationships.json")
+    relationships = latest_artifact("relationships.json", partner=partner)
     if relationships:
         edges = relationships.get("edges", [])[:10]
         rel_text = "\n".join(
@@ -455,7 +510,7 @@ def _load_description_context() -> str:
         )
         parts.append(f"## Key Relationships\n{rel_text}")
 
-    bi = latest_artifact("bi_metadata.json")
+    bi = latest_artifact("bi_metadata.json", partner=partner)
     if bi:
         measures = [m["column"] for m in bi.get("measures", [])[:10]]
         dims     = [d["column"] for d in bi.get("dimensions", [])[:10]]
@@ -618,6 +673,17 @@ def _load_bi_context(
                 else:
                     lines.append(f"  - {table} ({rc} rows)")
 
+    lines.append("")
+    lines.append(
+        "SNAPSHOT SCOPE — IMPORTANT: This snapshot ONLY covers process-mining "
+        "metrics for the selected perspective (case duration, activity event "
+        "counts, activity waiting times, top variants, rework rate). It does "
+        "NOT contain general BI data such as customer revenue, project counts, "
+        "invoice totals, supplier lists, employee counts, material costs, "
+        "schema definitions, or any specific row data. For ANY question "
+        "outside the narrow list above, you MUST query the live database with "
+        "SQL — do NOT answer from this snapshot, and do NOT reply NO_SQL."
+    )
     return "\n".join(lines)
 
 
@@ -748,7 +814,16 @@ async def chat_v2(req: ChatV2Request):
         await _log_gpu_info()
         await _log_ollama_ps(client)
 
-        sql_context = _load_sql_context()
+        # Resolve the active partner so artifact lookups are scoped correctly.
+        # Prefer the explicit field from the frontend; fall back to deriving
+        # it from the perspective_id.
+        active_partner = req.partner_type or _partner_for_perspective(req.perspective_id)
+        logger.info(
+            "Chat context | partner={!r} | perspective={!r}",
+            active_partner, req.perspective_id,
+        )
+
+        sql_context = _load_sql_context(partner=active_partner)
         bi_context = _load_bi_context(req.perspective_id, req.start_date, req.end_date)
         if bi_context:
             logger.info(
@@ -875,11 +950,16 @@ async def chat_v2(req: ChatV2Request):
 
             # Stage 1: SQL generation (non-streaming)
             try:
+                # SQL writer sees ONLY the schema — the BI/PM snapshot is
+                # deliberately omitted here. Including it caused the model to
+                # over-trigger NO_SQL for general BI questions whenever a
+                # perspective was selected. The snapshot belongs in the
+                # tool-calling path and the format step, not in SQL writing.
                 sql_response = await client.chat(
                     model=model,
                     messages=[
                         {"role": "system", "content": _SQL_SYSTEM_PROMPT},
-                        {"role": "user",   "content": f"{prompt_context}\n\n---\n\nUser question ({'English' if lang == 'en' else 'German'}): {req.question}"},
+                        {"role": "user",   "content": f"{sql_context}\n\n---\n\nUser question ({'English' if lang == 'en' else 'German'}): {req.question}"},
                     ],
                     stream=False,
                     options=_OLLAMA_OPTIONS,
@@ -928,7 +1008,7 @@ async def chat_v2(req: ChatV2Request):
                 # the snapshot can answer (so the SQL stage replied NO_SQL on
                 # purpose). Pass the snapshot context if we have one,
                 # otherwise fall back to descriptions.
-                conceptual_ctx = bi_context if bi_context else _load_description_context()
+                conceptual_ctx = bi_context if bi_context else _load_description_context(partner=active_partner)
                 format_user = f"{conceptual_ctx}\n\n---\n\nUser question: {req.question}"
 
             try:
