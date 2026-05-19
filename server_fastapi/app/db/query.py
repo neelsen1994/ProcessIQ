@@ -1,5 +1,9 @@
 """
-Safe read-only SQL execution against the connected PostgreSQL database.
+Safe read-only SQL execution.  Two implementations:
+  - execute_sql_safe           → PostgreSQL (psycopg2 / pg8000)
+  - execute_sql_safe_firebird  → Firebird via docker exec isql
+
+Both return the same dict shape: {columns, row_count, rows} or {error, sql}.
 Shared by /chat/v2 and the MCP server tools.
 """
 from __future__ import annotations
@@ -7,13 +11,12 @@ from __future__ import annotations
 import re
 from typing import Any, Dict
 
-from app.db.connection import get_connection
+from app.db.connection import get_connection, _get_firebird_params
 
 
 def execute_sql_safe(sql: str, max_rows: int = 500) -> Dict[str, Any]:
     """
-    Execute a read-only SELECT query.  Returns a dict with 'columns', 'row_count',
-    and 'rows' on success, or 'error' on failure.
+    Execute a read-only SELECT query against PostgreSQL.
     """
     cleaned = sql.strip().lstrip(";").strip()
 
@@ -47,3 +50,51 @@ def execute_sql_safe(sql: str, max_rows: int = 500) -> Dict[str, Any]:
         return {"error": str(exc), "sql": sql}
     finally:
         conn.close()
+
+
+def execute_sql_safe_firebird(sql: str, max_rows: int = 500) -> Dict[str, Any]:
+    """
+    Execute a read-only SELECT query against Firebird via docker exec isql.
+    Uses the same FB_* env vars as the preprocessing pipeline.
+    """
+    # Import here to avoid circular deps; firebird_schema is a heavyweight module.
+    from app.db.firebird_schema import _run_isql, _parse_isql_output
+
+    cleaned = sql.strip().rstrip(";").strip()
+
+    if not re.match(r"^\s*SELECT\b", cleaned, re.IGNORECASE):
+        return {"error": "Only SELECT statements are allowed.", "sql": sql}
+
+    forbidden = re.compile(
+        r"\b(INSERT|UPDATE|DELETE|DROP|TRUNCATE|ALTER|CREATE|GRANT|REVOKE)\b",
+        re.IGNORECASE,
+    )
+    if forbidden.search(cleaned):
+        return {"error": "Forbidden keyword detected in SQL.", "sql": sql}
+
+    p = _get_firebird_params()
+    fb = {
+        "container": p["container"],
+        "host":      p["host"],
+        "port":      p["port"],
+        "db_path":   p["db_path"],
+        "user":      p["user"],
+        "password":  p["password"],
+    }
+    try:
+        output = _run_isql(cleaned, **fb)
+        col_names, rows = _parse_isql_output(output)
+        if not col_names:
+            # isql returned no result set — could be an empty table or DDL echo.
+            return {"columns": [], "row_count": 0, "rows": []}
+        capped = rows[:max_rows]
+        return {
+            "columns": col_names,
+            "row_count": len(capped),
+            "rows": [
+                {c: (v if v is not None else None) for c, v in zip(col_names, r)}
+                for r in capped
+            ],
+        }
+    except Exception as exc:
+        return {"error": str(exc), "sql": sql}

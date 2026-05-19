@@ -37,7 +37,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.db.artifacts import latest_artifact
-from app.db.query import execute_sql_safe
+from app.db.query import execute_sql_safe, execute_sql_safe_firebird
 from app.analytics import report_bundle as _report_bundle
 from app.pm import pm_handcrafted as _pm_handcrafted
 
@@ -94,35 +94,64 @@ class StructuredResponse(BaseModel):
 
 # ─── Tool definitions ─────────────────────────────────────────────────────────
 
-_TOOLS = [
-    {
-        "type": "function",
-        "function": {
-            "name": "execute_sql_safe",
-            "description": (
-                "Execute a read-only SQL SELECT query against the connected PostgreSQL database. "
-                "Use this for ANY question that requires actual data: counts, sums, averages, "
-                "lists, lookups, trends, rankings, or any BI metric. "
-                "Never guess numbers — always query the database."
-            ),
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "sql": {
-                        "type": "string",
-                        "description": "A valid PostgreSQL SELECT statement.",
+def _build_tools(partner: Optional[str]) -> list:
+    """Return the tool list, adapting the description for Firebird when Ahrenfeld is active."""
+    is_fb = _is_Ahrenfeld(partner)
+    db_label = "Firebird" if is_fb else "PostgreSQL"
+    sql_label = "Firebird SELECT statement (use SELECT FIRST N instead of LIMIT N)" if is_fb else "A valid PostgreSQL SELECT statement."
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": "execute_sql_safe",
+                "description": (
+                    f"Execute a read-only SQL SELECT query against the connected {db_label} database. "
+                    "Use this for ANY question that requires actual data: counts, sums, averages, "
+                    "lists, lookups, trends, rankings, or any BI metric. "
+                    "Never guess numbers — always query the database."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "sql": {
+                            "type": "string",
+                            "description": sql_label,
+                        },
+                        "max_rows": {
+                            "type": "integer",
+                            "description": "Maximum rows to return (default 500, max 1000).",
+                            "default": 500,
+                        },
                     },
-                    "max_rows": {
-                        "type": "integer",
-                        "description": "Maximum rows to return (default 500, max 1000).",
-                        "default": 500,
-                    },
+                    "required": ["sql"],
                 },
-                "required": ["sql"],
             },
-        },
-    }
-]
+        }
+    ]
+
+
+def _is_Ahrenfeld(partner: Optional[str]) -> bool:
+    return bool(partner) and partner.lower().strip() in ("Ahrenfeld",)
+
+
+def _firebird_sql_note() -> str:
+    """Extra SQL syntax rules injected into system prompts when Ahrenfeld (Firebird) is active."""
+    return """
+## IMPORTANT — Firebird SQL Syntax (this database is Firebird, NOT PostgreSQL)
+
+You MUST use Firebird-compatible SQL.  Key differences from PostgreSQL:
+
+- Row limiting:  SELECT FIRST 10 col FROM table   (NOT `LIMIT 10`)
+- No ILIKE:      use UPPER(col) LIKE UPPER('%val%') for case-insensitive search
+- No :: casts:   use CAST(col AS INTEGER) (not col::integer)
+- Current time:  CURRENT_TIMESTAMP  (not NOW())
+- String concat: col1 || col2  (same as PostgreSQL — OK)
+- Identifiers:   use double-quotes for names with special characters: "MY TABLE"
+- Subquery alias: every derived table MUST have an alias — e.g. SELECT * FROM (SELECT ...) sub
+- No RETURNING clause; no CTEs with WITH ... AS (...) in older Firebird versions — prefer subqueries.
+
+Always write SELECT FIRST N at the start, not at the end.
+""".strip()
 
 
 # ─── PM algorithm knowledge (injected when a pm_ perspective is active) ──────
@@ -228,10 +257,12 @@ def _pm_perspective_context(perspective_id: str) -> str:
     return "\n".join(lines)
 
 
-def _dispatch_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+def _dispatch_tool(name: str, args: Dict[str, Any], partner: Optional[str] = None) -> Dict[str, Any]:
     if name == "execute_sql_safe":
         sql      = args.get("sql", "")
         max_rows = min(int(args.get("max_rows", 500)), 1000)
+        if _is_Ahrenfeld(partner):
+            return execute_sql_safe_firebird(sql, max_rows=max_rows)
         return execute_sql_safe(sql, max_rows=max_rows)
     return {"error": f"Unknown tool '{name}'"}
 
@@ -843,21 +874,26 @@ async def chat_v2(req: ChatV2Request):
         parts = [p for p in [sql_context, bi_context, pm_algo_ctx] if p]
         prompt_context = "\n\n".join(parts)
 
+        # Inject Firebird SQL-syntax rules when Ahrenfeld is the active partner
+        # so the LLM writes Firebird-compatible queries instead of PostgreSQL ones.
+        fb_note = _firebird_sql_note() if _is_Ahrenfeld(active_partner) else ""
+
         # ═══════════════════════════════════════════════════════════════════
         # PATH A — Tool Calling
         # ═══════════════════════════════════════════════════════════════════
         used_tool_calling = False
 
         try:
+            base_system = (f"{fb_note}\n\n{_TOOL_SYSTEM_PROMPT}" if fb_note else _TOOL_SYSTEM_PROMPT)
             tool_messages: List[Dict] = [
-                {"role": "system", "content": _with_language(_TOOL_SYSTEM_PROMPT, lang)},
+                {"role": "system", "content": _with_language(base_system, lang)},
                 {"role": "user",   "content": f"{prompt_context}\n\n---\n\nUser question: {req.question}"},
             ]
 
             step1 = await client.chat(
                 model=model,
                 messages=tool_messages,
-                tools=_TOOLS,
+                tools=_build_tools(active_partner),
                 stream=False,
                 options=_OLLAMA_OPTIONS,
                 keep_alive=_KEEP_ALIVE,
@@ -894,7 +930,7 @@ async def chat_v2(req: ChatV2Request):
                         yield f"data: {json.dumps({'type': 'sql', 'sql': sql})}\n\n"
                         logger.info("Tool call: {} | sql={}", fn_name, sql[:200])
 
-                    result = await asyncio.to_thread(_dispatch_tool, fn_name, fn_args)
+                    result = await asyncio.to_thread(_dispatch_tool, fn_name, fn_args, active_partner)
 
                     if "error" in result:
                         logger.warning("Tool {} error: {}", fn_name, result["error"])
@@ -955,10 +991,11 @@ async def chat_v2(req: ChatV2Request):
                 # over-trigger NO_SQL for general BI questions whenever a
                 # perspective was selected. The snapshot belongs in the
                 # tool-calling path and the format step, not in SQL writing.
+                sql_system = (f"{fb_note}\n\n{_SQL_SYSTEM_PROMPT}" if fb_note else _SQL_SYSTEM_PROMPT)
                 sql_response = await client.chat(
                     model=model,
                     messages=[
-                        {"role": "system", "content": _SQL_SYSTEM_PROMPT},
+                        {"role": "system", "content": sql_system},
                         {"role": "user",   "content": f"{sql_context}\n\n---\n\nUser question ({'English' if lang == 'en' else 'German'}): {req.question}"},
                     ],
                     stream=False,
@@ -977,7 +1014,8 @@ async def chat_v2(req: ChatV2Request):
 
             if sql:
                 yield f"data: {json.dumps({'type': 'sql', 'sql': sql})}\n\n"
-                result = await asyncio.to_thread(execute_sql_safe, sql)
+                _sql_exec = execute_sql_safe_firebird if _is_Ahrenfeld(active_partner) else execute_sql_safe
+                result = await asyncio.to_thread(_sql_exec, sql)
                 if "error" in result:
                     sql_error = result["error"]
                     logger.warning("Two-stage SQL error: {}", sql_error)
