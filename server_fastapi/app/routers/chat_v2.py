@@ -685,6 +685,818 @@ def _is_ks_partner(partner: Optional[str]) -> bool:
     return p in ("Reiter & Vogt Bau", "Reiter & Vogt Bau", "reitervogt", "reitervogt")
 
 
+# ─── Ahrenfeld always-on context ─────────────────────────────────────────────
+# Injected for every Ahrenfeld (Firebird) chat so both BI and PM questions work
+# without requiring the user to select a specific perspective first.
+# All SQL examples use Firebird syntax (SELECT FIRST N, DATEDIFF, no CTEs).
+
+_GB_BI_DOMAIN_MAP = """
+## Ahrenfeld Database — BI Domain & Table Reference (Firebird)
+For ANY question that needs actual data, call execute_sql_safe.
+This database is Firebird — use SELECT FIRST N (not LIMIT), DATEDIFF for date differences,
+no CTEs (WITH...AS not supported), CAST() not ::.
+
+ORDERS & OPERATIONS
+  !! DISAMBIGUATION !!
+  ORDERS    = Kundenaufträge (CUSTOMER orders) — use for order lifecycle, Auftrag, Auftragsabwicklung
+  ORDERINGS = Bestellungen / Einkäufe (PROCUREMENT purchase orders) — use only for supplier/purchasing questions
+  Never query ORDERINGS for customer order questions. Never query ORDERS for procurement questions.
+
+  ORDERS            — Core order table (~18,631 rows)
+                      ORD_ID=order_id, ORD_CREATIONDATE=created, ORD_ARCHIVINGDATE=archived,
+                      ORD_AD_DATE=confirmed_date, ORD_INVOICEDATE=invoice_date
+  ORDERSCHANGELOG   — Order state/type transitions
+                      OCL_ORD_ID=order_id, OCL_TIMESTAMP=when, OCL_ORS_ID_OLD/NEW=status_ids
+  ORDERSTATUS       — Status name lookup (ORS_ID, ORS_NAME)
+  ORDERTYPES        — Type name lookup (ORT_ID, ORT_DISPLAYNAME)
+
+FINANCE — ACCOUNTS RECEIVABLE (AR)
+  CUSTOMERINVOICE   — Customer invoices (~12,115 rows)
+                      CIN_ID=invoice_id, CIN_INVOICEDATE=issued, CIN_CREATED=drafted,
+                      CIN_AD_DATE=due_date, CIN_AD_DATE2=final_due, CIN_CLOSEDATE=closed_date,
+                      CIN_DATEOFPAYMENT=payment_date (WARNING: always filled — unreliable)
+                      CIN_CUS_ID=customer_id (FK→CUSTOMER.CUS_ID),
+                      CIN_ADA_ID=address_id (FK→ADDRESSDATA.ADA_ID — use for customer name)
+                      CUSTOMER NAME join: JOIN ADDRESSDATA ada ON ada.ADA_ID = cin.CIN_ADA_ID → ada.ADA_NAME1
+                      CORRECT open invoice filter: WHERE CIN_CLOSEDATE IS NULL  (~224 open)
+                      OVERDUE filter: WHERE CIN_CLOSEDATE IS NULL AND CIN_AD_DATE < CURRENT_DATE
+  CUSTOMERPAYMENTS  — Payment transactions (~11,947 rows)
+                      CPA_CIN_ID=invoice_id, CPA_DATE=payment_date, CPA_AMOUNT=amount
+  CUST_INV_REMINDS  — Dunning / payment reminders
+                      CRI_CIN_ID=invoice_id, CRI_DATE=reminder_date, CRI_REM_ID=reminder_type
+  REMINDERDEF       — Reminder type lookup (REM_ID, REM_SEQUENCE, REM_NAME)
+
+FINANCE — ACCOUNTS PAYABLE (AP)
+  SUPPLIERINVOICE   — Supplier invoices (~17,268 rows)
+                      SIN_ID=invoice_id, SIN_INBOXDATE=received, SIN_INVOICEDATE=booked,
+                      SIN_AD_DATE=due_date, SIN_AD_DATE2=final_due,
+                      SIN_CASHDISCOUNTDATE1/2/3=skonto_windows, SIN_VALUTADATE=value_date
+  SUPPLIERPAYMENTS  — Supplier payment transactions (~17,333 rows)
+                      SPA_SIN_ID=invoice_id, SPA_DATE=payment_date
+
+PROCUREMENT
+  ORDERINGS         — Purchase orders (~23,341 rows)
+                      ONS_ID=po_id, ONS_NR=po_number, ONS_CREATIONDATE=created,
+                      ONS_QUOTATIONDATE=quotation, ONS_DELIVERYDATEREQ=requested_delivery,
+                      ONS_DELIVERYDATEGIV=promised_delivery, ONS_DELIVERYDATE=actual_delivery
+  STOCKTRACKING     — Goods receipts (STR_ONS_ID=po_id, STR_DATE=receipt_date)
+  DELIVERYNOTES     — Delivery notes (DNO_ID, DNO_DATE=issued, DNO_RECEIPTDATE=confirmed)
+  DELIVERYNOTEITEMS — Line items (DNI_ORD_ID=order_id, DNI_DNO_ID=delivery_note_id)
+
+WORKFORCE & TIME TRACKING
+  TIMERECORDS       — Individual time bookings (~118,215 rows)
+                      TIR_ID=record_id, TIR_TEM_ID=timeemployee_id,
+                      TIR_FROM_TIME=start_time, TIR_TO_TIME=end_time, TIR_AVT_ID=activity_id,
+                      TIR_COC_ID=cost_center_id,
+                      TIR_VALUE=hours_worked (use this for SUM of hours — pre-computed),
+                      TIR_LABOURCOSTS=labour_cost_eur (use this for SUM of cost)
+                      NOTE: Do NOT join TIMEEMPLOYEE to EMPLOYEES — TEM_EMP_ID ≠ EMP_ID.
+                            Use TEM_EMP_ID as numeric employee identifier directly.
+  TIMEEMPLOYEE      — Employee-day link (TEM_ID, TEM_EMP_ID=employee_id, TEM_DATE=work_date)
+  ACTIVITIES        — Activity name lookup (AVT_ID, AVT_NAME)
+  EMPLOYEES         — Employee master data (EMP_ID, EMP_FIRSTNAME, EMP_LASTNAME, EMP_NR)
+  STAFFPLANNING     — Weekly capacity plans (SPL_ID, SPL_DATE, SPL_YEAR, SPL_KW=calendar_week,
+                      SPL_CONTINGENTSUM=planned_capacity, SPL_SCHEDULEDSUM=scheduled_hours,
+                      SPL_DEP_ID=department_id)
+  STAFFPLANNINGRESULTS — Per-employee planned hours (SPS_SPL_ID=plan_id, SPS_EMP_ID=employee_id,
+                         SPS_HOURS1=planned_hours)
+
+FIELD OPERATIONS (Mobile)
+  CRAFTNOTELOG      — Mobile field activity log (CNL_ORD_ID=order_id, CNL_TIME=timestamp)
+  DOCUMENTS         — Document records (DOC_ID, DOC_DGS_ID)
+  DOCUMENTGROUPS    — Document group names (DGS_ID, DGS_NAME)
+
+ORDER ASSIGNMENT & ITEMS
+  ORDERASSIGNEDEMPLOYEES — Employees assigned to an order
+                           OAE_ORD_ID=order_id, OAE_EMP_ID=employee_id, OAE_PRJ_ID=project_id
+                           (~397,388 rows — OAE_EMP_ID is a different ID space from EMPLOYEES.EMP_ID;
+                            do NOT join to EMPLOYEES. Use OAE_EMP_ID as a numeric identifier.)
+  ORDERITEMS        — Line items per order (ORI_ID, ORI_ORD_ID=order_id,
+                      ORI_NAME=item_description, ORI_DESCRIPTION=detail_text,
+                      ORI_MAT_ID→MATROOT.MAT_ID — use to check if a material/product
+                      already exists in any order)
+  USERS             — System users / employees with login
+                      USR_ID, USR_USERNAME, USR_FIRSTNAME, USR_LASTNAME,
+                      USR_EMAIL, USR_ROLE, USR_FUNCTION
+  ORDERRESPONSIBILITYS — Role assignments per order
+                         ORB_ORD_ID=order_id, ORB_RSB_ID→RESPONSIBILITYS.RSB_ID (role name),
+                         ORB_USR_ID→USERS.USR_ID
+
+  NOTE: CUSTOMERENQUIRY (quotation table) has 0 rows — no quotation data is stored.
+        For "duplicate offer" checks, search ORDERITEMS.ORI_NAME or ORI_MAT_ID instead.
+
+CUSTOMERS & PROJECTS
+  CUSTOMER          — Customer master (~rows with CUS_ID as PK)
+                      CUS_ID=customer_id, CUS_ADA_ID→ADDRESSDATA.ADA_ID (customer name/address)
+                      Link to orders: ORDERS.ORD_CUS_ID = CUSTOMER.CUS_ID
+  ADDRESSDATA       — Name and address records (ADA_ID=address_id)
+                      ADA_NAME1=company_or_person_name, ADA_NAME2=name_line_2,
+                      ADA_AZP_ID→ADRZIP.AZP_ID, ADA_ACO_ID→ADRCOUNTRIES.ACO_ID
+  ADRZIP            — Zip/city lookup (AZP_ID, AZP_ZIP, AZP_CITY, AZP_ACO_ID)
+  ADRCOUNTRIES      — Country lookup (ACO_ID, ACO_NAME, ACO_SHORTNAME)
+  PROJECTSROOT      — Project records (PRJ_ID=project_id, PRJ_CUS_ID=customer_id,
+                      PRJ_NR=project_number, PRJ_CREATIONDATE, PRJ_ARCHIVINGDATE,
+                      PRJ_PRS_ID→PROJECTSTATUS.PRS_ID)
+  PROJECTSTATUS     — Project status lookup (PRS_ID, PRS_NAME)
+
+  Key join chain for "customer name + orders":
+    CUSTOMER c → ADDRESSDATA a ON a.ADA_ID = c.CUS_ADA_ID  → a.ADA_NAME1 is the customer name
+    CUSTOMER c → ORDERS o ON o.ORD_CUS_ID = c.CUS_ID
+
+FINANCIAL ANALYSIS (Order-level P&L and Cost Centers)
+  ORDERCALCULATIONS — Financial snapshot per order (~45,802 rows)
+                      ORC_ID=calc_id, ORC_ORD_ID=order_id (FK→ORDERS.ORD_ID),
+                      ORC_ADA_ID→ADDRESSDATA.ADA_ID (customer name, same as invoice)
+                      ORC_DATE=calc_date
+                      ORC_PRE_COSTGROSSTOTAL=estimated_gross_cost
+                      ORC_POST_LABOURCOSTS=actual_labour_costs
+                      ORC_POST_MATERIALCOSTS=actual_material_costs
+                      ORC_POST_OWNCOSTS=total_actual_own_costs
+                      ORC_SUM_CUSTOMERINVOICE_GROSS=total_invoiced_gross
+                      ORC_PRE_PROFITMARGINSUM=estimated_profit_margin
+                      ORC_POST_PROFITMARGINSUM=actual_profit_margin (negative = loss order)
+                      TIMERECORDS.TIR_ORC_ID → ORDERCALCULATIONS.ORC_ID (link hours to order)
+                      WORK-EFFORT PER ORDER + CUSTOMER: JOIN TIMERECORDS tir ON tir.TIR_ORC_ID = orc.ORC_ID,
+                        then JOIN ADDRESSDATA ada ON ada.ADA_ID = orc.ORC_ADA_ID
+
+  PROFITANALYSIS    — Pre-computed P&L snapshots (~120,400 rows, multiple runs per order)
+                      PRA_ID=analysis_id, PRA_PRR_ID→PROFITANALYSISRUN.PRR_ID (run/period)
+                      PRA_TYPE: 1=total run, 3=order-level, 4=customer-level, 5=cost-centre
+                      PRA_NAME=entity_name (customer or order name), PRA_NR=order_number
+                      PRA_INVOICESUM=invoiced_net, PRA_INVOICEYIELD=revenue_minus_owncosts (margin)
+                      PRA_LABOURCOSTS=labour, PRA_MATERIALCOSTS=material, PRA_OWNCOSTS=total_cost
+                      PRA_TIMETOTAL=hours_worked, PRA_PAYMENTYIELD=payment_margin
+                      USE LATEST RUN: filter on MAX(PRA_PRR_ID) subquery, or use PRR_ID = (SELECT MAX(PRR_ID) FROM PROFITANALYSISRUN)
+                      NEGATIVE MARGIN ORDERS: WHERE PRA_TYPE = 3 AND PRA_INVOICEYIELD < 0
+                        AND PRA_PRR_ID = (SELECT MAX(PRR_ID) FROM PROFITANALYSISRUN)
+  COSTCENTER        — Cost centre master (COC_ID=cc_id, COC_NAME=name)
+  SUPPLIERINVOICEPOS — Supplier invoice line items (SIP_ID, SIP_SIN_ID=invoice_id,
+                       SIP_COC_ID=cost_center_id, SIP_TOTALPRICE=line_total,
+                       SIP_QUANTITY=qty, SIP_MAT_ID=material_id)
+                       Join: SIP_COC_ID = COSTCENTER.COC_ID
+
+MATERIALS
+  MATERIALUSED      — Material usage sessions (MTU_ID, MTU_DATE=date, MTU_SUM_COST=total_cost)
+  MATERIALUSEDITEMS — Line items per session (MUI_ID, MUI_MTU_ID=session_id,
+                      MUI_MAT_ID=material_id, MUI_TOTALPRICE=line_total, MUI_QUANTITY=qty)
+  MATROOT           — Material master (MAT_ID, MAT_NAME=material_name, MAT_MGR_ID→MATGROUP)
+  MATGROUP          — Material group (MGR_ID, MGR_MTY_ID→MATERIALTYPE)
+  MATERIALTYPE      — Material type lookup (MTY_ID, MTY_NAME=type_name)
+
+  Key join chain for "material cost by type":
+    MATERIALUSEDITEMS mui → MATERIALUSED mtu ON mtu.MTU_ID = mui.MUI_MTU_ID
+    mui → MATROOT mr ON mr.MAT_ID = mui.MUI_MAT_ID
+    mr → MATGROUP mg ON mg.MGR_ID = mr.MAT_MGR_ID
+    mg → MATERIALTYPE mty ON mty.MTY_ID = mg.MGR_MTY_ID
+
+CUSTOMERINVOICE amount columns:
+  CIN_GROSSPRICE       = gross invoice amount (including VAT)
+  CIN_NETAMOUNT        = net amount
+  CIN_PAYEDAMOUNT      = amount paid
+  CIN_OUTSTANDINGAMOUNT = remaining outstanding amount
+
+DATE ARITHMETIC in Firebird:
+  Days between dates  : DATEDIFF(DAY, start_date, end_date)
+  Minutes between times: DATEDIFF(MINUTE, start_time, end_time)
+  Row limiting        : SELECT FIRST 10 col FROM table  (NOT LIMIT 10)
+  Current date        : CURRENT_DATE
+  No CTEs             : use subqueries instead of WITH ... AS (...)
+  EXTRACT(YEAR FROM date_col) — extract year from date
+  EXTRACT(MONTH FROM date_col) — extract month
+""".strip()
+
+_GB_PM_SQL_GROUNDING: Dict[str, str] = {
+    "pm_gb_order_lifecycle": """
+## SQL Grounding — Order State Machine (pm_gb_order_lifecycle) [Firebird]
+Case ID: ORD_ID   Anchor: ORDERS   State log: ORDERSCHANGELOG
+
+!! TABLE DISAMBIGUATION !!
+"Auftragsabwicklung", "Auftrag", "order lifecycle", "Ordersverarbeitung", "Auftragsworkflow"
+ALL refer to the ORDERS table (customer orders). NEVER use ORDERINGS for these questions —
+ORDERINGS is the procurement/purchasing table (Bestellungen), not customer orders.
+
+Activities:
+  'Order Created'       →  ORDERS.ORD_CREATIONDATE
+  'Status: {name}'      →  ORDERSCHANGELOG.OCL_TIMESTAMP  (decoded via ORDERSTATUS.ORS_NAME)
+  'Type: old → new'     →  ORDERSCHANGELOG.OCL_TIMESTAMP  (decoded via ORDERTYPES.ORT_DISPLAYNAME)
+  'Order Archived'      →  ORDERS.ORD_ARCHIVINGDATE
+
+── Count orders by current status ──
+  SELECT FIRST 10 os.ORS_NAME AS status, COUNT(*) AS n
+  FROM ORDERSCHANGELOG ocl
+  JOIN ORDERSTATUS os ON os.ORS_ID = ocl.OCL_ORS_ID_NEW
+  WHERE ocl.OCL_ORD_ID IS NOT NULL
+  GROUP BY os.ORS_NAME ORDER BY n DESC
+
+── Most common status transitions (häufigste Statusübergänge) ──
+CANONICAL QUERY — for "häufigste Statusübergänge", "Statuswechsel im Auftragsworkflow",
+"was sind die häufigsten Übergänge", "wie lange dauern Statuswechsel":
+  SELECT FIRST 15
+    COALESCE(os_old.ORS_NAME, 'Unknown') AS from_status,
+    COALESCE(os_new.ORS_NAME, 'Unknown') AS to_status,
+    COUNT(*) AS n_transitions
+  FROM ORDERSCHANGELOG ocl
+  LEFT JOIN ORDERSTATUS os_old ON os_old.ORS_ID = ocl.OCL_ORS_ID_OLD
+  LEFT JOIN ORDERSTATUS os_new ON os_new.ORS_ID = ocl.OCL_ORS_ID_NEW
+  WHERE ocl.OCL_ORS_ID_OLD IS NOT NULL AND ocl.OCL_ORS_ID_NEW IS NOT NULL
+    AND ocl.OCL_ORS_ID_OLD <> ocl.OCL_ORS_ID_NEW
+  GROUP BY os_old.ORS_NAME, os_new.ORS_NAME ORDER BY n_transitions DESC
+
+── Unusually long-running orders ──
+Process duration = ORD_CREATIONDATE (start) → COALESCE(ORD_ARCHIVINGDATE, CURRENT_DATE) (end).
+CANONICAL QUERY — use this exact pattern for "long-running / slow / unusual" order questions:
+  SELECT FIRST 15
+    ord.ORD_ID,
+    ord.ORD_CREATIONDATE                                                                   AS created_date,
+    ord.ORD_ARCHIVINGDATE                                                                  AS archived_date,
+    DATEDIFF(DAY, ord.ORD_CREATIONDATE, COALESCE(ord.ORD_ARCHIVINGDATE, CURRENT_DATE))    AS duration_days
+  FROM ORDERS ord
+  WHERE ord.ORD_CREATIONDATE IS NOT NULL
+    AND ord.ORD_CREATIONDATE > '2022-01-01'
+    AND DATEDIFF(DAY, ord.ORD_CREATIONDATE, COALESCE(ord.ORD_ARCHIVINGDATE, CURRENT_DATE)) >
+        (SELECT 2 * AVG(DATEDIFF(DAY, ORD_CREATIONDATE, ORD_ARCHIVINGDATE))
+         FROM ORDERS
+         WHERE ORD_CREATIONDATE IS NOT NULL AND ORD_ARCHIVINGDATE IS NOT NULL
+           AND ORD_CREATIONDATE > '2020-01-01')
+  ORDER BY duration_days DESC
+
+Note: ORD_ARCHIVINGDATE = NULL means the order is still open. These are included via COALESCE.
+""".strip(),
+
+    "pm_gb_ar_invoice": """
+## SQL Grounding — AR Invoice Lifecycle with Dunning (pm_gb_ar_invoice) [Firebird]
+Case ID: CIN_ID   Anchor: CUSTOMERINVOICE
+
+Activities per invoice:
+  'Invoice Drafted'             →  CIN_CREATED        (drafting timestamp)
+  'Invoice Issued'              →  CIN_INVOICEDATE    ← USE as process start date
+  'Cash Discount 1/2/3 Window' →  CIN_CASHDISCOUNTDATE1 / CIN_CASHDISCOUNTDATE2 / CIN_CASHDISCOUNTDATE3
+  'Payment Due'                 →  CIN_AD_DATE
+  'Final Payment Due'           →  CIN_AD_DATE2
+  'Value Date'                  →  CIN_VALUTADATE
+  'Payment Received'            →  CUSTOMERPAYMENTS.CPA_DATE  (join CPA_CIN_ID = CIN_ID)
+  'Invoice Closed'              →  CIN_CLOSEDATE      ← USE as process end date
+  'Dunning Level N'             →  CUST_INV_REMINDS.CRI_DATE  (join CRI_CIN_ID = CIN_ID)
+
+PAYMENT STATUS:
+  CORRECT open invoice filter : WHERE CIN_CLOSEDATE IS NULL  (~224 open invoices)
+  CIN_DATEOFPAYMENT            : set on the invoice row directly but may be missing a
+                                 corresponding CUSTOMERPAYMENTS record (data inconsistency).
+                                 Do NOT rely on it alone for open/closed status.
+  Truly open (no close AND no payment record):
+    WHERE CIN_CLOSEDATE IS NULL
+      AND NOT EXISTS (SELECT 1 FROM CUSTOMERPAYMENTS cp WHERE cp.CPA_CIN_ID = CIN_ID)
+  Average payment cycle (CIN_INVOICEDATE → CPA_DATE): ~20 days
+
+── Unusually long-running invoices (duration > 2× avg of closed invoices) ──
+Use CIN_INVOICEDATE as start, COALESCE(CIN_CLOSEDATE, CURRENT_DATE) as end.
+Firebird does not support CTEs — use a subquery for the average:
+  SELECT FIRST 10
+    cin.CIN_ID,
+    cin.CIN_INVOICEDATE                                                      AS invoice_date,
+    cin.CIN_CLOSEDATE                                                         AS close_date,
+    DATEDIFF(DAY, cin.CIN_INVOICEDATE, COALESCE(cin.CIN_CLOSEDATE, CURRENT_DATE)) AS duration_days
+  FROM CUSTOMERINVOICE cin
+  WHERE cin.CIN_INVOICEDATE IS NOT NULL
+    AND cin.CIN_INVOICEDATE > '2017-01-01'
+    AND DATEDIFF(DAY, cin.CIN_INVOICEDATE, COALESCE(cin.CIN_CLOSEDATE, CURRENT_DATE)) >
+        (SELECT 2 * AVG(DATEDIFF(DAY, CIN_INVOICEDATE, CIN_CLOSEDATE))
+         FROM CUSTOMERINVOICE
+         WHERE CIN_INVOICEDATE IS NOT NULL AND CIN_CLOSEDATE IS NOT NULL
+           AND CIN_INVOICEDATE > '2017-01-01')
+  ORDER BY duration_days DESC
+
+── Open invoices (not yet closed) ──
+  SELECT FIRST 20 CIN_ID, CIN_INVOICEDATE, CIN_AD_DATE,
+         DATEDIFF(DAY, CIN_INVOICEDATE, CURRENT_DATE) AS days_outstanding
+  FROM CUSTOMERINVOICE
+  WHERE CIN_CLOSEDATE IS NULL AND CIN_INVOICEDATE IS NOT NULL
+    AND CIN_INVOICEDATE > '2017-01-01'
+  ORDER BY days_outstanding DESC
+
+── Average days from invoice issued to actual payment ──
+  SELECT CAST(AVG(DATEDIFF(DAY, ci.CIN_INVOICEDATE, cp.CPA_DATE)) AS NUMERIC(10,1)) AS avg_days_to_pay,
+         COUNT(*) AS n_invoices
+  FROM CUSTOMERINVOICE ci
+  JOIN CUSTOMERPAYMENTS cp ON cp.CPA_CIN_ID = ci.CIN_ID
+  WHERE ci.CIN_INVOICEDATE IS NOT NULL AND cp.CPA_DATE IS NOT NULL
+    AND ci.CIN_INVOICEDATE > '2020-01-01'
+
+── Dunning escalation count ──
+  SELECT rd.REM_SEQUENCE AS dunning_level, COUNT(*) AS n
+  FROM CUST_INV_REMINDS cri
+  JOIN REMINDERDEF rd ON rd.REM_ID = cri.CRI_REM_ID
+  GROUP BY rd.REM_SEQUENCE ORDER BY dunning_level
+""".strip(),
+
+    "pm_gb_ap_invoice": """
+## SQL Grounding — AP Invoice Lifecycle with Skonto (pm_gb_ap_invoice) [Firebird]
+Case ID: SIN_ID   Anchor: SUPPLIERINVOICE
+
+Activities per supplier invoice:
+  'Supplier Invoice Received'  →  SIN_INBOXDATE
+  'Invoice Booked'             →  SIN_INVOICEDATE
+  'Skonto Window 1/2/3 Closes' →  SIN_CASHDISCOUNTDATE1 / CD2 / CD3
+  'Payment Due'                →  SIN_AD_DATE
+  'Final Payment Due'          →  SIN_AD_DATE2
+  'Value Date'                 →  SIN_VALUTADATE
+  'Payment Released'           →  SUPPLIERPAYMENTS.SPA_DATE  (join SPA_SIN_ID = SIN_ID)
+
+── Average payment cycle (received → paid) ──
+  SELECT CAST(AVG(DATEDIFF(DAY, si.SIN_INBOXDATE, sp.SPA_DATE)) AS NUMERIC(10,1)) AS avg_days_to_pay,
+         COUNT(*) AS n
+  FROM SUPPLIERINVOICE si
+  JOIN SUPPLIERPAYMENTS sp ON sp.SPA_SIN_ID = si.SIN_ID
+  WHERE si.SIN_INBOXDATE IS NOT NULL AND sp.SPA_DATE IS NOT NULL
+    AND si.SIN_INBOXDATE > '2020-01-01'
+
+── Invoices still unpaid (no payment record) ──
+  SELECT COUNT(*) AS unpaid FROM SUPPLIERINVOICE si
+  WHERE NOT EXISTS (SELECT 1 FROM SUPPLIERPAYMENTS sp WHERE sp.SPA_SIN_ID = si.SIN_ID)
+    AND si.SIN_INBOXDATE > '2020-01-01'
+""".strip(),
+
+    "pm_gb_procurement": """
+## SQL Grounding — Procurement Chain PO→GR→Pay (pm_gb_procurement) [Firebird]
+Case ID: ONS_ID   Anchor: ORDERINGS
+Join key for invoices: SUPPLIERINVOICE.SIN_ORDER_ONS_NR = ORDERINGS.ONS_NR (text match)
+
+Activities per PO:
+  'PO Created'                  →  ORDERINGS.ONS_CREATIONDATE
+  'Quotation Received'          →  ORDERINGS.ONS_QUOTATIONDATE
+  'Delivery Requested'          →  ORDERINGS.ONS_DELIVERYDATEREQ
+  'Delivery Promised'           →  ORDERINGS.ONS_DELIVERYDATEGIV
+  'Delivery Recorded on PO'     →  ORDERINGS.ONS_DELIVERYDATE
+  'Goods Received in Stock'     →  STOCKTRACKING.STR_DATE  (join STR_ONS_ID = ONS_ID)
+  'Supplier Invoice Received'   →  SUPPLIERINVOICE.SIN_INBOXDATE  (join via ONS_NR)
+  'Supplier Paid'               →  SUPPLIERPAYMENTS.SPA_DATE  (join via SIN_ID)
+
+── Average lead time: PO created → goods received ──
+  SELECT CAST(AVG(DATEDIFF(DAY, o.ONS_CREATIONDATE, s.STR_DATE)) AS NUMERIC(10,1)) AS avg_lead_days,
+         COUNT(*) AS n_pos
+  FROM ORDERINGS o
+  JOIN STOCKTRACKING s ON s.STR_ONS_ID = o.ONS_ID
+  WHERE o.ONS_CREATIONDATE IS NOT NULL AND s.STR_DATE IS NOT NULL
+    AND o.ONS_CREATIONDATE > '2020-01-01'
+
+── POs with late delivery (actual > promised) ──
+  SELECT FIRST 20 ONS_ID, ONS_NR, ONS_DELIVERYDATEGIV AS promised, ONS_DELIVERYDATE AS actual,
+         DATEDIFF(DAY, ONS_DELIVERYDATEGIV, ONS_DELIVERYDATE) AS delay_days
+  FROM ORDERINGS
+  WHERE ONS_DELIVERYDATEGIV IS NOT NULL AND ONS_DELIVERYDATE IS NOT NULL
+    AND ONS_DELIVERYDATE > ONS_DELIVERYDATEGIV
+  ORDER BY delay_days DESC
+""".strip(),
+
+    "pm_gb_workforce": """
+## SQL Grounding — Workforce Daily Time Tracking (pm_gb_workforce) [Firebird]
+Case ID: emp{EMP_ID}-{date}   Anchors: TIMERECORDS + TIMEEMPLOYEE + ACTIVITIES
+
+Activities per shift:
+  'Shift Started'    →  synthetic (earliest booking of the day − 1 second)
+  '{AVT_NAME}'       →  ACTIVITIES.AVT_NAME  (e.g. "Montage", "Fahrt", "Pause")
+  '{AVT_NAME} (end)' →  end timestamp of that activity
+  'Shift Ended'      →  synthetic (latest booking of the day + 1 second)
+
+── Total hours per employee (count of bookings as proxy) ──
+  SELECT FIRST 10 te.TEM_EMP_ID AS employee_id,
+         COUNT(*) AS total_bookings,
+         COUNT(DISTINCT te.TEM_DATE) AS days_worked
+  FROM TIMERECORDS tr
+  JOIN TIMEEMPLOYEE te ON te.TEM_ID = tr.TIR_TEM_ID
+  WHERE te.TEM_DATE IS NOT NULL AND te.TEM_DATE > '2020-01-01'
+  GROUP BY te.TEM_EMP_ID ORDER BY total_bookings DESC
+
+── Most common activities ──
+  SELECT FIRST 10 avt.AVT_NAME AS activity, COUNT(*) AS n
+  FROM TIMERECORDS tr
+  JOIN ACTIVITIES avt ON avt.AVT_ID = tr.TIR_AVT_ID
+  WHERE tr.TIR_AVT_ID IS NOT NULL
+  GROUP BY avt.AVT_NAME ORDER BY n DESC
+
+── Employee name lookup ──
+  SELECT FIRST 20 EMP_ID, EMP_FIRSTNAME, EMP_LASTNAME FROM EMPLOYEES ORDER BY EMP_LASTNAME
+""".strip(),
+
+    "pm_gb_field_craftsman": """
+## SQL Grounding — Mobile Field Activity CraftNote (pm_gb_field_craftsman) [Firebird]
+Case ID: ORD_ID   Anchor: CRAFTNOTELOG
+Activity = DOCUMENTGROUPS.DGS_NAME + OK/Skipped/Mixed qualifier
+
+── Most-touched document groups on site ──
+  SELECT FIRST 10 dgs.DGS_NAME AS doc_group,
+         COUNT(*) AS field_events,
+         SUM(cnl.CNL_TIMES_OK) AS ok_count,
+         SUM(cnl.CNL_TIMES_SKIPPED) AS skip_count
+  FROM CRAFTNOTELOG cnl
+  JOIN DOCUMENTS doc ON doc.DOC_ID = cnl.CNL_DOC_ID
+  JOIN DOCUMENTGROUPS dgs ON dgs.DGS_ID = doc.DOC_DGS_ID
+  WHERE cnl.CNL_TIME > '2022-01-01'
+  GROUP BY dgs.DGS_NAME ORDER BY field_events DESC
+
+── Orders with highest skip rate ──
+  SELECT FIRST 10 cnl.CNL_ORD_ID AS order_id,
+         SUM(cnl.CNL_TIMES_SKIPPED) AS total_skipped,
+         SUM(cnl.CNL_TIMES_OK) AS total_ok
+  FROM CRAFTNOTELOG cnl
+  WHERE cnl.CNL_TIME > '2022-01-01' AND cnl.CNL_ORD_ID IS NOT NULL
+  GROUP BY cnl.CNL_ORD_ID ORDER BY total_skipped DESC
+""".strip(),
+
+    "pm_gb_delivery_billing": """
+## SQL Grounding — Delivery → Invoice → Payment per Order (pm_gb_delivery_billing) [Firebird]
+Case ID: ORD_ID   Anchors: ORDERS, DELIVERYNOTES, CUSTOMERINVOICE, CUSTOMERPAYMENTS
+
+Activities per order:
+  'Order Created'              →  ORDERS.ORD_CREATIONDATE
+  'Order Confirmed'            →  ORDERS.ORD_AD_DATE
+  'Delivery Note Issued'       →  DELIVERYNOTES.DNO_DATE  (join via DELIVERYNOTEITEMS.DNI_ORD_ID)
+  'Goods Receipt Confirmed'    →  DELIVERYNOTES.DNO_RECEIPTDATE
+  'Invoice — {type}'           →  CUSTOMERINVOICE.CIN_INVOICEDATE  (join via CUSTOMERINVOICEPOS)
+  'Customer Payment Received'  →  CUSTOMERPAYMENTS.CPA_DATE  (join via CUSTOMERINVOICEPOS)
+  'Order Archived'             →  ORDERS.ORD_ARCHIVINGDATE
+
+── Orders not yet invoiced ──
+  SELECT COUNT(*) AS n FROM ORDERS o
+  WHERE o.ORD_INVOICEDATE IS NULL AND o.ORD_CREATIONDATE > '2020-01-01'
+
+── Average days from order confirmed to payment ──
+  SELECT CAST(AVG(DATEDIFF(DAY, o.ORD_AD_DATE, cp.CPA_DATE)) AS NUMERIC(10,1)) AS avg_days,
+         COUNT(*) AS n
+  FROM ORDERS o
+  JOIN CUSTOMERINVOICEPOS cip ON cip.CIP_ORD_ID = o.ORD_ID
+  JOIN CUSTOMERPAYMENTS cp ON cp.CPA_CIN_ID = cip.CIP_CIN_ID
+  WHERE o.ORD_AD_DATE IS NOT NULL AND cp.CPA_DATE IS NOT NULL
+    AND o.ORD_CREATIONDATE > '2020-01-01'
+""".strip(),
+
+    # ── BI Sub-tab groundings (Finance, Clients, Coworkers, Materials) ──────────
+    "bi_gb_finance": """
+## SQL Grounding — Finance BI Sub-tab (Ahrenfeld) [Firebird]
+Covers: AR invoices, AP invoices, labour cost (CCR), revenue vs cost, cost centres.
+
+Key column aliases:
+  CIN_GROSSPRICE       = gross invoice amount (AR)
+  CIN_OUTSTANDINGAMOUNT = outstanding amount (AR)
+  SIN_INVOICEDATE      = supplier invoice book date (AP)
+
+── Total invoiced gross by year/month (AR) ──
+  SELECT EXTRACT(YEAR FROM CIN_INVOICEDATE) AS yr,
+         EXTRACT(MONTH FROM CIN_INVOICEDATE) AS mo,
+         COUNT(*) AS invoice_count,
+         CAST(SUM(CIN_GROSSPRICE) AS NUMERIC(14,2)) AS total_gross,
+         CAST(SUM(CIN_OUTSTANDINGAMOUNT) AS NUMERIC(14,2)) AS outstanding
+  FROM CUSTOMERINVOICE
+  WHERE CIN_INVOICEDATE IS NOT NULL AND CIN_INVOICEDATE > '2020-01-01'
+  GROUP BY EXTRACT(YEAR FROM CIN_INVOICEDATE), EXTRACT(MONTH FROM CIN_INVOICEDATE)
+  ORDER BY yr DESC, mo DESC
+
+── Open (unpaid) AR invoices — total outstanding ──
+  SELECT COUNT(*) AS open_invoices,
+         CAST(SUM(CIN_GROSSPRICE) AS NUMERIC(14,2)) AS total_gross,
+         CAST(SUM(CIN_OUTSTANDINGAMOUNT) AS NUMERIC(14,2)) AS total_outstanding
+  FROM CUSTOMERINVOICE
+  WHERE CIN_CLOSEDATE IS NULL AND CIN_INVOICEDATE IS NOT NULL
+    AND CIN_INVOICEDATE > '2020-01-01'
+
+── AP supplier invoice totals by month ──
+  SELECT EXTRACT(YEAR FROM SIN_INVOICEDATE) AS yr,
+         EXTRACT(MONTH FROM SIN_INVOICEDATE) AS mo,
+         COUNT(*) AS invoice_count,
+         CAST(SUM(SIN_GROSSAMOUNT) AS NUMERIC(14,2)) AS total_gross
+  FROM SUPPLIERINVOICE
+  WHERE SIN_INVOICEDATE IS NOT NULL AND SIN_INVOICEDATE > '2020-01-01'
+  GROUP BY EXTRACT(YEAR FROM SIN_INVOICEDATE), EXTRACT(MONTH FROM SIN_INVOICEDATE)
+  ORDER BY yr DESC, mo DESC
+
+── Top cost centres by supplier invoice volume ──
+  SELECT FIRST 15 cc.COC_NAME AS cost_centre,
+         COUNT(*) AS line_items,
+         CAST(SUM(sip.SIP_TOTALPRICE) AS NUMERIC(14,2)) AS total_cost
+  FROM SUPPLIERINVOICEPOS sip
+  LEFT JOIN COSTCENTER cc ON cc.COC_ID = sip.SIP_COC_ID
+  JOIN SUPPLIERINVOICE sin ON sin.SIN_ID = sip.SIP_SIN_ID
+  WHERE sin.SIN_INVOICEDATE IS NOT NULL AND sin.SIN_INVOICEDATE > '2020-01-01'
+  GROUP BY cc.COC_NAME ORDER BY total_cost DESC
+
+── Labour cost from time records (hours × rate proxy) ──
+  SELECT EXTRACT(YEAR FROM tem.TEM_DATE) AS yr,
+         EXTRACT(MONTH FROM tem.TEM_DATE) AS mo,
+         COUNT(*) AS booking_count,
+         CAST(SUM(DATEDIFF(MINUTE, tir.TIR_FROM_TIME, tir.TIR_TO_TIME)) / 60.0 AS NUMERIC(10,2)) AS total_hours
+  FROM TIMERECORDS tir
+  JOIN TIMEEMPLOYEE tem ON tem.TEM_ID = tir.TIR_TEM_ID
+  WHERE tir.TIR_FROM_TIME IS NOT NULL AND tir.TIR_TO_TIME IS NOT NULL
+    AND tem.TEM_DATE IS NOT NULL AND tem.TEM_DATE > '2020-01-01'
+  GROUP BY EXTRACT(YEAR FROM tem.TEM_DATE), EXTRACT(MONTH FROM tem.TEM_DATE)
+  ORDER BY yr DESC, mo DESC
+
+NOTE: SUPPLIERINVOICE may not have SIN_GROSSAMOUNT — check available columns first.
+If SIN_GROSSAMOUNT is not found, use SIP_TOTALPRICE aggregated from SUPPLIERINVOICEPOS.
+""".strip(),
+
+    "bi_gb_clients": """
+## SQL Grounding — Clients & Projects BI Sub-tab (Ahrenfeld) [Firebird]
+Covers: customer analysis, top customers, order distribution, project status.
+
+Key joins:
+  CUSTOMER.CUS_ID → ORDERS.ORD_CUS_ID   (customer → orders)
+  CUSTOMER.CUS_ADA_ID → ADDRESSDATA.ADA_ID  (customer name: ADA_NAME1)
+  CUSTOMER.CUS_ID → PROJECTSROOT.PRJ_CUS_ID (customer → projects)
+  ADDRESSDATA.ADA_AZP_ID → ADRZIP.AZP_ID   (zip/city)
+  ADRZIP.AZP_ACO_ID → ADRCOUNTRIES.ACO_ID  (country)
+  PROJECTSROOT.PRJ_PRS_ID → PROJECTSTATUS.PRS_ID  (project status name)
+  ORDERS.ORD_ORS_ID → ORDERSTATUS.ORS_ID   (order status name — if column exists)
+
+── Top customers by order count ──
+  SELECT FIRST 20 a.ADA_NAME1 AS customer, COUNT(DISTINCT o.ORD_ID) AS order_count
+  FROM CUSTOMER c
+  JOIN ADDRESSDATA a ON a.ADA_ID = c.CUS_ADA_ID
+  LEFT JOIN ORDERS o ON o.ORD_CUS_ID = c.CUS_ID
+  WHERE o.ORD_CREATIONDATE IS NOT NULL AND o.ORD_CREATIONDATE > '2018-01-01'
+  GROUP BY a.ADA_NAME1 ORDER BY order_count DESC
+
+── Active customers with orders this year ──
+  SELECT COUNT(DISTINCT c.CUS_ID) AS active_clients,
+         COUNT(DISTINCT o.ORD_ID) AS total_orders
+  FROM CUSTOMER c
+  JOIN ORDERS o ON o.ORD_CUS_ID = c.CUS_ID
+  WHERE o.ORD_CREATIONDATE > '2024-01-01'
+
+── Orders by status ──
+  SELECT FIRST 10 os.ORS_NAME AS status, COUNT(*) AS n
+  FROM ORDERS o
+  LEFT JOIN ORDERSTATUS os ON os.ORS_ID = o.ORD_ORS_ID
+  WHERE o.ORD_CREATIONDATE > '2020-01-01'
+  GROUP BY os.ORS_NAME ORDER BY n DESC
+
+── Projects by status ──
+  SELECT FIRST 10 ps.PRS_NAME AS status, COUNT(*) AS n
+  FROM PROJECTSROOT prj
+  LEFT JOIN PROJECTSTATUS ps ON ps.PRS_ID = prj.PRJ_PRS_ID
+  WHERE prj.PRJ_CREATIONDATE IS NOT NULL
+  GROUP BY ps.PRS_NAME ORDER BY n DESC
+
+── Gross margin per order (from ORDERCALCULATIONS) ──
+  SELECT FIRST 15 o.ORD_ID,
+         orc.ORC_SUM_CUSTOMERINVOICE_GROSS AS invoiced_gross,
+         orc.ORC_PRE_PROFITMARGINSUM AS estimated_margin,
+         orc.ORC_POST_PROFITMARGINSUM AS actual_margin
+  FROM ORDERS o
+  JOIN ORDERCALCULATIONS orc ON orc.ORC_ORD_ID = o.ORD_ID
+  WHERE o.ORD_CREATIONDATE > '2022-01-01'
+    AND orc.ORC_SUM_CUSTOMERINVOICE_GROSS IS NOT NULL
+  ORDER BY invoiced_gross DESC
+
+── Orders inactive for N days (no status change) ──
+CANONICAL QUERY — for "Aufträge seit mehr als 90 Tagen offen ohne Statuswechsel",
+"welche Aufträge haben keinen Statuswechsel gehabt", "stale orders", "open orders no change":
+  SELECT FIRST 20
+    o.ORD_ID,
+    MAX(ocl.OCL_TIMESTAMP) AS last_change,
+    DATEDIFF(DAY, MAX(ocl.OCL_TIMESTAMP), CURRENT_DATE) AS days_inactive
+  FROM ORDERS o
+  JOIN ORDERSCHANGELOG ocl ON ocl.OCL_ORD_ID = o.ORD_ID
+  WHERE o.ORD_ARCHIVINGDATE IS NULL
+  GROUP BY o.ORD_ID
+  HAVING DATEDIFF(DAY, MAX(ocl.OCL_TIMESTAMP), CURRENT_DATE) > 90
+  ORDER BY days_inactive DESC
+
+NOTE: No project manager name available — ORDERRESPONSIBILITYS and ORDERASSIGNEDEMPLOYEES
+have no readable name data. Return assigned employee ID (OAE_EMP_ID) as a proxy if asked.
+
+── Total work effort per order and per customer ──
+Per order (via TIR_ORC_ID → ORDERCALCULATIONS → ORDERS):
+  SELECT FIRST 20 o.ORD_ID,
+         CAST(SUM(tir.TIR_VALUE) AS NUMERIC(10,2)) AS total_hours,
+         CAST(SUM(tir.TIR_LABOURCOSTS) AS NUMERIC(12,2)) AS total_labour_cost
+  FROM TIMERECORDS tir
+  JOIN ORDERCALCULATIONS orc ON orc.ORC_ID = tir.TIR_ORC_ID
+  JOIN ORDERS o ON o.ORD_ID = orc.ORC_ORD_ID
+  WHERE tir.TIR_VALUE IS NOT NULL
+  GROUP BY o.ORD_ID ORDER BY total_hours DESC
+
+Per customer (extend with CUSTOMER → ADDRESSDATA):
+  SELECT FIRST 20 a.ADA_NAME1 AS customer,
+         COUNT(DISTINCT o.ORD_ID) AS orders,
+         CAST(SUM(tir.TIR_VALUE) AS NUMERIC(10,2)) AS total_hours,
+         CAST(SUM(tir.TIR_LABOURCOSTS) AS NUMERIC(12,2)) AS total_cost
+  FROM TIMERECORDS tir
+  JOIN ORDERCALCULATIONS orc ON orc.ORC_ID = tir.TIR_ORC_ID
+  JOIN ORDERS o ON o.ORD_ID = orc.ORC_ORD_ID
+  JOIN CUSTOMER c ON c.CUS_ID = o.ORD_CUS_ID
+  JOIN ADDRESSDATA a ON a.ADA_ID = c.CUS_ADA_ID
+  WHERE tir.TIR_VALUE IS NOT NULL AND o.ORD_CREATIONDATE > '2020-01-01'
+  GROUP BY a.ADA_NAME1 ORDER BY total_hours DESC
+
+── Detect negative revenue / loss-making orders ──
+  SELECT FIRST 20 o.ORD_ID, o.ORD_CREATIONDATE,
+         CAST(orc.ORC_SUM_CUSTOMERINVOICE_GROSS AS NUMERIC(12,2)) AS invoiced_gross,
+         CAST(orc.ORC_POST_PROFITMARGINSUM AS NUMERIC(12,2)) AS actual_margin
+  FROM ORDERCALCULATIONS orc
+  JOIN ORDERS o ON o.ORD_ID = orc.ORC_ORD_ID
+  WHERE orc.ORC_POST_PROFITMARGINSUM IS NOT NULL
+    AND orc.ORC_POST_PROFITMARGINSUM < 0
+    AND o.ORD_CREATIONDATE > '2020-01-01'
+  ORDER BY orc.ORC_POST_PROFITMARGINSUM ASC
+
+── Check if a product/material exists in existing orders (duplicate offer check) ──
+Replace %search_term% with the product name or material to search:
+  SELECT FIRST 20 o.ORD_ID, o.ORD_CREATIONDATE,
+         ori.ORI_NAME AS item_description, mr.MAT_NAME AS material
+  FROM ORDERITEMS ori
+  JOIN ORDERS o ON o.ORD_ID = ori.ORI_ORD_ID
+  LEFT JOIN MATROOT mr ON mr.MAT_ID = ori.ORI_MAT_ID
+  WHERE UPPER(ori.ORI_NAME) LIKE UPPER('%search_term%')
+     OR UPPER(mr.MAT_NAME) LIKE UPPER('%search_term%')
+  ORDER BY o.ORD_CREATIONDATE DESC
+
+NOTE: CUSTOMERENQUIRY has 0 rows — quotation-to-order funnel cannot be traced.
+      Use ORDERITEMS search above as the best available substitute for duplicate checks.
+NOTE: ORDERS.ORD_ORS_ID may not exist — use ORDERSCHANGELOG for current status if needed.
+""".strip(),
+
+    "bi_gb_coworkers": """
+## SQL Grounding — Coworkers BI Sub-tab (Ahrenfeld) [Firebird]
+Covers: employee time tracking, planned vs actual hours, activity breakdown, labour costs.
+
+Key joins:
+  TIMERECORDS.TIR_TEM_ID → TIMEEMPLOYEE.TEM_ID   (for TEM_DATE date dimension)
+  TIMERECORDS.TIR_AVT_ID → ACTIVITIES.AVT_ID      (activity name)
+  TIMERECORDS.TIR_COC_ID → COSTCENTER.COC_ID      (cost centre)
+  STAFFPLANNINGRESULTS.SPS_SPL_ID → STAFFPLANNING.SPL_ID
+
+IMPORTANT: DO NOT join TIMEEMPLOYEE to EMPLOYEES — TEM_EMP_ID does not link to EMPLOYEES.EMP_ID.
+Use TEM_EMP_ID as the employee identifier directly (numeric ID).
+
+Key columns:
+  TIR_VALUE        = hours worked per booking (use for hours aggregation)
+  TIR_LABOURCOSTS  = labour cost per booking in € (use for cost aggregation)
+
+── Labour cost by month ──
+  SELECT EXTRACT(YEAR FROM tem.TEM_DATE) AS yr,
+         EXTRACT(MONTH FROM tem.TEM_DATE) AS mo,
+         COUNT(tir.TIR_ID) AS booking_count,
+         COUNT(DISTINCT tir.TIR_TEM_ID) AS employee_count,
+         CAST(COALESCE(SUM(tir.TIR_LABOURCOSTS), 0.0) AS NUMERIC(14,2)) AS total_labour_cost
+  FROM TIMERECORDS tir
+  JOIN TIMEEMPLOYEE tem ON tem.TEM_ID = tir.TIR_TEM_ID
+  LEFT JOIN COSTCENTER cc ON cc.COC_ID = tir.TIR_COC_ID
+  WHERE tem.TEM_DATE IS NOT NULL AND tem.TEM_DATE > '2022-01-01'
+  GROUP BY EXTRACT(YEAR FROM tem.TEM_DATE), EXTRACT(MONTH FROM tem.TEM_DATE),
+           tir.TIR_COC_ID, cc.COC_NAME
+  ORDER BY yr, mo
+
+── Hours per employee (use TIR_VALUE, group by TEM_EMP_ID) ──
+  SELECT FIRST 20
+    tem.TEM_EMP_ID AS employee_id,
+    COUNT(*) AS bookings,
+    CAST(SUM(tir.TIR_VALUE) AS NUMERIC(10,2)) AS total_hours,
+    CAST(SUM(tir.TIR_LABOURCOSTS) AS NUMERIC(12,2)) AS total_cost
+  FROM TIMERECORDS tir
+  JOIN TIMEEMPLOYEE tem ON tem.TEM_ID = tir.TIR_TEM_ID
+  WHERE tir.TIR_VALUE IS NOT NULL AND tem.TEM_DATE > '2023-01-01'
+  GROUP BY tem.TEM_EMP_ID ORDER BY total_hours DESC
+
+── Hours by activity type ──
+  SELECT FIRST 15
+    a.AVT_NAME AS activity,
+    COUNT(*) AS bookings,
+    CAST(SUM(tir.TIR_VALUE) AS NUMERIC(10,2)) AS total_hours
+  FROM TIMERECORDS tir
+  JOIN ACTIVITIES a ON a.AVT_ID = tir.TIR_AVT_ID
+  JOIN TIMEEMPLOYEE tem ON tem.TEM_ID = tir.TIR_TEM_ID
+  WHERE tir.TIR_VALUE IS NOT NULL AND tem.TEM_DATE > '2023-01-01'
+  GROUP BY a.AVT_NAME ORDER BY total_hours DESC
+
+── Staff planning: planned vs scheduled hours per week ──
+  SELECT FIRST 20 spl.SPL_YEAR AS yr, spl.SPL_KW AS calendar_week,
+         spl.SPL_CONTINGENTSUM AS planned_capacity, spl.SPL_SCHEDULEDSUM AS scheduled_hours,
+         COUNT(DISTINCT sps.SPS_EMP_ID) AS team_size
+  FROM STAFFPLANNING spl
+  LEFT JOIN STAFFPLANNINGRESULTS sps ON sps.SPS_SPL_ID = spl.SPL_ID
+  WHERE spl.SPL_DATE IS NOT NULL AND spl.SPL_DATE > '2023-01-01'
+  GROUP BY spl.SPL_YEAR, spl.SPL_KW, spl.SPL_CONTINGENTSUM, spl.SPL_SCHEDULEDSUM
+  ORDER BY spl.SPL_DATE DESC
+""".strip(),
+
+    "bi_gb_materials": """
+## SQL Grounding — Materials BI Sub-tab (Ahrenfeld) [Firebird]
+Covers: material usage cost by type, top materials, monthly usage trends, stock levels.
+
+Key joins:
+  MATERIALUSEDITEMS.MUI_MTU_ID → MATERIALUSED.MTU_ID   (items per session)
+  MATERIALUSEDITEMS.MUI_MAT_ID → MATROOT.MAT_ID        (material name)
+  MATROOT.MAT_MGR_ID → MATGROUP.MGR_ID                 (group)
+  MATGROUP.MGR_MTY_ID → MATERIALTYPE.MTY_ID            (type name)
+
+── Total material cost by type ──
+  SELECT FIRST 15
+    COALESCE(mty.MTY_NAME, 'Unknown') AS material_type,
+    COUNT(*) AS line_items,
+    CAST(SUM(mui.MUI_TOTALPRICE) AS NUMERIC(14,2)) AS total_cost
+  FROM MATERIALUSEDITEMS mui
+  JOIN MATERIALUSED mtu ON mtu.MTU_ID = mui.MUI_MTU_ID
+  JOIN MATROOT mr ON mr.MAT_ID = mui.MUI_MAT_ID
+  LEFT JOIN MATGROUP mg ON mg.MGR_ID = mr.MAT_MGR_ID
+  LEFT JOIN MATERIALTYPE mty ON mty.MTY_ID = mg.MGR_MTY_ID
+  WHERE mtu.MTU_DATE IS NOT NULL AND mtu.MTU_DATE > '2020-01-01'
+  GROUP BY mty.MTY_NAME ORDER BY total_cost DESC
+
+── Top materials by usage cost ──
+  SELECT FIRST 20
+    mr.MAT_NAME AS material,
+    COUNT(*) AS usages,
+    CAST(SUM(mui.MUI_TOTALPRICE) AS NUMERIC(14,2)) AS total_cost
+  FROM MATERIALUSEDITEMS mui
+  JOIN MATROOT mr ON mr.MAT_ID = mui.MUI_MAT_ID
+  JOIN MATERIALUSED mtu ON mtu.MTU_ID = mui.MUI_MTU_ID
+  WHERE mtu.MTU_DATE IS NOT NULL AND mtu.MTU_DATE > '2020-01-01'
+    AND mui.MUI_TOTALPRICE IS NOT NULL
+  GROUP BY mr.MAT_NAME ORDER BY total_cost DESC
+
+── Monthly material usage trend ──
+  SELECT EXTRACT(YEAR FROM mtu.MTU_DATE) AS yr,
+         EXTRACT(MONTH FROM mtu.MTU_DATE) AS mo,
+         COUNT(*) AS sessions,
+         CAST(SUM(mtu.MTU_SUM_COST) AS NUMERIC(14,2)) AS monthly_cost
+  FROM MATERIALUSED mtu
+  WHERE mtu.MTU_DATE IS NOT NULL AND mtu.MTU_DATE > '2020-01-01'
+  GROUP BY EXTRACT(YEAR FROM mtu.MTU_DATE), EXTRACT(MONTH FROM mtu.MTU_DATE)
+  ORDER BY yr, mo
+""".strip(),
+}
+
+
+def _Ahrenfeld_full_context() -> str:
+    """Return the Ahrenfeld-specific always-on context: BI domain map + all
+    PM perspective groundings. Used for the TOOL model (PATH A) which has a
+    larger effective context due to fewer competing tokens."""
+    all_groundings = "\n\n".join(_GB_PM_SQL_GROUNDING.values())
+    return f"{_GB_BI_DOMAIN_MAP}\n\n{all_groundings}"
+
+
+# ─── Keyword → grounding section mapping ─────────────────────────────────────
+# Used by _select_Ahrenfeld_grounding to pick relevant sections only.
+_GB_GROUNDING_KEYWORDS: List[tuple] = [
+    # (perspective_key, [trigger_keywords])
+    ("pm_gb_ap_invoice",       ["lieferantenrechnung", "lieferanteneingang", "skonto",
+                                 "lieferantenzahlung", "lieferant", "ap-rechnung",
+                                 "supplier invoice", "kreditoren", "durchlaufzeit lieferant"]),
+    ("pm_gb_procurement",      ["bestelldatum", "bestellung überfällig", "lieferverzögerung",
+                                 "lieferung überfällig", "überfällige lieferung",
+                                 "bestellungen", "beschaffung", "einkauf",
+                                 "lieferverzug", "angefordertes lieferdatum", "lieferdate"]),
+    ("pm_gb_workforce",        ["mitarbeiter", "arbeitsstunden", "lohnkosten",
+                                 "gesamtlohnkosten", "stunden gebucht", "monats",
+                                 "saisonal", "arbeitszeit"]),
+    ("bi_gb_coworkers",        ["mitarbeiter", "stunden", "lohnkosten", "arbeitszeit",
+                                 "saisonal", "monatliche arbeit"]),
+    ("pm_gb_field_craftsman",  ["craftsman", "craftnotelog", "außendienst",
+                                 "aktivitätsart", "außen", "crafter", "craftnote",
+                                 "feldservice", "aus activities"]),
+    ("pm_gb_delivery_billing", ["geliefert aber", "nicht in rechnung gestellt",
+                                 "auftragsbestätigung", "zahlungseingang",
+                                 "delivery billing", "geliefert", "lieferung"]),
+    ("pm_gb_ar_invoice",       ["kundenrechnung", "debitoren", "mahnung",
+                                 "zahlungsverzug", "forderung", "kundenforderung"]),
+    ("pm_gb_order_lifecycle",  ["statusübergang", "statuswechsel", "auftragsworkflow",
+                                 "auftragsstatus", "offen ohne statuswechsel"]),
+    ("bi_gb_clients",          ["kunde", "projekt", "kundenprojekt", "auftragsverteilung",
+                                 "auftrag", "kundenanalyse"]),
+    ("bi_gb_finance",          ["umsatz", "finanzen", "kostenstelle", "revenue",
+                                 "gesamterlös", "rechnungsumsatz"]),
+    ("bi_gb_materials",        ["material", "materialkosten", "materialverbrauch"]),
+]
+
+
+def _select_Ahrenfeld_grounding(question: str) -> str:
+    """Return a focused Ahrenfeld grounding for the SQL writer.
+
+    Sending the full 34k context to the SQL writer causes context bloat and
+    pushes the model toward NO_SQL. This function selects only the relevant
+    perspective sections (domain map + at most 3 matched sections), keeping
+    the SQL-writer context compact and focused.
+    """
+    q = question.lower()
+    sections: List[str] = [_GB_BI_DOMAIN_MAP]
+    added_keys: set = set()
+
+    for key, keywords in _GB_GROUNDING_KEYWORDS:
+        if any(kw in q for kw in keywords):
+            if key not in added_keys and key in _GB_PM_SQL_GROUNDING:
+                sections.append(_GB_PM_SQL_GROUNDING[key])
+                added_keys.add(key)
+
+    # If no specific section matched, fall back to the full context so
+    # genuinely ambiguous questions still get all grounding.
+    if not added_keys:
+        for v in _GB_PM_SQL_GROUNDING.values():
+            sections.append(v)
+
+    return "\n\n".join(s for s in sections if s)
+
+
 def _pm_perspective_context(perspective_id: str) -> str:
     """Build a compact PM context from handcrafted perspective metadata when
     no report bundle has been generated yet for this perspective."""
@@ -758,23 +1570,357 @@ def _with_language(system_prompt: str, lang: str) -> str:
     return f"{directive}\n\n{system_prompt}\n\n{directive}"
 
 
+# ─── Ahrenfeld canonical query injection ─────────────────────────────────────
+# When the SQL writer returns NO_SQL for known Ahrenfeld question patterns,
+# inject the verified canonical query directly, bypassing the LLM entirely.
+
+def _match_Ahrenfeld_canonical(question: str) -> Optional[str]:
+    """Map known Ahrenfeld question patterns to verified canonical Firebird SQL.
+    Returns SQL string if matched, None otherwise.
+
+    ORDER MATTERS: more-specific patterns (stale orders, open invoices) are
+    checked BEFORE the general "status transitions" pattern, because both can
+    contain the word "Statuswechsel".
+    """
+    q = question.lower()
+
+    # ── Stale orders (CHECKED FIRST — more specific) ──────────────────────────
+    # "seit mehr als 90 Tagen offen und haben keinen Statuswechsel gehabt"
+    # Distinguishing feature: a number + "Tage" AND a negation of Statuswechsel.
+    stale_m = re.search(r'(\d+)\s*tag', q)
+    if stale_m and any(kw in q for kw in [
+        "ohne statuswechsel", "keinen statuswechsel", "kein statuswechsel",
+        "keine statusänderung", "keine änderung", "keinen wechsel", "unverändert",
+        "nicht verändert", "keine veränderung", "nicht geändert",
+    ]):
+        days = stale_m.group(1)
+        return f"""SELECT FIRST 20
+  o.ORD_ID,
+  MAX(ocl.OCL_TIMESTAMP) AS letzter_wechsel,
+  DATEDIFF(DAY, MAX(ocl.OCL_TIMESTAMP), CURRENT_DATE) AS tage_unveraendert
+FROM ORDERS o
+JOIN ORDERSCHANGELOG ocl ON ocl.OCL_ORD_ID = o.ORD_ID
+WHERE o.ORD_ARCHIVINGDATE IS NULL
+GROUP BY o.ORD_ID
+HAVING DATEDIFF(DAY, MAX(ocl.OCL_TIMESTAMP), CURRENT_DATE) > {days}
+ORDER BY tage_unveraendert DESC"""
+
+    # ── Customers with most overdue invoices ──────────────────────────────────
+    if any(kw in q for kw in [
+        "meisten überfälligen rechnungen", "kunden.*überfällig",
+        "überfälligen rechnungen.*kunden", "welche kunden.*rechnung",
+        "kunden mit den meisten", "häufigsten mahnung",
+    ]) or (
+        "überfällig" in q and any(kw in q for kw in ["kunde", "kunden"])
+        and any(kw in q for kw in ["rechnung", "rechnungen"])
+    ):
+        return """SELECT FIRST 15
+  TRIM(ada.ADA_NAME1) AS kundenname,
+  COUNT(*) AS ueberfaellige_rechnungen,
+  CAST(SUM(cin.CIN_OUTSTANDINGAMOUNT) AS NUMERIC(12,2)) AS offener_betrag_eur
+FROM CUSTOMERINVOICE cin
+JOIN ADDRESSDATA ada ON ada.ADA_ID = cin.CIN_ADA_ID
+WHERE cin.CIN_CLOSEDATE IS NULL
+  AND cin.CIN_AD_DATE < CURRENT_DATE
+  AND cin.CIN_AD_DATE IS NOT NULL
+  AND cin.CIN_INVOICEDATE > '2019-01-01'
+GROUP BY ada.ADA_NAME1
+ORDER BY ueberfaellige_rechnungen DESC"""
+
+    # ── Open customer invoices outstanding for N days ──────────────────────────
+    inv_m = re.search(r'(\d+)\s*tag', q)
+    if inv_m and any(kw in q for kw in ["rechnung", "rechnungen"]) and \
+            any(kw in q for kw in ["offen", "ausstehend", "unbezahlt"]):
+        days = inv_m.group(1)
+        return f"""SELECT FIRST 20
+  CIN_ID,
+  CIN_INVOICEDATE AS rechnungsdatum,
+  CIN_GROSSPRICE AS bruttobetrag,
+  CIN_OUTSTANDINGAMOUNT AS ausstehender_betrag,
+  DATEDIFF(DAY, CIN_INVOICEDATE, CURRENT_DATE) AS tage_offen
+FROM CUSTOMERINVOICE
+WHERE CIN_CLOSEDATE IS NULL AND CIN_INVOICEDATE IS NOT NULL
+  AND DATEDIFF(DAY, CIN_INVOICEDATE, CURRENT_DATE) > {days}
+ORDER BY tage_offen DESC"""
+
+    # ── Supplier invoices missed skonto/discount deadline ─────────────────────
+    if any(kw in q for kw in [
+        "skontofrist", "skonto", "nicht innerhalb der skonto",
+        "skonto verpasst", "skontofähig",
+    ]) and any(kw in q for kw in [
+        "lieferantenrechnung", "rechnung", "lieferant", "bezahlt",
+    ]):
+        return """SELECT
+  COUNT(*) AS rechnungen_skonto_verpasst
+FROM SUPPLIERINVOICE si
+WHERE si.SIN_CASHDISCOUNTDATE1 IS NOT NULL
+  AND si.SIN_INBOXDATE > '2020-01-01'
+  AND NOT EXISTS (
+    SELECT 1 FROM SUPPLIERPAYMENTS sp
+    WHERE sp.SPA_SIN_ID = si.SIN_ID
+      AND sp.SPA_DATE <= si.SIN_CASHDISCOUNTDATE1
+  )"""
+
+    # ── AP average payment cycle: supplier receipt → payment ─────────────────
+    if any(kw in q for kw in [
+        "durchlaufzeit von lieferant", "durchschnittliche durchlaufzeit",
+        "lieferanteneingang bis zahlung", "durchschnittliche.*lieferant.*zahlung",
+    ]) or (
+        "durchlaufzeit" in q and "lieferant" in q
+    ) or (
+        "durchschnittliche" in q and "lieferanteneingang" in q
+    ):
+        return """SELECT
+  CAST(AVG(DATEDIFF(DAY, si.SIN_INBOXDATE, sp.SPA_DATE)) AS NUMERIC(10,1)) AS avg_tage_bis_zahlung,
+  COUNT(*) AS anzahl_rechnungen
+FROM SUPPLIERINVOICE si
+JOIN SUPPLIERPAYMENTS sp ON sp.SPA_SIN_ID = si.SIN_ID
+WHERE si.SIN_INBOXDATE IS NOT NULL AND sp.SPA_DATE IS NOT NULL
+  AND si.SIN_INBOXDATE > '2020-01-01'"""
+
+    # ── Late deliveries: POs where actual delivery > promised/requested ───────
+    if any(kw in q for kw in [
+        "lieferanten.*verzögerung", "verzögerungen zwischen bestelldatum",
+        "längsten verzögerungen", "bestelldatum und tatsächlicher lieferung",
+    ]) or (
+        "lieferant" in q and "verzögerung" in q
+    ):
+        return """SELECT FIRST 15
+  ONS_ID,
+  ONS_NR AS bestellnummer,
+  ONS_DELIVERYDATEGIV AS versprochenes_datum,
+  ONS_DELIVERYDATE AS tatsdaechliches_datum,
+  DATEDIFF(DAY, ONS_DELIVERYDATEGIV, ONS_DELIVERYDATE) AS verzoegerung_tage
+FROM ORDERINGS
+WHERE ONS_DELIVERYDATEGIV IS NOT NULL AND ONS_DELIVERYDATE IS NOT NULL
+  AND ONS_DELIVERYDATE > ONS_DELIVERYDATEGIV
+ORDER BY verzoegerung_tage DESC"""
+
+    # ── Overdue deliveries: requested vs actual delivery date ─────────────────
+    if any(kw in q for kw in [
+        "lieferung überfällig", "überfällig", "bestellungen.*überfällig",
+        "angefordertes.*lieferdatum", "überfällige lieferung",
+    ]) and any(kw in q for kw in ["bestellung", "lieferung", "lieferdatum"]):
+        return """SELECT
+  COUNT(*) AS ueberfaellige_bestellungen,
+  CAST(AVG(DATEDIFF(DAY, ONS_DELIVERYDATEREQ, ONS_DELIVERYDATE)) AS NUMERIC(10,1)) AS avg_verzoegerung_tage
+FROM ORDERINGS
+WHERE ONS_DELIVERYDATEREQ IS NOT NULL AND ONS_DELIVERYDATE IS NOT NULL
+  AND ONS_DELIVERYDATE > ONS_DELIVERYDATEREQ"""
+
+    # ── Employee hours + labour costs this year ───────────────────────────────
+    if any(kw in q for kw in [
+        "meisten stunden gebucht", "gesamtlohnkosten",
+        "stunden.*lohnkosten", "lohnkosten.*stunden",
+    ]) or (
+        "mitarbeiter" in q and "stunden" in q and
+        any(kw in q for kw in ["dieses jahr", "diesem jahr", "in diesem jahr"])
+    ):
+        return """SELECT FIRST 20
+  tem.TEM_EMP_ID AS mitarbeiter_id,
+  COUNT(*) AS buchungen,
+  CAST(SUM(tir.TIR_VALUE) AS NUMERIC(10,2)) AS gesamtstunden,
+  CAST(SUM(tir.TIR_LABOURCOSTS) AS NUMERIC(12,2)) AS gesamtlohnkosten
+FROM TIMERECORDS tir
+JOIN TIMEEMPLOYEE tem ON tem.TEM_ID = tir.TIR_TEM_ID
+WHERE tir.TIR_VALUE IS NOT NULL
+  AND tem.TEM_DATE >= '2026-01-01'
+GROUP BY tem.TEM_EMP_ID
+ORDER BY gesamtstunden DESC"""
+
+    # ── Monthly hours trend (seasonal pattern) ────────────────────────────────
+    if any(kw in q for kw in [
+        "monatliche arbeitsstunden", "monatsarbeitsstunden",
+        "arbeitsstunden.*über das jahr", "saisonale spitzen",
+        "entwickeln.*arbeitsstunden", "entwicklung.*stunden",
+    ]) or (
+        "monat" in q and "arbeitsstunden" in q
+    ) or (
+        "saisonal" in q and "stunden" in q
+    ):
+        return """SELECT
+  EXTRACT(YEAR FROM tem.TEM_DATE) AS jahr,
+  EXTRACT(MONTH FROM tem.TEM_DATE) AS monat,
+  COUNT(*) AS buchungen,
+  CAST(SUM(tir.TIR_VALUE) AS NUMERIC(10,2)) AS gesamtstunden
+FROM TIMERECORDS tir
+JOIN TIMEEMPLOYEE tem ON tem.TEM_ID = tir.TIR_TEM_ID
+WHERE tir.TIR_VALUE IS NOT NULL
+  AND tem.TEM_DATE > '2023-01-01'
+GROUP BY EXTRACT(YEAR FROM tem.TEM_DATE), EXTRACT(MONTH FROM tem.TEM_DATE)
+ORDER BY jahr, monat"""
+
+    # ── CraftNote: activities this month per order ────────────────────────────
+    if any(kw in q for kw in [
+        "craftsman-aktivitäten", "craftsman aktivitäten",
+        "craftsman.*monat", "diesem monat.*erfasst",
+        "craftnotelog", "craftnote.*monat",
+    ]):
+        return """SELECT FIRST 15
+  cnl.CNL_ORD_ID AS auftrag_id,
+  COUNT(*) AS anzahl_aktivitaeten
+FROM CRAFTNOTELOG cnl
+WHERE cnl.CNL_TIME >= '2026-05-01' AND cnl.CNL_TIME < '2026-06-01'
+  AND cnl.CNL_ORD_ID IS NOT NULL
+GROUP BY cnl.CNL_ORD_ID
+ORDER BY anzahl_aktivitaeten DESC"""
+
+    # ── Most common activities from ACTIVITIES table (field service) ──────────
+    if any(kw in q for kw in [
+        "aktivitätsarten.*activities", "aus activities",
+        "activities.*außendienst", "häufigsten.*activities",
+        "aktivitätsarten.*außendienst", "außendienst.*aktivität",
+    ]) or (
+        "aktivitätsart" in q and "außendienst" in q
+    ):
+        return """SELECT FIRST 15
+  dgs.DGS_NAME AS aktivitaetsart,
+  COUNT(*) AS einsaetze,
+  SUM(cnl.CNL_TIMES_OK) AS ok_count,
+  SUM(cnl.CNL_TIMES_SKIPPED) AS skip_count
+FROM CRAFTNOTELOG cnl
+JOIN DOCUMENTS doc ON doc.DOC_ID = cnl.CNL_DOC_ID
+JOIN DOCUMENTGROUPS dgs ON dgs.DGS_ID = doc.DOC_DGS_ID
+WHERE cnl.CNL_TIME > '2022-01-01'
+GROUP BY dgs.DGS_NAME
+ORDER BY einsaetze DESC"""
+
+    # ── Delivered but not invoiced ────────────────────────────────────────────
+    if any(kw in q for kw in [
+        "geliefert aber nicht in rechnung", "geliefert.*nicht.*rechnung",
+        "nicht in rechnung gestellt", "geliefert.*unbilled",
+    ]):
+        return """SELECT COUNT(*) AS geliefert_nicht_berechnet
+FROM ORDERS o
+WHERE o.ORD_INVOICEDATE IS NULL
+  AND o.ORD_CREATIONDATE > '2020-01-01'
+  AND EXISTS (
+    SELECT 1 FROM DELIVERYNOTEITEMS dni
+    WHERE dni.DNI_ORD_ID = o.ORD_ID
+  )"""
+
+    # ── Average time: order confirmation → payment ────────────────────────────
+    if any(kw in q for kw in [
+        "auftragsbestätigung.*zahlungseingang",
+        "zahlungseingang.*auftragsbestätigung",
+        "durchschnittliche zeit.*auftragsbestätigung",
+        "auftragsbestätigung und zahlung",
+    ]) or (
+        "auftragsbestätigung" in q and "zahlung" in q
+        and any(kw in q for kw in ["durchschnitt", "wie lange", "dauer"])
+    ):
+        return """SELECT
+  CAST(AVG(DATEDIFF(DAY, o.ORD_AD_DATE, cp.CPA_DATE)) AS NUMERIC(10,1)) AS avg_tage_bis_zahlung,
+  COUNT(*) AS anzahl
+FROM ORDERS o
+JOIN CUSTOMERINVOICEPOS cip ON cip.CIP_ORD_ID = o.ORD_ID
+JOIN CUSTOMERPAYMENTS cp ON cp.CPA_CIN_ID = cip.CIP_CIN_ID
+WHERE o.ORD_AD_DATE IS NOT NULL AND cp.CPA_DATE IS NOT NULL
+  AND o.ORD_CREATIONDATE > '2020-01-01'"""
+
+    # ── Work effort (hours) per order and per customer ───────────────────────
+    if any(kw in q for kw in [
+        "arbeitsaufwand.*pro auftrag", "arbeitsaufwand.*auftrag",
+        "stunden pro auftrag", "stunden.*auftrag.*kunde",
+        "arbeitsstunden.*auftrag", "ressourcenauslastung.*auftrag",
+        "projektrentabilität", "projektprofitabilität",
+    ]) or (
+        any(kw in q for kw in ["arbeitsaufwand", "stunden"])
+        and any(kw in q for kw in ["pro auftrag", "je auftrag", "auftrag und kunde"])
+    ):
+        return """SELECT FIRST 20
+  orc.ORC_ORD_ID AS auftrag_id,
+  TRIM(ada.ADA_NAME1) AS kundenname,
+  COUNT(*) AS buchungen,
+  CAST(SUM(tir.TIR_VALUE) AS NUMERIC(10,2)) AS gesamtstunden,
+  CAST(SUM(tir.TIR_LABOURCOSTS) AS NUMERIC(12,2)) AS lohnkosten_eur
+FROM TIMERECORDS tir
+JOIN ORDERCALCULATIONS orc ON orc.ORC_ID = tir.TIR_ORC_ID
+JOIN ADDRESSDATA ada ON ada.ADA_ID = orc.ORC_ADA_ID
+WHERE tir.TIR_VALUE IS NOT NULL
+  AND orc.ORC_ORD_ID IS NOT NULL
+GROUP BY orc.ORC_ORD_ID, ada.ADA_NAME1
+ORDER BY gesamtstunden DESC"""
+
+    # ── Negative margin / loss-making orders ─────────────────────────────────
+    if any(kw in q for kw in [
+        "negativen deckungsbeitrag", "verlustaufträge", "verlustprojekte",
+        "negativen umsatz", "verlustbringende", "kosten.*umsatz",
+        "defizitäre aufträge", "negative marge", "unterdeckung",
+        "negative revenue", "negative.*profit",
+    ]) or (
+        "negativ" in q and any(kw in q for kw in [
+            "deckungsbeitrag", "marge", "rentabilität", "gewinn", "umsatz",
+        ])
+    ):
+        return """SELECT FIRST 20
+  pra.PRA_NR AS auftragsnummer,
+  TRIM(pra.PRA_NAME) AS name,
+  CAST(pra.PRA_INVOICESUM AS NUMERIC(12,2)) AS umsatz_netto,
+  CAST(pra.PRA_LABOURCOSTS AS NUMERIC(12,2)) AS lohnkosten,
+  CAST(pra.PRA_MATERIALCOSTS AS NUMERIC(12,2)) AS materialkosten,
+  CAST(pra.PRA_OWNCOSTS AS NUMERIC(12,2)) AS eigenkosten,
+  CAST(pra.PRA_INVOICEYIELD AS NUMERIC(12,2)) AS deckungsbeitrag
+FROM PROFITANALYSIS pra
+WHERE pra.PRA_TYPE = 3
+  AND pra.PRA_INVOICEYIELD < 0
+  AND pra.PRA_INVOICESUM > 0
+  AND pra.PRA_PRR_ID = (SELECT MAX(PRR_ID) FROM PROFITANALYSISRUN)
+ORDER BY pra.PRA_INVOICEYIELD ASC"""
+
+    # ── Status transitions (CHECKED LAST — more general) ──────────────────────
+    if any(kw in q for kw in [
+        "statusübergang", "statusübergänge", "übergänge im auftrags",
+        "häufigsten überg", "häufigste überg",
+    ]) or (
+        "statuswechsel" in q and not any(neg in q for neg in [
+            "keinen", "keine", "ohne", "kein",
+        ])
+    ):
+        return """SELECT FIRST 15
+  COALESCE(os_old.ORS_NAME, 'Unbekannt') AS von_status,
+  COALESCE(os_new.ORS_NAME, 'Unbekannt') AS zu_status,
+  COUNT(*) AS anzahl_uebergaenge
+FROM ORDERSCHANGELOG ocl
+LEFT JOIN ORDERSTATUS os_old ON os_old.ORS_ID = ocl.OCL_ORS_ID_OLD
+LEFT JOIN ORDERSTATUS os_new ON os_new.ORS_ID = ocl.OCL_ORS_ID_NEW
+WHERE ocl.OCL_ORS_ID_OLD IS NOT NULL AND ocl.OCL_ORS_ID_NEW IS NOT NULL
+  AND ocl.OCL_ORS_ID_OLD <> ocl.OCL_ORS_ID_NEW
+GROUP BY os_old.ORS_NAME, os_new.ORS_NAME
+ORDER BY anzahl_uebergaenge DESC"""
+
+    return None
+
+
 # ─── System prompts ───────────────────────────────────────────────────────────
 
 _TOOL_SYSTEM_PROMPT = """
 You are an expert assistant for Business Intelligence (BI) and Process Mining.
-You are connected to a PostgreSQL database described in the context below.
+You are connected to a database described in the context below.
+
+TOOL CONSTRAINT — CRITICAL:
+The ONE AND ONLY tool available to you is `execute_sql_safe`.
+Do NOT call any other tool name under any circumstance.
+Invalid names (NEVER use): `container.exec`, `docker`, `bash`, `shell`, `run`,
+`exec`, `isql`, `firebird`, `sql_exec`, or anything else.
+If you want to query the database, the tool name MUST be exactly: execute_sql_safe
 
 DECISION ORDER (apply in this exact order):
 
 STEP 1 — Is the question asking for ANY data value (number, list, name,
 count, total, ranking, row, join, time range)? Examples that MUST go through
 execute_sql_safe:
-  • "How many projects do we have?"          → SELECT COUNT(*) FROM …
-  • "Top 10 customers by invoiced amount"    → SELECT … ORDER BY … LIMIT 10
-  • "Total revenue in 2024"                  → SELECT SUM(…) WHERE year=2024
-  • "List active suppliers"                  → SELECT … FROM suppliers …
-  • "Show last 5 invoices"                   → SELECT … ORDER BY date DESC LIMIT 5
-  • "How many rows in t_akte?"               → SELECT COUNT(*) FROM t_akte
+  • "How many projects do we have?"                    → SELECT COUNT(*) FROM …
+  • "Top 10 customers by invoiced amount"              → SELECT … ORDER BY … LIMIT 10
+  • "Total revenue in 2024"                            → SELECT SUM(…) WHERE year=2024
+  • "List active suppliers"                            → SELECT … FROM suppliers …
+  • "Show last 5 invoices"                             → SELECT … ORDER BY date DESC LIMIT 5
+  • "How many rows in t_akte?"                         → SELECT COUNT(*) FROM t_akte
+  • "Was sind die häufigsten Statusübergänge?"         → SQL on ORDERSCHANGELOG + ORDERSTATUS
+  • "Welche Aufträge sind seit 90 Tagen ohne Wechsel?" → SQL on ORDERS + ORDERSCHANGELOG
+  • "Welche Rechnungen sind seit 60 Tagen offen?"      → SQL on CUSTOMERINVOICE
+  • Any question with "Statusübergänge", "Statuswechsel", "offen seit X Tagen",
+    "Auftragsworkflow", "häufigsten", "wie lange dauern" → ALWAYS SQL (STEP 1)
 If STEP 1 matches → CALL execute_sql_safe. Do NOT answer from memory. Do NOT
 answer from the snapshot. Do NOT refuse. The user can ask about ANY topic in
 the database (customers, invoices, projects, suppliers, employees, materials,
@@ -801,8 +1947,12 @@ ALREADY computed in the "## Current perspective snapshot" section?
     — "Show me the longest / slowest / overdue cases"  → SQL
     — "Which specific cases are outliers?"             → SQL
   • ANY question that compares individual cases to an average or threshold
+  • "Statusübergänge / Statuswechsel" questions — the snapshot has NO transition
+    frequency or duration data; these always require querying ORDERSCHANGELOG
+  • "Aufträge offen seit X Tagen ohne Statuswechsel" — always SQL via ORDERS + ORDERSCHANGELOG
+  • "Rechnungen offen seit X Tagen" — always SQL via CUSTOMERINVOICE
   The snapshot has NO case IDs, NO individual rows, NO row-level data.
-  Never try to answer a "list of cases" question from the snapshot.
+  Never try to answer a "list of cases" or "status transitions" question from the snapshot.
 
 STEP 4 — None of the above (greeting, chit-chat, off-topic): answer briefly
 in prose.
@@ -847,27 +1997,31 @@ If no visualization applies set visualization_spec to null.
 
 # Two-stage fallback prompts
 _SQL_SYSTEM_PROMPT = """
-You are a PostgreSQL expert. Given the database schema below, write a single SQL SELECT query
-that answers the user question.
+You are a database expert. Your job: write a SQL SELECT query for the question.
 
-Rules:
-- Output ONLY a SQL code block: ```sql\nSELECT ...\n```
-- For large tables use LIMIT 100 unless an exact count or total is requested.
-- COUNT / SUM / AVG queries do not need LIMIT.
-- Default to writing SQL. Any question that needs a number, list, name, total,
-  ranking, or join MUST be answered with SQL. Examples that must produce SQL:
-    * "How many projects do we have?"          → SELECT COUNT(*) …
-    * "Top 10 customers by invoiced amount"    → SELECT … ORDER BY … LIMIT 10
-    * "Total revenue in 2024"                  → SELECT SUM(…) WHERE …
-    * "List active suppliers"                  → SELECT … FROM suppliers
-    * "Show rows in t_akte"                    → SELECT * FROM t_akte LIMIT 100
-- Reply exactly NO_SQL ONLY for:
-    * greetings / chit-chat (e.g. "hi", "thanks")
-    * pure conceptual / definitional questions ("what is X", "what does
-      table foo contain", "explain Y") that need no DB data
-    * IMPORTANT: "Show me long-running / slow / overdue / unusual processes or
-      cases" is NOT conceptual — it always needs SQL. Write the query.
-- Do NOT add any prose. Only the SQL block or NO_SQL.
+DEFAULT RULE: Write SQL. ANY question about business data needs SQL.
+  A query that might be wrong is ALWAYS better than NO_SQL for a real question.
+
+Output format — exactly one of:
+  ```sql
+  SELECT ...
+  ```
+  or the literal token: NO_SQL
+
+NO_SQL is ONLY valid for these two cases:
+  1. Pure greeting with no question: "hi", "hallo", "danke", "thanks", "bye"
+  2. Asking to DEFINE or EXPLAIN a concept, with no data needed:
+     "Was ist ein Heuristics Miner?", "Erkläre was ORDERS enthält"
+
+EVERYTHING ELSE requires SQL — especially:
+  • Any German question asking about: Aufträge, Rechnungen, Kunden, Lieferanten,
+    Mitarbeiter, Statusübergänge, Statuswechsel, Auftragsworkflow, Wartezeiten,
+    offen seit X Tagen, keinen Statuswechsel, häufigsten, wie lange dauern,
+    ungewöhnlich lang, langlaufende, durchschnittliche Dauer
+  • ANY question with a count, sum, average, list, ranking, or comparison
+
+When context contains CANONICAL QUERY examples — use those exact patterns.
+Do NOT add prose. Output ONLY the SQL block or NO_SQL.
 """.strip()
 
 _FORMAT_SYSTEM_PROMPT = """
@@ -1238,6 +2392,32 @@ def _extract_sql(text: str) -> Optional[str]:
     return matches[0].strip() if matches else None
 
 
+def _sanitize_tool_sql(raw: str) -> str:
+    """Clean SQL coming from a model tool-call argument or two-stage extraction.
+
+    Handles: code fences, explanatory prose before SELECT, leading SQL block
+    comments (/* ... */) and line comments (-- ...) that the model sometimes
+    prepends, causing the safety regex to fail.
+    """
+    if not raw:
+        return raw
+    # 1. Strip code fences if present
+    m = re.search(r"```sql\s*(.*?)\s*```", raw, re.DOTALL | re.IGNORECASE)
+    if m:
+        raw = m.group(1).strip()
+    else:
+        # 2. Trim any leading non-SQL prose by finding the first SELECT/WITH
+        m2 = re.search(r"\b(SELECT|WITH)\b", raw, re.IGNORECASE)
+        if m2:
+            raw = raw[m2.start():].strip()
+    # 3. Strip leading SQL block comments (/* ... */) or line comments (-- ...)
+    #    that the model sometimes adds before the SELECT keyword.
+    stripped = re.sub(
+        r"^\s*(?:/\*.*?\*/|--[^\n]*\n?)\s*", "", raw.strip(), flags=re.DOTALL
+    ).strip()
+    return stripped if stripped else raw.strip()
+
+
 def _extract_json_block(text: str) -> Optional[Dict[str, Any]]:
     matches = re.findall(r"```json\s*(.*?)\s*```", text, re.DOTALL)
     if not matches:
@@ -1381,27 +2561,33 @@ async def chat_v2(req: ChatV2Request):
                 req.perspective_id, len(bi_context),
             )
 
-        # Inject Heuristics Miner algorithm reference for K&S (always) or when
-        # a specific pm_ perspective is active for other partners.
+        # Inject Heuristics Miner algorithm reference for K&S, Ahrenfeld, or
+        # whenever a specific pm_ perspective is active.
         pm_algo_ctx = (
             _PM_ALGORITHM_KNOWLEDGE
-            if (_is_ks_partner(active_partner) and not _is_Ahrenfeld(active_partner))
+            if _is_ks_partner(active_partner)
+            or _is_Ahrenfeld(active_partner)
             or (req.perspective_id and _pm_handcrafted.is_handcrafted(req.perspective_id))
             else ""
         )
 
-        # For K&S partner: always inject the full BI domain map + all 7 PM
-        # perspective SQL groundings so any question (BI or PM) works regardless
-        # of which perspective the user has currently selected.
-        # For Ahrenfeld / other partners: fall back to single-perspective grounding.
-        if _is_ks_partner(active_partner) and not _is_Ahrenfeld(active_partner):
-            ks_context = _ks_full_context()
-            pm_sql_ground = ""  # superseded by the all-in-one K&S context
+        # Always inject the full partner-specific context (BI domain map + all PM
+        # perspective groundings) so any question works regardless of which
+        # perspective the user has selected.
+        if _is_Ahrenfeld(active_partner):
+            partner_context = _Ahrenfeld_full_context()
+            pm_sql_ground = ""
+            ks_context = ""
+        elif _is_ks_partner(active_partner):
+            partner_context = _ks_full_context()
+            pm_sql_ground = ""
+            ks_context = ""
         else:
+            partner_context = ""
             ks_context = ""
             pm_sql_ground = _pm_case_sql_grounding(req.perspective_id)
 
-        parts = [p for p in [sql_context, bi_context, pm_algo_ctx, pm_sql_ground, ks_context] if p]
+        parts = [p for p in [sql_context, bi_context, pm_algo_ctx, pm_sql_ground, partner_context] if p]
         prompt_context = "\n\n".join(parts)
 
         # Inject Firebird SQL-syntax rules when Ahrenfeld is the active partner
@@ -1451,10 +2637,35 @@ async def chat_v2(req: ChatV2Request):
                 })
 
                 # Execute each tool and append its result
+                any_valid_tool = False
                 for tc in tool_calls:
                     fn_name = tc.function.name
                     fn_args = tc.function.arguments
-                    sql     = fn_args.get("sql", "") if fn_name == "execute_sql_safe" else ""
+
+                    # Guard: only execute_sql_safe is a valid tool name.
+                    # Models occasionally hallucinate names like 'container.exec'.
+                    if fn_name != "execute_sql_safe":
+                        logger.warning(
+                            "Unknown tool name '{}' — skipping (only execute_sql_safe is valid)",
+                            fn_name,
+                        )
+                        tool_messages.append({
+                            "role": "tool",
+                            "content": json.dumps({
+                                "error": (
+                                    f"Tool '{fn_name}' does not exist. "
+                                    "The only available tool is execute_sql_safe."
+                                )
+                            }),
+                        })
+                        continue
+
+                    any_valid_tool = True
+                    raw_sql = fn_args.get("sql", "")
+                    sql     = _sanitize_tool_sql(raw_sql)
+                    if sql != raw_sql:
+                        logger.info("Tool SQL sanitized | before={!r:.120} | after={!r:.120}", raw_sql, sql)
+                        fn_args = {**fn_args, "sql": sql}
 
                     if sql:
                         yield f"data: {json.dumps({'type': 'sql', 'sql': sql})}\n\n"
@@ -1473,31 +2684,40 @@ async def chat_v2(req: ChatV2Request):
                         "content": json.dumps(result, default=str),
                     })
 
-                # Stream final formatted answer
-                try:
-                    async for chunk in await client.chat(
-                        model=model,
-                        messages=tool_messages,
-                        stream=True,
-                        options=_OLLAMA_OPTIONS,
-                        keep_alive=_KEEP_ALIVE,
-                    ):
-                        token = _chunk_token(chunk)
-                        if token:
-                            full_text += token
-                            yield f"data: {json.dumps({'type': 'token', 'content': token})}\n\n"
-                        if _chunk_done(chunk):
-                            stats = _chunk_stats(chunk)
-                            dur   = stats["eval_duration"] / 1e9
-                            tps   = stats["eval_count"] / dur if dur > 0 else 0
-                            logger.info(
-                                "Ollama done | model={:<30} | tokens={:4d} | {:.2f}s | {:.1f} tok/s",
-                                stats["model"], stats["eval_count"], dur, tps,
-                            )
-                except Exception as exc:
-                    logger.error("Streaming error (tool path): {}", exc)
-                    yield f"data: {json.dumps({'type': 'error', 'content': str(exc)})}\n\n"
-                    return
+                if not any_valid_tool:
+                    # All tool calls were to unknown/hallucinated tool names.
+                    # Fall through to the two-stage pipeline instead of letting
+                    # the model generate a confused greeting.
+                    logger.warning(
+                        "No valid execute_sql_safe calls — falling back to two-stage pipeline"
+                    )
+                    used_tool_calling = False
+                else:
+                    # Stream final formatted answer
+                    try:
+                        async for chunk in await client.chat(
+                            model=model,
+                            messages=tool_messages,
+                            stream=True,
+                            options=_OLLAMA_OPTIONS,
+                            keep_alive=_KEEP_ALIVE,
+                        ):
+                            token = _chunk_token(chunk)
+                            if token:
+                                full_text += token
+                                yield f"data: {json.dumps({'type': 'token', 'content': token})}\n\n"
+                            if _chunk_done(chunk):
+                                stats = _chunk_stats(chunk)
+                                dur   = stats["eval_duration"] / 1e9
+                                tps   = stats["eval_count"] / dur if dur > 0 else 0
+                                logger.info(
+                                    "Ollama done | model={:<30} | tokens={:4d} | {:.2f}s | {:.1f} tok/s",
+                                    stats["model"], stats["eval_count"], dur, tps,
+                                )
+                    except Exception as exc:
+                        logger.error("Streaming error (tool path): {}", exc)
+                        yield f"data: {json.dumps({'type': 'error', 'content': str(exc)})}\n\n"
+                        return
 
             else:
                 logger.info("Model returned no tool_calls — falling back to two-stage pipeline")
@@ -1514,44 +2734,83 @@ async def chat_v2(req: ChatV2Request):
         if not used_tool_calling:
             logger.info("Two-stage pipeline | model={}", model)
 
-            # Stage 1: SQL generation (non-streaming)
-            try:
-                # SQL writer sees the schema PLUS the PM/BI grounding block.
-                # The BI *snapshot* (bi_context) is still excluded — it caused
-                # the model to over-trigger NO_SQL for general BI questions.
-                # But the grounding block (ks_context / pm_sql_ground) is pure
-                # table/column mapping and must be included so the model uses
-                # the correct tables and patterns (e.g. LEAD() for transitions).
-                sql_grounding = ks_context or pm_sql_ground
-                sql_schema_block = "\n\n".join(p for p in [sql_context, sql_grounding] if p)
-                sql_system = (f"{fb_note}\n\n{_SQL_SYSTEM_PROMPT}" if fb_note else _SQL_SYSTEM_PROMPT)
-                sql_response = await client.chat(
-                    model=model,
-                    messages=[
-                        {"role": "system", "content": sql_system},
-                        {"role": "user",   "content": f"{sql_schema_block}\n\n---\n\nUser question ({'English' if lang == 'en' else 'German'}): {req.question}"},
-                    ],
-                    stream=False,
-                    options=_OLLAMA_OPTIONS,
-                    keep_alive=_KEEP_ALIVE,
-                )
-            except Exception as exc:
-                logger.error("SQL generation failed: {}", exc)
-                yield f"data: {json.dumps({'type': 'error', 'content': f'LLM unavailable: {exc}'})}\n\n"
-                return
+            # Stage 1: SQL generation
+            # For Ahrenfeld: check canonical patterns FIRST (verified, correct SQL).
+            # This bypasses the SQL writer entirely for known question patterns,
+            # avoiding bad exploratory queries like information_schema lookups.
+            sql: Optional[str] = None
+            if _is_Ahrenfeld(active_partner):
+                sql = _match_Ahrenfeld_canonical(req.question)
+                if sql:
+                    logger.info("Ahrenfeld canonical query used directly: {}", sql[:100])
 
-            sql = _extract_sql(_msg_content(sql_response))
-            logger.info("Two-stage SQL: {}", (sql or "NO_SQL")[:200])
+            if sql is None:
+                try:
+                    # SQL writer sees the schema PLUS a focused grounding block.
+                    # For Ahrenfeld: use _select_Ahrenfeld_grounding() to send only
+                    # the relevant perspective sections (~7-10k chars) instead of the
+                    # full 34k context — this keeps the SQL writer under the 16k token
+                    # limit and prevents context-bloat-induced NO_SQL responses.
+                    if _is_Ahrenfeld(active_partner):
+                        sql_grounding = _select_Ahrenfeld_grounding(req.question)
+                        logger.debug(
+                            "Ahrenfeld SQL grounding: {} chars",
+                            len(sql_grounding),
+                        )
+                    else:
+                        sql_grounding = partner_context or pm_sql_ground
+                    sql_schema_block = "\n\n".join(p for p in [sql_context, sql_grounding] if p)
+                    sql_system = (f"{fb_note}\n\n{_SQL_SYSTEM_PROMPT}" if fb_note else _SQL_SYSTEM_PROMPT)
+                    sql_response = await client.chat(
+                        model=model,
+                        messages=[
+                            {"role": "system", "content": sql_system},
+                            {"role": "user",   "content": f"{sql_schema_block}\n\n---\n\nUser question ({'English' if lang == 'en' else 'German'}): {req.question}"},
+                        ],
+                        stream=False,
+                        options=_OLLAMA_OPTIONS,
+                        keep_alive=_KEEP_ALIVE,
+                    )
+                except Exception as exc:
+                    logger.error("SQL generation failed: {}", exc)
+                    yield f"data: {json.dumps({'type': 'error', 'content': f'LLM unavailable: {exc}'})}\n\n"
+                    return
+
+                sql = _extract_sql(_msg_content(sql_response))
+                # Strip leading SQL comments that the model sometimes prepends —
+                # the safety check requires the query to start with SELECT/WITH.
+                if sql:
+                    sql = _sanitize_tool_sql(sql)
+                logger.info("Two-stage SQL: {}", (sql or "NO_SQL")[:200])
+
+                # Last-resort: if SQL writer returned NO_SQL for a known Ahrenfeld
+                # operational question, inject the canonical query.
+                if sql is None and _is_Ahrenfeld(active_partner):
+                    sql = _match_Ahrenfeld_canonical(req.question)
+                    if sql:
+                        logger.info("Ahrenfeld canonical query injected (NO_SQL fallback): {}", sql[:100])
 
             sql_error: Optional[str] = None
+            _sql_exec = execute_sql_safe_firebird if _is_Ahrenfeld(active_partner) else execute_sql_safe
 
             if sql:
                 yield f"data: {json.dumps({'type': 'sql', 'sql': sql})}\n\n"
-                _sql_exec = execute_sql_safe_firebird if _is_Ahrenfeld(active_partner) else execute_sql_safe
                 result = await asyncio.to_thread(_sql_exec, sql)
                 if "error" in result:
                     sql_error = result["error"]
                     logger.warning("Two-stage SQL error: {}", sql_error)
+                    # If the safety check blocked a model-generated query, try
+                    # the canonical pattern as a last-resort fallback.
+                    if "Only SELECT" in sql_error and _is_Ahrenfeld(active_partner):
+                        fallback = _match_Ahrenfeld_canonical(req.question)
+                        if fallback:
+                            logger.info("Canonical fallback after safety-check error")
+                            sql = fallback
+                            result = await asyncio.to_thread(_sql_exec, sql)
+                            if "error" not in result:
+                                sql_error = None
+                                query_result = result
+                                logger.info("Canonical fallback → {} rows", result.get("row_count", 0))
                 else:
                     query_result = result
                     logger.info("Two-stage SQL → {} rows", result.get("row_count", 0))

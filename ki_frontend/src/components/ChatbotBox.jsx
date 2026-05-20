@@ -155,7 +155,7 @@ function StructuredContent({ structured }) {
     // in multiline mode matches end-of-line AND end-of-string.
     const contentWithoutTables = content
       ? content
-          .replace(/^\|.*\|[ \t]*$/gm, "")
+          .replace(/^\|.*$/gm, "")
           .replace(/\n{3,}/g, "\n\n")
           .trim()
       : "";
@@ -505,7 +505,14 @@ const ChatbotBox = ({ filters } = {}) => {
                         "& em": { fontStyle: "italic" },
                         "& p": { mb: 0.75 },
                       }}
-                      dangerouslySetInnerHTML={{ __html: markdownToHtml(message.text || "") }}
+                      dangerouslySetInnerHTML={{
+                          __html: markdownToHtml(
+                            (message.text || "")
+                              .split("\n")
+                              .filter((l) => !l.trim().startsWith("|"))
+                              .join("\n")
+                          ),
+                        }}
                     />
                   )}
                   <Typography
