@@ -20,7 +20,8 @@ def execute_sql_safe(sql: str, max_rows: int = 500) -> Dict[str, Any]:
     """
     cleaned = sql.strip().lstrip(";").strip()
 
-    if not re.match(r"^\s*SELECT\b", cleaned, re.IGNORECASE):
+    # Allow both plain SELECT and CTEs (WITH ... AS (...) SELECT ...).
+    if not re.match(r"^\s*(SELECT|WITH)\b", cleaned, re.IGNORECASE):
         return {"error": "Only SELECT statements are allowed.", "sql": sql}
 
     forbidden = re.compile(
@@ -62,7 +63,7 @@ def execute_sql_safe_firebird(sql: str, max_rows: int = 500) -> Dict[str, Any]:
 
     cleaned = sql.strip().rstrip(";").strip()
 
-    if not re.match(r"^\s*SELECT\b", cleaned, re.IGNORECASE):
+    if not re.match(r"^\s*(SELECT|WITH)\b", cleaned, re.IGNORECASE):
         return {"error": "Only SELECT statements are allowed.", "sql": sql}
 
     forbidden = re.compile(

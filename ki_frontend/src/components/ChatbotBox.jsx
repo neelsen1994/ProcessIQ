@@ -33,10 +33,25 @@ function vizSpecToPlotly(spec) {
   if (!spec || !spec.data || spec.data.length === 0) return null;
   const { type, title, x, y, series } = spec;
 
+  // Resolve a column name against the actual row keys.
+  // Tries exact match first, then case-insensitive, then falls back to the
+  // n-th column so the chart still renders when the LLM uses display names
+  // instead of the real SQL column aliases.
+  const colKeys = Object.keys(spec.data[0] || {});
+  const resolveCol = (name, fallbackIndex = 0) => {
+    if (!name) return colKeys[fallbackIndex] ?? null;
+    if (colKeys.includes(name)) return name;
+    const lo = name.toLowerCase();
+    return colKeys.find((k) => k.toLowerCase() === lo) ?? colKeys[fallbackIndex] ?? name;
+  };
+
   if (type === "bar" || type === "line") {
-    const xVals = spec.data.map((row) => row[x]);
-    const yKeys = Array.isArray(y) ? y : series && series.length > 0 ? series : [y];
-    const traces = yKeys.filter(Boolean).map((key) => ({
+    const xCol = resolveCol(x, 0);
+    const xVals = spec.data.map((row) => row[xCol]);
+    const rawYKeys = Array.isArray(y) ? y : series && series.length > 0 ? series : [y];
+    const yKeys = rawYKeys.filter(Boolean).map((k) => resolveCol(k, 1));
+    if (yKeys.length === 0) return null;
+    const traces = yKeys.map((key) => ({
       type: type === "bar" ? "bar" : "scatter",
       mode: type === "line" ? "lines+markers" : undefined,
       name: key,
@@ -54,8 +69,10 @@ function vizSpecToPlotly(spec) {
   }
 
   if (type === "pie") {
-    const labels = spec.data.map((row) => row[x]);
-    const values = spec.data.map((row) => parseFloat(row[y]) || 0);
+    const xCol = resolveCol(x, 0);
+    const yCol = resolveCol(y, 1);
+    const labels = spec.data.map((row) => row[xCol]);
+    const values = spec.data.map((row) => parseFloat(row[yCol]) || 0);
     return {
       traces: [{ type: "pie", labels, values }],
       layout: { title, autosize: true },
@@ -67,8 +84,15 @@ function vizSpecToPlotly(spec) {
 
 // ─── Render structured message content ───────────────────────────────────────
 
+// Keywords that signal the user explicitly wants a chart/plot.
+const VIZ_INTENT_RE = /\b(plot|chart|graph|bar|pie|line|visuali[sz]\w*|diagram(?:m)?|grafik|balken(?:diagramm)?|kreisdiagramm|liniendiagramm|kurve)\b/i;
+
+function wantsVisualization(question) {
+  return VIZ_INTENT_RE.test(question || "");
+}
+
 function StructuredContent({ structured }) {
-  const { type, content, data, visualization_spec } = structured;
+  const { type, content, data, visualization_spec, question } = structured;
 
   const htmlContent = content ? markdownToHtml(content) : "";
 
@@ -93,8 +117,9 @@ function StructuredContent({ structured }) {
     />
   ) : null;
 
-  // Visualization (bar/line/pie)
+  // Visualization (bar/line/pie) — only when the user explicitly asked for it.
   if (
+    wantsVisualization(question) &&
     visualization_spec &&
     ["bar", "line", "pie"].includes(visualization_spec.type)
   ) {
@@ -125,8 +150,14 @@ function StructuredContent({ structured }) {
     const cols = tableData.length > 0 ? Object.keys(tableData[0]) : [];
     // Strip markdown tables from content so the structured MUI table below
     // isn't duplicated by the same table rendered as HTML.
+    // Strip every pipe-table line. The old regex required a trailing \n which
+    // missed the final row of the table (end of string has no \n). Using $
+    // in multiline mode matches end-of-line AND end-of-string.
     const contentWithoutTables = content
-      ? content.replace(/(?:^\|.*\|\s*\n)+/gm, "").trim()
+      ? content
+          .replace(/^\|.*\|[ \t]*$/gm, "")
+          .replace(/\n{3,}/g, "\n\n")
+          .trim()
       : "";
     const proseHtml = contentWithoutTables ? markdownToHtml(contentWithoutTables) : "";
     const proseBlock = proseHtml ? (
@@ -309,6 +340,7 @@ const ChatbotBox = ({ filters } = {}) => {
               content: event.content,
               data: event.data,
               visualization_spec: event.visualization_spec,
+              question,
             };
             setMessages((prev) =>
               prev.map((m) =>
