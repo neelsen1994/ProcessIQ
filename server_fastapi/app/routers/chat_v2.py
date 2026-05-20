@@ -225,6 +225,466 @@ do NOT run SQL for these structural graph questions.
 """.strip()
 
 
+# ─── Per-perspective SQL grounding ───────────────────────────────────────────
+# Injected into every prompt when a PM perspective is active.
+# Prevents the LLM from hallucinating table names (e.g. t_rechvorgang instead
+# of t_rechnung) — especially pronounced when the query is in German.
+
+_PM_CASE_SQL_GROUNDING: Dict[str, str] = {
+    "pm_ar_invoice": """
+## SQL Grounding — AR Invoice Lifecycle (pm_ar_invoice)
+
+Event log — activities per case (case_id = rnummer), all from t_rechnung:
+  'Invoice Created'    →  t_rechnung.datum        (always present)
+  'Payment Received'   →  t_rechnung.lastpaydate   (NULL or '1900-01-01' if not yet paid)
+
+Key columns for payment status:
+  offen    : 'T' = invoice is open/unpaid, 'F' = closed/paid  ← USE THIS for open invoice queries
+  gezahlt  : amount paid so far (numeric)
+  betrag   : total invoice amount (numeric)
+  lastpaydate : date of last payment — CAUTION: '1900-01-01' is a sentinel for "not paid yet",
+               NOT an actual payment date. To filter for truly unpaid: offen = 'T'
+               NOT lastpaydate IS NULL (misses the 1900-01-01 sentinel rows)
+
+CORRECT query for open/unpaid invoices:
+  SELECT * FROM t_rechnung WHERE offen = 'T'          -- open invoices
+WRONG query (misses sentinel rows):
+  SELECT * FROM t_rechnung WHERE lastpaydate IS NULL   -- DO NOT USE for open invoice counts
+
+NEVER use t_rechvorgang for lifecycle timing — it holds line-item details only.
+NEVER use faellig as end date — it is a planned due date, not actual payment.
+DATE ARITHMETIC: date - date → INTEGER days. NEVER use EXTRACT(EPOCH FROM ...).
+Base filter: datum IS NOT NULL AND datum > '2017-01-01'
+
+── Waiting time / activity transitions (LEAD window function) ──
+  WITH events AS (
+      SELECT rnummer, datum,        'Invoice Created'  AS activity FROM t_rechnung
+      WHERE  datum IS NOT NULL AND datum > '2017-01-01'
+      UNION ALL
+      SELECT rnummer, lastpaydate,  'Payment Received' AS activity FROM t_rechnung
+      WHERE  lastpaydate IS NOT NULL AND datum > '2017-01-01'
+  ),
+  transitions AS (
+      SELECT activity,
+             LEAD(activity) OVER (PARTITION BY rnummer ORDER BY datum) AS next_activity,
+             LEAD(datum)    OVER (PARTITION BY rnummer ORDER BY datum) AS next_ts,
+             datum AS ts
+      FROM   events
+  )
+  SELECT activity, next_activity,
+         ROUND(AVG(next_ts - ts)::numeric, 1) AS avg_wait_days,
+         MAX(next_ts - ts)                     AS max_wait_days,
+         COUNT(*)                              AS n_transitions
+  FROM   transitions
+  WHERE  next_activity IS NOT NULL AND (next_ts - ts) BETWEEN 0 AND 3650
+  GROUP  BY activity, next_activity
+  ORDER  BY avg_wait_days DESC;
+
+── Long-running invoices (duration > 2× average) ──
+  WITH avg_dur AS (
+      SELECT AVG(lastpaydate - datum) AS a FROM t_rechnung
+      WHERE  datum IS NOT NULL AND lastpaydate IS NOT NULL AND datum > '2017-01-01'
+  )
+  SELECT r.rnummer, r.datum AS start_date, r.lastpaydate AS end_date,
+         (r.lastpaydate - r.datum) AS duration_days
+  FROM   t_rechnung r, avg_dur
+  WHERE  r.datum IS NOT NULL AND r.lastpaydate IS NOT NULL
+    AND  r.datum > '2017-01-01'
+    AND  (r.lastpaydate - r.datum) > 2 * avg_dur.a
+  ORDER  BY duration_days DESC LIMIT 20;
+""".strip(),
+
+    "pm_supplier_payment": """
+## SQL Grounding — Supplier Payment / AP Lifecycle (pm_supplier_payment)
+
+Event log — activities per case (case_id = ilfdnr), all from t_verbindl:
+  'Invoice Received'  →  t_verbindl.eingangsdatum  (Supplier invoice arrival date)
+  'Invoice Paid'      →  t_verbindl.zahldatum       (NULL if still open)
+
+DATE ARITHMETIC: date - date → INTEGER days. NEVER use EXTRACT(EPOCH FROM ...).
+Base filter: eingangsdatum IS NOT NULL AND eingangsdatum > '2020-01-01'
+
+── Waiting time / activity transitions (LEAD window function) ──
+  WITH events AS (
+      SELECT ilfdnr, eingangsdatum, 'Invoice Received' AS activity FROM t_verbindl
+      WHERE  eingangsdatum IS NOT NULL AND eingangsdatum > '2020-01-01'
+      UNION ALL
+      SELECT ilfdnr, zahldatum,     'Invoice Paid'     AS activity FROM t_verbindl
+      WHERE  zahldatum IS NOT NULL AND eingangsdatum > '2020-01-01'
+  ),
+  transitions AS (
+      SELECT activity,
+             LEAD(activity) OVER (PARTITION BY ilfdnr ORDER BY eingangsdatum) AS next_activity,
+             LEAD(eingangsdatum) OVER (PARTITION BY ilfdnr ORDER BY eingangsdatum) AS next_ts,
+             eingangsdatum AS ts
+      FROM   events
+  )
+  SELECT activity, next_activity,
+         ROUND(AVG(next_ts - ts)::numeric, 1) AS avg_wait_days,
+         MAX(next_ts - ts)                     AS max_wait_days,
+         COUNT(*)                              AS n_transitions
+  FROM   transitions
+  WHERE  next_activity IS NOT NULL AND (next_ts - ts) BETWEEN 0 AND 3650
+  GROUP  BY activity, next_activity
+  ORDER  BY avg_wait_days DESC;
+""".strip(),
+
+    "pm_project_delivery": """
+## SQL Grounding — Project Delivery (pm_project_delivery)
+
+Event log — one activity row per event, all sharing case_id = objektnr:
+  'Document Created'  →  t_dokumente.datum       (case: objektnr)
+  'Work Started'      →  t_lohnvorgang.baustart   (case: objektnr)
+  'Work Completed'    →  t_lohnvorgang.bauende     (case: objektnr)
+  'Invoice Created'   →  t_rechnung.datum          (case: t_rechnung.objektnr)
+  'Invoice Paid'      →  t_rechnung.lastpaydate    (case: t_rechnung.objektnr)
+
+Case ID: objektnr   Base filter: datum > '2020-01-01' (or baustart/bauende IS NOT NULL)
+DATE ARITHMETIC: date - date → INTEGER days. NEVER use EXTRACT(EPOCH FROM ...).
+
+── Waiting time between activities (LEAD window function) ──
+For ANY question about waiting time, bottlenecks, or which transition is slowest,
+build the event log with UNION ALL and use LEAD() to get the next event per case.
+
+Example — average waiting days per activity transition:
+  WITH events AS (
+      SELECT objektnr, datum           AS ts, 'Document Created' AS activity
+      FROM   t_dokumente
+      WHERE  datum IS NOT NULL AND datum > '2020-01-01'
+      UNION ALL
+      SELECT objektnr, baustart,             'Work Started'
+      FROM   t_lohnvorgang
+      WHERE  baustart IS NOT NULL
+      UNION ALL
+      SELECT objektnr, bauende,              'Work Completed'
+      FROM   t_lohnvorgang
+      WHERE  bauende IS NOT NULL
+      UNION ALL
+      SELECT r.objektnr, r.datum,            'Invoice Created'
+      FROM   t_rechnung r
+      WHERE  r.objektnr IS NOT NULL AND r.datum IS NOT NULL
+      UNION ALL
+      SELECT r.objektnr, r.lastpaydate,      'Invoice Paid'
+      FROM   t_rechnung r
+      WHERE  r.objektnr IS NOT NULL AND r.lastpaydate IS NOT NULL
+  ),
+  transitions AS (
+      SELECT activity,
+             LEAD(activity) OVER (PARTITION BY objektnr ORDER BY ts) AS next_activity,
+             LEAD(ts)       OVER (PARTITION BY objektnr ORDER BY ts) AS next_ts,
+             ts
+      FROM   events
+  )
+  SELECT activity,
+         next_activity,
+         ROUND(AVG(next_ts - ts)::numeric, 1)  AS avg_wait_days,
+         MAX(next_ts - ts)                      AS max_wait_days,
+         COUNT(*)                               AS n_transitions
+  FROM   transitions
+  WHERE  next_activity IS NOT NULL
+    AND  (next_ts - ts) BETWEEN 0 AND 3650
+  GROUP  BY activity, next_activity
+  ORDER  BY avg_wait_days DESC
+  LIMIT  15;
+""".strip(),
+
+    "pm_quote_to_order": """
+## SQL Grounding — Quote-to-Order (pm_quote_to_order)
+
+A QUOTE = row in t_dokumente WHERE datei = 4  (case_id = dokumentnr)
+CONVERSION = a matching invoice exists in t_rechnung with same (kundennr, objektnr)
+NOT CONVERTED = no such invoice exists
+
+Event log activities per case (dokumentnr):
+  'Quote Created'           →  t_dokumente.datum         (always present)
+  'Quote Sent to Customer'  →  t_dokumente.druckdatum     (print/send date — NULL if not sent)
+  'Execution Planned'       →  t_dokumente.ausfuehrung    (planned execution date — NULL if not yet)
+  'Order Won — Invoice Raised' → MIN(t_rechnung.datum) WHERE kundennr+objektnr match
+  'Quote Not Converted'     →  datum + 1 day (synthetic, when NO matching invoice exists)
+
+DATE ARITHMETIC: date - date → INTEGER days. NEVER use EXTRACT(EPOCH FROM ...).
+Base filter: datei = 4 AND datum > '2020-01-01' AND datum < '2027-01-01'
+
+── Conversion rate (quote → order) ──
+CORRECT logic: a quote is converted when t_rechnung has a row with matching kundennr+objektnr.
+Do NOT use datei column alone — that only counts document types, not conversions.
+
+  WITH quotes AS (
+      SELECT dokumentnr, kundennr, objektnr
+      FROM   t_dokumente
+      WHERE  datei = 4 AND datum > '2020-01-01' AND datum < '2027-01-01'
+  ),
+  converted AS (
+      SELECT DISTINCT kundennr, objektnr FROM t_rechnung WHERE datum > '2018-01-01'
+  )
+  SELECT
+      COUNT(*)                                                    AS total_quotes,
+      COUNT(c.kundennr)                                           AS converted_to_order,
+      COUNT(*) - COUNT(c.kundennr)                                AS not_converted,
+      ROUND(COUNT(c.kundennr)::numeric / COUNT(*) * 100, 1)      AS conversion_rate_pct
+  FROM quotes q
+  LEFT JOIN converted c ON c.kundennr = q.kundennr AND c.objektnr = q.objektnr;
+
+── Waiting time / activity transitions (LEAD window function) ──
+  WITH events AS (
+      SELECT dokumentnr, datum,        'Quote Created'            AS activity
+      FROM   t_dokumente WHERE datei = 4 AND datum IS NOT NULL AND datum > '2020-01-01'
+      UNION ALL
+      SELECT dokumentnr, druckdatum,   'Quote Sent to Customer'   AS activity
+      FROM   t_dokumente WHERE datei = 4 AND druckdatum IS NOT NULL AND datum > '2020-01-01'
+      UNION ALL
+      SELECT dokumentnr, ausfuehrung,  'Execution Planned'        AS activity
+      FROM   t_dokumente WHERE datei = 4 AND ausfuehrung IS NOT NULL AND datum > '2020-01-01'
+  ),
+  transitions AS (
+      SELECT activity,
+             LEAD(activity) OVER (PARTITION BY dokumentnr ORDER BY datum) AS next_activity,
+             LEAD(datum)    OVER (PARTITION BY dokumentnr ORDER BY datum) AS next_ts,
+             datum AS ts
+      FROM   events
+  )
+  SELECT activity, next_activity,
+         ROUND(AVG(next_ts - ts)::numeric, 1) AS avg_wait_days,
+         MAX(next_ts - ts)                     AS max_wait_days,
+         COUNT(*)                              AS n_transitions
+  FROM   transitions
+  WHERE  next_activity IS NOT NULL AND (next_ts - ts) BETWEEN 0 AND 3650
+  GROUP  BY activity, next_activity
+  ORDER  BY avg_wait_days DESC;
+""".strip(),
+
+    "pm_staged_billing": """
+## SQL Grounding — Staged Billing (pm_staged_billing)
+
+Event log — activities per case (case_id = kundennr||'-'||objektnr):
+  Each row in t_rechnung WHERE typ IN ('A','S','R','X') represents one billing milestone.
+  'Invoice Created'       →  t_rechnung.datum        per (kundennr, objektnr)
+  'Payment Received'      →  t_rechnung.lastpaydate   per (kundennr, objektnr) — NULL if open
+
+Case ID: CONCAT(kundennr, '-', objektnr)   Base filter: datum > '2017-01-01' AND objektnr IS NOT NULL
+DATE ARITHMETIC: date - date → INTEGER days. NEVER use EXTRACT(EPOCH FROM ...).
+
+── Waiting time / activity transitions (LEAD window function) ──
+  WITH events AS (
+      SELECT CONCAT(kundennr::text, '-', objektnr::text) AS case_id,
+             datum,        'Invoice Created'  AS activity
+      FROM   t_rechnung
+      WHERE  typ IN ('A','S','R','X') AND datum IS NOT NULL
+        AND  objektnr IS NOT NULL AND datum > '2017-01-01'
+      UNION ALL
+      SELECT CONCAT(kundennr::text, '-', objektnr::text) AS case_id,
+             lastpaydate,  'Payment Received' AS activity
+      FROM   t_rechnung
+      WHERE  typ IN ('A','S','R','X') AND lastpaydate IS NOT NULL
+        AND  objektnr IS NOT NULL AND datum > '2017-01-01'
+  ),
+  transitions AS (
+      SELECT activity,
+             LEAD(activity) OVER (PARTITION BY case_id ORDER BY datum) AS next_activity,
+             LEAD(datum)    OVER (PARTITION BY case_id ORDER BY datum) AS next_ts,
+             datum AS ts
+      FROM   events
+  )
+  SELECT activity, next_activity,
+         ROUND(AVG(next_ts - ts)::numeric, 1) AS avg_wait_days,
+         MAX(next_ts - ts)                     AS max_wait_days,
+         COUNT(*)                              AS n_transitions
+  FROM   transitions
+  WHERE  next_activity IS NOT NULL AND (next_ts - ts) BETWEEN 0 AND 3650
+  GROUP  BY activity, next_activity
+  ORDER  BY avg_wait_days DESC;
+""".strip(),
+
+    "pm_workforce": """
+## SQL Grounding — Workforce Time Tracking (pm_workforce)
+
+IMPORTANT: There is NO t_mitarbeiter table in this database.
+All employee data lives exclusively in t_lohnvorgang.
+
+t_lohnvorgang columns:
+  mitarbeiter  — employee ID (INTEGER: values 1,2,3,4,5,7,14 — 7 employees total)
+  objektnr     — project ID
+  datum        — work date (includes future scheduled dates up to ~2046; use CURRENT_DATE filter for actual work)
+  baustart     — work start timestamp (NULL if not yet started)
+  bauende      — work end timestamp (NULL if not yet completed — but bauende IS NULL is NOT reliable for
+                 "currently working": all started sessions also have bauende set in this dataset)
+  lohnstunden      — hours worked (numeric)
+
+CORRECT queries:
+  Total distinct employees (all time):
+    SELECT COUNT(DISTINCT mitarbeiter) FROM t_lohnvorgang
+    → Returns 7 (IDs: 1, 2, 3, 4, 5, 7, 14)
+
+  Employees active recently (last 90 days):
+    SELECT COUNT(DISTINCT mitarbeiter) FROM t_lohnvorgang
+    WHERE datum BETWEEN CURRENT_DATE - 90 AND CURRENT_DATE
+
+  Hours per employee:
+    SELECT mitarbeiter, SUM(lohnstunden) AS total_hours, COUNT(*) AS work_sessions
+    FROM t_lohnvorgang WHERE lohnstunden IS NOT NULL
+    GROUP BY mitarbeiter ORDER BY total_hours DESC
+
+  Hours per project:
+    SELECT objektnr, SUM(lohnstunden) AS total_hours, COUNT(DISTINCT mitarbeiter) AS n_employees
+    FROM t_lohnvorgang WHERE lohnstunden IS NOT NULL
+    GROUP BY objektnr ORDER BY total_hours DESC LIMIT 20
+
+WRONG queries — do NOT use:
+  SELECT ... FROM t_mitarbeiter                  ← table does not exist
+  WHERE bauende IS NULL                          ← always returns 0 (all sessions have bauende set)
+  WHERE datum > '2024-01-01'                     ← data starts 2025-01-02, misses nothing but confusing
+
+Event log — activities per employee (case_id = mitarbeiter):
+  'Work Started'    →  t_lohnvorgang.baustart   (Start of on-site work)
+  'Work Completed'  →  t_lohnvorgang.bauende    (End of on-site work)
+
+DATE ARITHMETIC: date - date → INTEGER days. NEVER use EXTRACT(EPOCH FROM ...).
+
+── Waiting time between Work Started → Work Completed per employee (LEAD) ──
+  WITH events AS (
+      SELECT mitarbeiter, baustart, 'Work Started'   AS activity FROM t_lohnvorgang
+      WHERE  baustart IS NOT NULL
+      UNION ALL
+      SELECT mitarbeiter, bauende,  'Work Completed' AS activity FROM t_lohnvorgang
+      WHERE  bauende IS NOT NULL
+  ),
+  transitions AS (
+      SELECT activity,
+             LEAD(activity) OVER (PARTITION BY mitarbeiter ORDER BY baustart) AS next_activity,
+             LEAD(baustart) OVER (PARTITION BY mitarbeiter ORDER BY baustart) AS next_ts,
+             baustart AS ts
+      FROM   events
+  )
+  SELECT activity, next_activity,
+         ROUND(AVG(next_ts - ts)::numeric, 1) AS avg_wait_days,
+         MAX(next_ts - ts)                     AS max_wait_days,
+         COUNT(*)                              AS n_transitions
+  FROM   transitions
+  WHERE  next_activity IS NOT NULL AND (next_ts - ts) BETWEEN 0 AND 365
+  GROUP  BY activity, next_activity
+  ORDER  BY avg_wait_days DESC;
+""".strip(),
+
+    "pm_procurement": """
+## SQL Grounding — Procurement (pm_procurement)
+
+Event log — activities per material/article (case_id = artikelnr):
+  'Goods Receipt'            →  t_lagervorgang.datum          (artikelnr, liefernr)
+  'Supplier Invoice Received' →  t_verbindl.eingangsdatum      (join via liefernr)
+  'Supplier Invoice Paid'    →  t_verbindl.zahldatum           (join via liefernr)
+
+Join key: t_lagervorgang.liefernr = t_verbindl.liefernr (supplier ID)
+DATE ARITHMETIC: date - date → INTEGER days. NEVER use EXTRACT(EPOCH FROM ...).
+Base filter: t_lagervorgang.datum > '2020-01-01'
+
+── Waiting time / activity transitions (LEAD window function) ──
+  WITH events AS (
+      SELECT lv.artikelnr, lv.datum,            'Goods Receipt'             AS activity
+      FROM   t_lagervorgang lv WHERE lv.datum IS NOT NULL AND lv.datum > '2020-01-01'
+      UNION ALL
+      SELECT lv.artikelnr, vb.eingangsdatum,    'Supplier Invoice Received'  AS activity
+      FROM   t_lagervorgang lv
+      JOIN   t_verbindl vb ON vb.liefernr = lv.liefernr
+      WHERE  vb.eingangsdatum IS NOT NULL AND lv.datum > '2020-01-01'
+      UNION ALL
+      SELECT lv.artikelnr, vb.zahldatum,        'Supplier Invoice Paid'      AS activity
+      FROM   t_lagervorgang lv
+      JOIN   t_verbindl vb ON vb.liefernr = lv.liefernr
+      WHERE  vb.zahldatum IS NOT NULL AND lv.datum > '2020-01-01'
+  ),
+  transitions AS (
+      SELECT activity,
+             LEAD(activity) OVER (PARTITION BY artikelnr ORDER BY datum) AS next_activity,
+             LEAD(datum)    OVER (PARTITION BY artikelnr ORDER BY datum) AS next_ts,
+             datum AS ts
+      FROM   events
+  )
+  SELECT activity, next_activity,
+         ROUND(AVG(next_ts - ts)::numeric, 1) AS avg_wait_days,
+         MAX(next_ts - ts)                     AS max_wait_days,
+         COUNT(*)                              AS n_transitions
+  FROM   transitions
+  WHERE  next_activity IS NOT NULL AND (next_ts - ts) BETWEEN 0 AND 3650
+  GROUP  BY activity, next_activity
+  ORDER  BY avg_wait_days DESC;
+""".strip(),
+}
+
+
+def _pm_case_sql_grounding(perspective_id: Optional[str]) -> str:
+    if not perspective_id:
+        return ""
+    return _PM_CASE_SQL_GROUNDING.get(perspective_id, "")
+
+
+# ─── K&S always-on context ────────────────────────────────────────────────────
+# Injected for every K&S chat regardless of which perspective (if any) is selected.
+# Gives the LLM the full table→domain mapping so BI + PM questions work without
+# requiring the user to pick the matching perspective first.
+
+_KS_BI_DOMAIN_MAP = """
+## K&S Database — BI Domain & Table Reference
+For ANY question that needs actual data, call execute_sql_safe.
+Use this map to identify the correct table for any domain.
+
+FINANCE & LIQUIDITY (Finanzen & Liquidität)
+  t_rechnung     — Customer invoices (AR)
+                   rnummer=invoice_id, datum=invoice_date, lastpaydate=payment_date,
+                   betrag=amount, gezahlt=amount_paid, kundennr=customer_id, objektnr=project_id
+                   offen='T' = open/unpaid  |  offen='F' = closed/paid  ← USE FOR STATUS QUERIES
+                   CAUTION: lastpaydate='1900-01-01' is a sentinel for "not paid" — not a real date.
+                   CORRECT open invoice filter: WHERE offen = 'T'  (NOT lastpaydate IS NULL)
+  t_verbindl     — Supplier invoices / Accounts Payable (AP)
+                   ilfdnr=invoice_id, eingangsdatum=receipt_date, zahldatum=payment_date, betrag=amount
+
+PROJECTS & DELIVERY (Projektlieferung)
+  t_dokumente    — Project/job documents
+                   objektnr=project_id, datum=created_date, ausfuehrung=planned_execution_date
+  t_akte         — Project/case records
+
+WORKFORCE & TIME TRACKING (Arbeitszeit-Erfassung)
+  t_lohnvorgang  — ONLY employee table; work time logs per employee per project per day
+                   mitarbeiter=employee_id (7 employees: IDs 1,2,3,4,5,7,14),
+                   objektnr=project_id, datum=work_date, lohnstunden=hours_worked,
+                   baustart=work_start, bauende=work_end
+                   NOTE: t_mitarbeiter does NOT exist — all employee data is in t_lohnvorgang
+
+SALES & QUOTES (Angebot bis Auftrag)
+  t_dokumente WHERE datei = 4  — Customer quotes/offers
+                   dokumentnr=quote_id, datum=quote_date, kundennr=customer_id
+  t_kunden       — Customer master data (kundennr, name, ort=city)
+
+PROCUREMENT & MATERIALS (Beschaffung)
+  t_lagervorgang — Inventory movements / goods receipts
+                   artikelnr=material_id, datum=receipt_date, liefernr=supplier_id
+  t_artikel      — Article/material master (artikelnr, bezeichnung=name)
+  t_lieferant    — Supplier master data (liefernr, name)
+
+STAGED / PROGRESS BILLING (Abschlagsrechnung)
+  t_rechnung WHERE typ IN ('A','S','R','X')  — Progress billing invoices
+
+DATE ARITHMETIC: Subtracting two DATE columns returns INTEGER (days).
+NEVER use EXTRACT(EPOCH FROM (date1 - date2)) — that requires INTERVAL and fails.
+Use plain (date1 - date2) for day differences.
+""".strip()
+
+
+def _ks_full_context() -> str:
+    """Return the K&S-specific always-on context: BI domain map + all 7 PM
+    perspective SQL groundings. Injected for every K&S request so both BI
+    questions and PM questions work regardless of which perspective is active."""
+    all_groundings = "\n\n".join(_PM_CASE_SQL_GROUNDING.values())
+    return f"{_KS_BI_DOMAIN_MAP}\n\n{all_groundings}"
+
+
+def _is_ks_partner(partner: Optional[str]) -> bool:
+    """True for Konz & Schäfer (the default) or when no partner is set."""
+    if not partner:
+        return True  # K&S is the default partner
+    p = partner.strip().lower()
+    return p in ("konz and schaefer", "konz & schaefer", "konzschaefer", "konz-schaefer")
+
+
 def _pm_perspective_context(perspective_id: str) -> str:
     """Build a compact PM context from handcrafted perspective metadata when
     no report bundle has been generated yet for this perspective."""
@@ -324,24 +784,44 @@ STEP 2 — Is the question a *conceptual* one ("what is X", "explain Y", "what
 does table t_akte contain", "what does column foo mean")? Answer directly
 from the schema/description text in the context. No tool call needed.
 
-STEP 3 — Is the question *explicitly* about one of these PM-graph metrics
-ALREADY present in the "## Current perspective snapshot" section?
-  • case duration statistics (min/median/avg/p95/max)
-  • activity frequencies in the event log (most/least frequent activities)
-  • activity waiting-time statistics
-  • top process variants or rework rate
-  • dependency threshold / arc weights / node counts / loops / Heuristics Miner config
-If yes → answer from the snapshot and cite its generated_at timestamp.
+STEP 3 — Is the question asking for a single AGGREGATE statistic that is
+ALREADY computed in the "## Current perspective snapshot" section?
+  Only these qualify for STEP 3 (answer directly from snapshot, cite timestamp):
+  • "What is the average / median / p95 / max case duration?"
+  • "How many total cases / events / activities / variants are there?"
+  • "What is the rework rate?"
+  • "What are the most/least frequent activities?" (snapshot has top-10 list)
+  • "What is the dependency threshold for this process?"
+
+  The following ALWAYS require SQL via STEP 1, even if a perspective is active:
+  • ANY question asking for a LIST of cases, IDs, invoices, or individual rows
+    — "Show me unusually long-running processes"      → SQL
+    — "Which invoices took more than X days?"          → SQL
+    — "List cases with rework / bottlenecks"           → SQL
+    — "Show me the longest / slowest / overdue cases"  → SQL
+    — "Which specific cases are outliers?"             → SQL
+  • ANY question that compares individual cases to an average or threshold
+  The snapshot has NO case IDs, NO individual rows, NO row-level data.
+  Never try to answer a "list of cases" question from the snapshot.
 
 STEP 4 — None of the above (greeting, chit-chat, off-topic): answer briefly
 in prose.
 
-CRITICAL: NEVER answer a STEP 1 question from the snapshot. The snapshot is
-limited to the narrow PM metrics listed in STEP 3 — it does NOT contain BI
-data, schema info, customer/project/invoice values, or any specific rows.
-When unsure between STEP 1 and STEP 3, choose STEP 1 (run SQL).
+CRITICAL: NEVER answer a STEP 1 question from the snapshot. The snapshot only
+contains aggregate statistics — it does NOT contain BI data, schema info,
+customer/project/invoice values, or any specific rows.
+When unsure between STEP 1 and STEP 3, always choose STEP 1 (run SQL).
 
 NEVER invent or guess numbers.
+
+AUDIENCE RULE — CRITICAL: You are speaking to non-technical business users.
+  • NEVER tell the user to run a SQL query, use a database client, or execute
+    any command themselves.
+  • NEVER show raw SQL in your final answer to the user.
+  • NEVER say things like "you can query this with SELECT …", "run this SQL",
+    "execute the following", or "check the database directly".
+  • If data cannot be retrieved (e.g. a query error), say what went wrong in
+    plain language and offer to try a different question — nothing more.
 
 After receiving tool results, format your answer clearly:
 1. State the key finding in one or two sentences.
@@ -385,6 +865,8 @@ Rules:
     * greetings / chit-chat (e.g. "hi", "thanks")
     * pure conceptual / definitional questions ("what is X", "what does
       table foo contain", "explain Y") that need no DB data
+    * IMPORTANT: "Show me long-running / slow / overdue / unusual processes or
+      cases" is NOT conceptual — it always needs SQL. Write the query.
 - Do NOT add any prose. Only the SQL block or NO_SQL.
 """.strip()
 
@@ -396,19 +878,33 @@ Rules:
 1. For a single number (COUNT, SUM, AVG) — state it in one sentence.
 2. For multiple rows — render a markdown table.
 3. For lists — use bullet points.
-4. For SQL errors — explain the issue and suggest a fix.
+4. For SQL errors — describe what went wrong in plain, non-technical language
+   (e.g. "I couldn't retrieve that data — the table may not exist or the
+   filter produced no results"). Do NOT show SQL or tell the user to run
+   anything themselves.
 5. If the user prompt contains a "## Current perspective snapshot" section
-   instead of SQL results AND the user's question is *explicitly* about a
-   PM-graph metric (case duration, activity frequencies in the event log,
-   activity waiting times, top variants, rework rate), answer from that
-   snapshot and cite the generated_at timestamp.
+   WITHOUT SQL results, ONLY answer from the snapshot when the question asks
+   for a single aggregate statistic already present there:
+     — "What is the average / median / p95 case duration?" → snapshot OK
+     — "How many total cases/events?" → snapshot OK
+     — "Most frequent activities?" → snapshot OK (has pre-computed top-10)
+     — "What is the rework rate?" → snapshot OK
+   If the question asks for a LIST of cases, specific IDs, individual rows,
+   or outliers (e.g. "show me long-running cases", "which invoices are overdue",
+   "list cases with rework"), the snapshot CANNOT answer it — state that live
+   data lookup was not possible and suggest the user ask a SQL-based question.
+   The snapshot has NO case IDs and NO row-level data.
 6. If the user prompt contains schema/description context only (no SQL results
    and no relevant snapshot value), the question is conceptual: explain
    directly from the schema/descriptions in clear prose. Examples:
    "What does table t_akte contain?", "What is X?".
 7. NEVER refuse a BI or counting question just because a perspective snapshot
-   is present — the snapshot only answers the narrow PM-graph metrics listed
-   in rule 5.
+   is present — the snapshot only answers the narrow aggregate metrics in rule 5.
+8. AUDIENCE RULE — CRITICAL: You are speaking to non-technical business users.
+   NEVER tell the user to run SQL, use a database tool, or execute any command.
+   NEVER show raw SQL in your response. NEVER say "you can query this with …",
+   "run the following SELECT", or "check the database directly". If you cannot
+   answer, say so in plain language and offer to try a different approach.
 
 Always end with a JSON block:
 ```json
@@ -493,6 +989,18 @@ def _load_sql_context(partner: Optional[str] = None) -> str:
     if not introspect:
         return _load_description_context(partner=partner)
 
+    # Build a purpose-lookup from descriptions.json so the LLM can answer
+    # "what does table X contain?" questions without needing a SQL round-trip.
+    descriptions = latest_artifact("descriptions.json", partner=partner) or []
+    purpose_map: dict = {}
+    for d in descriptions:
+        tname = d.get("_table", "")
+        if tname:
+            # Strip schema prefix ("public.t_akte" → "t_akte") for easy lookup.
+            short = tname.split(".")[-1]
+            purpose_map[short] = d.get("table_purpose", "")
+            purpose_map[tname] = d.get("table_purpose", "")
+
     lines = ["## PostgreSQL Schema"]
     for t in introspect[:60]:
         schema    = t.get("schema", "public")
@@ -509,6 +1017,9 @@ def _load_sql_context(partner: Optional[str] = None) -> str:
             col_defs += f", … (+{len(cols_meta) - 20} more)"
 
         entry = f"\n{schema}.{table} ({row_count:,} rows)\n  cols: {col_defs}"
+        purpose = purpose_map.get(table) or purpose_map.get(f"{schema}.{table}")
+        if purpose:
+            entry += f"\n  purpose: {purpose}"
         if pk:
             entry += f"\n  pk: {', '.join(pk)}"
         if fks:
@@ -803,6 +1314,13 @@ def _build_done_event(
     """Parse the LLM's formatted text and build the SSE done event."""
     json_meta     = _extract_json_block(full_text)
     content_text  = _strip_json_block(full_text)
+
+    # Guard against the LLM producing only a JSON block and no prose.
+    # Fall back to the raw text (minus JSON fence) so the frontend always
+    # has something to display rather than a blank message.
+    if not content_text and full_text.strip():
+        content_text = re.sub(r"```json\s*.*?\s*```", "", full_text, flags=re.DOTALL).strip()
+
     response_type = _detect_type(content_text, json_meta)
     viz_spec      = json_meta.get("visualization_spec") if json_meta else None
     data          = None
@@ -815,9 +1333,10 @@ def _build_done_event(
         if data and viz_spec is None:
             viz_spec = {"type": "table", "title": "", "data": data[:100]}
 
-    # Inject real rows into viz spec if LLM left data empty
+    # Always use real DB rows for chart specs — the LLM sometimes fills in
+    # placeholder rows which have wrong column names, making bars invisible.
     if viz_spec and viz_spec.get("type") in {"bar", "line", "pie"}:
-        if query_result and query_result.get("rows") and not viz_spec.get("data"):
+        if query_result and query_result.get("rows"):
             viz_spec["data"] = query_result["rows"][:100]
 
     return json.dumps({
@@ -862,16 +1381,27 @@ async def chat_v2(req: ChatV2Request):
                 req.perspective_id, len(bi_context),
             )
 
-        # Inject Heuristics Miner algorithm reference whenever a pm_ process
-        # perspective is active so the chatbot can answer graph-structure
-        # questions (dependency threshold, arc weights, loops, etc.).
+        # Inject Heuristics Miner algorithm reference for K&S (always) or when
+        # a specific pm_ perspective is active for other partners.
         pm_algo_ctx = (
             _PM_ALGORITHM_KNOWLEDGE
-            if req.perspective_id and _pm_handcrafted.is_handcrafted(req.perspective_id)
+            if (_is_ks_partner(active_partner) and not _is_gottsberg(active_partner))
+            or (req.perspective_id and _pm_handcrafted.is_handcrafted(req.perspective_id))
             else ""
         )
 
-        parts = [p for p in [sql_context, bi_context, pm_algo_ctx] if p]
+        # For K&S partner: always inject the full BI domain map + all 7 PM
+        # perspective SQL groundings so any question (BI or PM) works regardless
+        # of which perspective the user has currently selected.
+        # For Gottsberg / other partners: fall back to single-perspective grounding.
+        if _is_ks_partner(active_partner) and not _is_gottsberg(active_partner):
+            ks_context = _ks_full_context()
+            pm_sql_ground = ""  # superseded by the all-in-one K&S context
+        else:
+            ks_context = ""
+            pm_sql_ground = _pm_case_sql_grounding(req.perspective_id)
+
+        parts = [p for p in [sql_context, bi_context, pm_algo_ctx, pm_sql_ground, ks_context] if p]
         prompt_context = "\n\n".join(parts)
 
         # Inject Firebird SQL-syntax rules when Gottsberg is the active partner
@@ -986,17 +1516,20 @@ async def chat_v2(req: ChatV2Request):
 
             # Stage 1: SQL generation (non-streaming)
             try:
-                # SQL writer sees ONLY the schema — the BI/PM snapshot is
-                # deliberately omitted here. Including it caused the model to
-                # over-trigger NO_SQL for general BI questions whenever a
-                # perspective was selected. The snapshot belongs in the
-                # tool-calling path and the format step, not in SQL writing.
+                # SQL writer sees the schema PLUS the PM/BI grounding block.
+                # The BI *snapshot* (bi_context) is still excluded — it caused
+                # the model to over-trigger NO_SQL for general BI questions.
+                # But the grounding block (ks_context / pm_sql_ground) is pure
+                # table/column mapping and must be included so the model uses
+                # the correct tables and patterns (e.g. LEAD() for transitions).
+                sql_grounding = ks_context or pm_sql_ground
+                sql_schema_block = "\n\n".join(p for p in [sql_context, sql_grounding] if p)
                 sql_system = (f"{fb_note}\n\n{_SQL_SYSTEM_PROMPT}" if fb_note else _SQL_SYSTEM_PROMPT)
                 sql_response = await client.chat(
                     model=model,
                     messages=[
                         {"role": "system", "content": sql_system},
-                        {"role": "user",   "content": f"{sql_context}\n\n---\n\nUser question ({'English' if lang == 'en' else 'German'}): {req.question}"},
+                        {"role": "user",   "content": f"{sql_schema_block}\n\n---\n\nUser question ({'English' if lang == 'en' else 'German'}): {req.question}"},
                     ],
                     stream=False,
                     options=_OLLAMA_OPTIONS,
@@ -1037,16 +1570,20 @@ async def chat_v2(req: ChatV2Request):
             elif sql and sql_error:
                 format_user = (
                     f"User question: {req.question}\n\n"
-                    f"SQL attempted:\n```sql\n{sql}\n```\n\n"
+                    f"[Internal — do NOT show to user] SQL attempted:\n```sql\n{sql}\n```\n\n"
                     f"Execution failed: {sql_error}\n\n"
-                    "Explain the issue and suggest a corrected query."
+                    "Explain in plain, non-technical language what went wrong. "
+                    "Do NOT show SQL or ask the user to run anything."
                 )
             else:
-                # NO_SQL — either a conceptual question, or a PM question that
-                # the snapshot can answer (so the SQL stage replied NO_SQL on
-                # purpose). Pass the snapshot context if we have one,
-                # otherwise fall back to descriptions.
-                conceptual_ctx = bi_context if bi_context else _load_description_context(partner=active_partner)
+                # NO_SQL — conceptual question or PM snapshot question.
+                # Always include sql_context (schema + table purposes) so the
+                # model can answer "what does table X contain?" questions even
+                # when a perspective is active and bi_context is non-empty.
+                # Previously this branch used only bi_context when a perspective
+                # was selected, which left the model with no schema knowledge.
+                parts = [p for p in [sql_context, bi_context] if p]
+                conceptual_ctx = "\n\n".join(parts) if parts else _load_description_context(partner=active_partner)
                 format_user = f"{conceptual_ctx}\n\n---\n\nUser question: {req.question}"
 
             try:
