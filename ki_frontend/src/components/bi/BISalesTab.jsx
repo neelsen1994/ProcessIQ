@@ -99,37 +99,47 @@ const BISalesTab = ({ filters, onOptionsReady }) => {
     const topN_  = sorted.slice(0, topN);
     const flopN_ = [...sorted].reverse().slice(0, topN);
 
-    const clientColor = (c) => (c._recurring ? "#1976d2" : "#ff9800");
+    // Split array into two Plotly traces by customer type, preserving x-axis order via categoryarray
+    const typeTraces = (arr, yFn) => {
+      const names = arr.map((c) => c.name || c.customer_id || "?");
+      const rec = arr.filter((c) => c._recurring);
+      const nw  = arr.filter((c) => !c._recurring);
+      return {
+        traces: [
+          { type: "bar", name: t("biCustRecurring"), x: rec.map((c) => c.name || c.customer_id || "?"), y: rec.map(yFn), marker: { color: "#1976d2" } },
+          { type: "bar", name: t("biCustNew"),       x: nw.map((c) => c.name || c.customer_id || "?"),  y: nw.map(yFn),  marker: { color: "#ff9800" } },
+        ],
+        categoryarray: names,
+      };
+    };
 
     // 1. Top N clients bar
+    const { traces: topTraces, categoryarray: topOrder } = typeTraces(topN_, (c) => c._paid);
     const topClients = {
-      data: [{
-        type: "bar",
-        x: topN_.map((c) => c.name || c.customer_id || "?"),
-        y: topN_.map((c) => c._paid),
-        marker: { color: topN_.map(clientColor) },
-      }],
+      data: topTraces,
       layout: {
         ...LAYOUT_BASE,
         title: { text: t("salTopClients"), font: { size: 13 } },
-        xaxis: { tickangle: -30 },
+        xaxis: { tickangle: -30, categoryorder: "array", categoryarray: topOrder },
         yaxis: { title: "€" },
+        showlegend: true,
+        legend: { orientation: "h", y: -0.35 },
+        margin: { ...LAYOUT_BASE.margin, b: 110 },
       },
     };
 
     // 2. Flop N clients bar
+    const { traces: flopTraces, categoryarray: flopOrder } = typeTraces(flopN_, (c) => c._paid);
     const flopClients = {
-      data: [{
-        type: "bar",
-        x: flopN_.map((c) => c.name || c.customer_id || "?"),
-        y: flopN_.map((c) => c._paid),
-        marker: { color: flopN_.map(clientColor) },
-      }],
+      data: flopTraces,
       layout: {
         ...LAYOUT_BASE,
         title: { text: `Bottom ${topN} — ${t("salTopClients")}`, font: { size: 13 } },
-        xaxis: { tickangle: -30 },
+        xaxis: { tickangle: -30, categoryorder: "array", categoryarray: flopOrder },
         yaxis: { title: "€" },
+        showlegend: true,
+        legend: { orientation: "h", y: -0.35 },
+        margin: { ...LAYOUT_BASE.margin, b: 110 },
       },
     };
 
@@ -202,36 +212,36 @@ const BISalesTab = ({ filters, onOptionsReady }) => {
         values: [recRev, newRev],
         hole: 0.3,
         marker: { colors: ["#1976d2", "#ff9800"] },
-        textinfo: "percent+label",
+        textinfo: "percent+label+value",
       }],
       layout: { ...LAYOUT_BASE, title: { text: t("salRevPie"), font: { size: 13 } } },
     };
 
-    // 6. Collection rate histogram
-    const collRates = filtered.filter((c) => c._collRate > 0).map((c) => c._collRate);
-    const binSize = 5;
-    const collBinMap = {};
-    collRates.forEach((r) => {
-      const bin = Math.min(Math.floor(r / binSize) * binSize, 95);
-      collBinMap[bin] = (collBinMap[bin] || 0) + 1;
-    });
-    const collBins = Object.keys(collBinMap).map(Number).sort((a, b) => a - b);
-    const medColl  = collRates.length
-      ? [...collRates].sort((a, b) => a - b)[Math.floor(collRates.length / 2)]
+    // 6. Collection rate histogram — split by Recurring / New, overlay mode
+    const recRates = filtered.filter((c) => c._recurring && c._collRate > 0).map((c) => c._collRate);
+    const newRates = filtered.filter((c) => !c._recurring && c._collRate > 0).map((c) => c._collRate);
+    const allRates = [...recRates, ...newRates];
+    const medColl  = allRates.length
+      ? [...allRates].sort((a, b) => a - b)[Math.floor(allRates.length / 2)]
       : null;
-    const collRate = collBins.length > 0
+    const collRate = allRates.length > 0
       ? {
-          data: [{
-            type: "bar",
-            x: collBins.map((b) => `${b}–${b + binSize}%`),
-            y: collBins.map((b) => collBinMap[b]),
-            marker: { color: "#1976d2" },
-          }],
+          data: [
+            { type: "histogram", name: t("biCustRecurring"), x: recRates, nbinsx: 20, marker: { color: "rgba(25, 118, 210, 0.7)" } },
+            { type: "histogram", name: t("biCustNew"),       x: newRates, nbinsx: 20, marker: { color: "rgba(255, 152, 0, 0.7)" } },
+          ],
           layout: {
             ...LAYOUT_BASE,
             title: { text: t("salCollRate") + (medColl != null ? ` (Median: ${medColl.toFixed(1)}%)` : ""), font: { size: 13 } },
-            xaxis: { title: "Collection Rate", tickangle: -45 },
+            xaxis: { title: "Collection Rate (%)" },
             yaxis: { title: "Clients" },
+            barmode: "overlay",
+            showlegend: true,
+            legend: { orientation: "h", y: -0.3 },
+            shapes: medColl != null ? [{
+              type: "line", x0: medColl, x1: medColl, y0: 0, y1: 1, yref: "paper",
+              line: { dash: "dash", color: "#555", width: 1.5 },
+            }] : [],
           },
         }
       : empty;
