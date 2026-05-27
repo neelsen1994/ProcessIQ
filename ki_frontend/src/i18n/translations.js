@@ -173,6 +173,7 @@ export const translations = {
     matProcurement: "Beschaffungsübersicht",
     matSuppliers: "Lieferantenaktivität",
     matPctDist: "Materialanteil-Verteilung",
+    matScatter: "Materialkosten vs. Umsatz je Projekt",
 
     // Sales tab KPIs + charts
     biTotalRevenue: "Gesamtumsatz",
@@ -476,6 +477,7 @@ Dieses Histogramm zeigt die Verteilung der Gesamtdauer aller Fälle – wie lang
     matProcurement: "Procurement Overview",
     matSuppliers: "Supplier Activity",
     matPctDist: "Material Ratio Distribution",
+    matScatter: "Material Cost vs. Revenue per Project",
 
     // Sales tab KPIs + charts
     biTotalRevenue: "Total Revenue",
