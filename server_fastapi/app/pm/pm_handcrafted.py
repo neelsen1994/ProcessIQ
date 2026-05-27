@@ -116,17 +116,17 @@ def _build_ar_invoice(conn) -> pd.DataFrame:
     for r in rows:
         cid = str(r["rnummer"])
         for col, lbl in [
-            ("datum",       "Invoice Created"),
-            ("buchungsda",  "Invoice Booked"),
-            ("faellig",     "Payment Due"),
-            ("lastpaydate", "Payment Received"),
+            ("datum",       "Rechnung erstellt"),
+            ("buchungsda",  "Rechnung gebucht"),
+            ("faellig",     "Zahlung fällig"),
+            ("lastpaydate", "Zahlung eingegangen"),
         ]:
             e = _ev(cid, lbl, r.get(col))
             if e:
                 events.append(e)
         # FIBU transfer is a flag — map it onto the booking date timestamp
         if r.get("fibuuebertragen") == "T":
-            e = _ev(cid, "Sent to Accounting", r.get("buchungsda"))
+            e = _ev(cid, "An FIBU übergeben", r.get("buchungsda"))
             if e:
                 events.append(e)
     return pd.DataFrame(events)
@@ -145,9 +145,9 @@ def _build_project_delivery(conn) -> pd.DataFrame:
     """):
         cid = r["objektnr"]
         for col, lbl in [
-            ("datum",       "Document Created"),
-            ("druckdatum",  "Document Printed"),
-            ("ausfuehrung", "Execution Date Set"),
+            ("datum",       "Dokument erstellt"),
+            ("druckdatum",  "Dokument gedruckt"),
+            ("ausfuehrung", "Ausführungsdatum gesetzt"),
         ]:
             e = _ev(cid, lbl, r.get(col))
             if e:
@@ -161,8 +161,8 @@ def _build_project_delivery(conn) -> pd.DataFrame:
     """):
         cid = r["objektnr"]
         for col, lbl in [
-            ("baustart", "Work Started on Site"),
-            ("bauende",  "Work Completed on Site"),
+            ("baustart", "Baubeginn"),
+            ("bauende",  "Bauende"),
         ]:
             e = _ev(cid, lbl, r.get(col))
             if e:
@@ -176,8 +176,8 @@ def _build_project_delivery(conn) -> pd.DataFrame:
     """):
         cid = r["objektnr"]
         for col, lbl in [
-            ("datum",       "Invoice Raised"),
-            ("lastpaydate", "Invoice Paid"),
+            ("datum",       "Rechnung gestellt"),
+            ("lastpaydate", "Rechnung bezahlt"),
         ]:
             e = _ev(cid, lbl, r.get(col))
             if e:
@@ -210,15 +210,15 @@ def _build_quote_to_order(conn) -> pd.DataFrame:
         cid = str(r["dokumentnr"])
         key = (r["kundennr"], r["objektnr"])
         for col, lbl in [
-            ("datum",       "Quote Created"),
-            ("druckdatum",  "Quote Sent to Customer"),
-            ("ausfuehrung", "Execution Planned"),
+            ("datum",       "Angebot erstellt"),
+            ("druckdatum",  "Angebot versandt"),
+            ("ausfuehrung", "Ausführung geplant"),
         ]:
             e = _ev(cid, lbl, r.get(col))
             if e:
                 events.append(e)
         if key in inv_map:
-            e = _ev(cid, "Order Won — Invoice Raised", inv_map[key])
+            e = _ev(cid, "Auftrag gewonnen — Rechnung gestellt", inv_map[key])
             if e:
                 events.append(e)
         else:
@@ -226,7 +226,7 @@ def _build_quote_to_order(conn) -> pd.DataFrame:
             if base:
                 events.append({
                     "project_id": cid,
-                    "activity":   "Quote Not Converted",
+                    "activity":   "Angebot nicht konvertiert",
                     "timestamp":  _fmt(base + pd.Timedelta(days=1)),
                 })
     return pd.DataFrame(events)
@@ -245,9 +245,9 @@ def _build_supplier_payment(conn) -> pd.DataFrame:
     for r in rows:
         cid = str(r["ilfdnr"])
         for col, lbl in [
-            ("eingangsdatum", "Supplier Invoice Received"),
-            ("faellig",       "Payment Due"),
-            ("zahldatum",     "Invoice Paid"),
+            ("eingangsdatum", "Lieferantenrechnung eingegangen"),
+            ("faellig",       "Zahlung fällig"),
+            ("zahldatum",     "Rechnung bezahlt"),
         ]:
             e = _ev(cid, lbl, r.get(col))
             if e:
@@ -257,7 +257,7 @@ def _build_supplier_payment(conn) -> pd.DataFrame:
             if due:
                 events.append({
                     "project_id": cid,
-                    "activity":   "Invoice Still Open",
+                    "activity":   "Rechnung noch offen",
                     "timestamp":  _fmt(due + pd.Timedelta(days=1)),
                 })
     return pd.DataFrame(events)
@@ -266,10 +266,10 @@ def _build_supplier_payment(conn) -> pd.DataFrame:
 # ── Builder 5 — Staged Billing ────────────────────────────────────────────────
 
 _BILLING_TYPE = {
-    "A": "Advance Invoice (Abschlag)",
-    "S": "Final Invoice (Schlussrechnung)",
-    "R": "Regular Invoice",
-    "X": "Credit Note (Gutschrift)",
+    "A": "Abschlagsrechnung",
+    "S": "Schlussrechnung",
+    "R": "Reguläre Rechnung",
+    "X": "Gutschrift",
 }
 
 
@@ -287,7 +287,7 @@ def _build_staged_billing(conn) -> pd.DataFrame:
         cid = f"{r['kundennr']}-{r['objektnr']}"
         for col, lbl in [
             ("datum",       _BILLING_TYPE.get(r["typ"], "Invoice")),
-            ("lastpaydate", "Payment Received"),
+            ("lastpaydate", "Zahlung eingegangen"),
         ]:
             e = _ev(cid, lbl, r.get(col))
             if e:
@@ -325,16 +325,16 @@ def _build_workforce(conn) -> pd.DataFrame:
         if (emp, datum.date()) in planned:
             events.append({
                 "project_id": cid,
-                "activity":   "Work Scheduled",
+                "activity":   "Arbeit eingeplant",
                 "timestamp":  _fmt(datum - pd.Timedelta(hours=1)),
             })
-        for col, lbl in [("baustart", "Work Started"), ("bauende", "Work Completed")]:
+        for col, lbl in [("baustart", "Arbeit begonnen"), ("bauende", "Arbeit abgeschlossen")]:
             e = _ev(cid, lbl, r.get(col))
             if e:
                 events.append(e)
         events.append({
             "project_id": cid,
-            "activity":   "Hours Logged",
+            "activity":   "Stunden erfasst",
             "timestamp":  _fmt(datum + pd.Timedelta(hours=23)),
         })
     return pd.DataFrame(events)
@@ -343,12 +343,12 @@ def _build_workforce(conn) -> pd.DataFrame:
 # ── Builder 7 — Procurement (Goods Receipt) ───────────────────────────────────
 
 _MOVEMENT_TYPE = {
-    "R": "Goods Received",
-    "0": "Stock Adjustment",
-    "1": "Stock Transfer",
-    "4": "Return to Supplier",
-    "8": "Inventory Count",
-    "9": "Write-off",
+    "R": "Wareneingang",
+    "0": "Lagerkorrektur",
+    "1": "Umlagerung",
+    "4": "Rücklieferung",
+    "8": "Inventur",
+    "9": "Abschreibung",
 }
 
 
@@ -376,13 +376,13 @@ def _build_procurement(conn) -> pd.DataFrame:
         ts = _clean(r.get("receipt_date"))
         if not ts:
             continue
-        lbl = _MOVEMENT_TYPE.get(str(r.get("art") or ""), "Movement")
+        lbl = _MOVEMENT_TYPE.get(str(r.get("art") or ""), "Bewegung")
         events.append({"project_id": cid, "activity": lbl, "timestamp": _fmt(ts)})
         try:
             if r.get("bestellt") and float(r["bestellt"]) > 0:
                 events.append({
                     "project_id": cid,
-                    "activity":   "Order Placed",
+                    "activity":   "Bestellung aufgegeben",
                     "timestamp":  _fmt(ts - pd.Timedelta(days=1)),
                 })
         except (TypeError, ValueError):
@@ -390,8 +390,8 @@ def _build_procurement(conn) -> pd.DataFrame:
         s = supp.get(r.get("liefernr"))
         if s:
             for col, lbl2 in [
-                ("inv_date", "Supplier Invoice Received"),
-                ("pay_date", "Supplier Paid"),
+                ("inv_date", "Lieferantenrechnung eingegangen"),
+                ("pay_date", "Lieferant bezahlt"),
             ]:
                 e = _ev(cid, lbl2, s.get(col))
                 if e:
@@ -403,7 +403,7 @@ def _build_procurement(conn) -> pd.DataFrame:
 
 _REGISTRY: Dict[str, Dict[str, Any]] = {
     "pm_ar_invoice": {
-        "label":                "AR Invoice Lifecycle",
+        "label":                "Ausgangsrechnungen (Debitoren)",
         "builder":              _build_ar_invoice,
         "process_type":         "Financial",
         "description":          (
@@ -416,7 +416,7 @@ _REGISTRY: Dict[str, Dict[str, Any]] = {
         "activity_table_count": 1,
     },
     "pm_project_delivery": {
-        "label":                "Project Delivery / Execution",
+        "label":                "Projektabwicklung / Ausführung",
         "builder":              _build_project_delivery,
         "process_type":         "Operations",
         "description":          (
@@ -429,7 +429,7 @@ _REGISTRY: Dict[str, Dict[str, Any]] = {
         "activity_table_count": 3,
     },
     "pm_quote_to_order": {
-        "label":                "Quote-to-Order Conversion",
+        "label":                "Angebots-Auftrags-Konvertierung",
         "builder":              _build_quote_to_order,
         "process_type":         "Sales",
         "description":          (
@@ -442,7 +442,7 @@ _REGISTRY: Dict[str, Dict[str, Any]] = {
         "activity_table_count": 2,
     },
     "pm_supplier_payment": {
-        "label":                "Supplier Payment (AP Lifecycle)",
+        "label":                "Lieferantenzahlung (Kreditoren)",
         "builder":              _build_supplier_payment,
         "process_type":         "Financial",
         "description":          (
@@ -454,21 +454,8 @@ _REGISTRY: Dict[str, Dict[str, Any]] = {
         "anchor_table":         "public.t_verbindl",
         "activity_table_count": 1,
     },
-    "pm_staged_billing": {
-        "label":                "Staged Billing (Abschlag → Schlussrechnung)",
-        "builder":              _build_staged_billing,
-        "process_type":         "Financial",
-        "description":          (
-            "German VOB-style multi-phase billing: advance invoices "
-            "(Abschlagszahlungen) followed by Schlussrechnung and payment."
-        ),
-        "dependency_threshold": 0.3,
-        "case_id_column":       "kundennr-objektnr",
-        "anchor_table":         "public.t_rechnung",
-        "activity_table_count": 1,
-    },
     "pm_workforce": {
-        "label":                "Workforce Time Tracking",
+        "label":                "Arbeitszeiterfassung",
         "builder":              _build_workforce,
         "process_type":         "HR / Operations",
         "description":          (
@@ -481,7 +468,7 @@ _REGISTRY: Dict[str, Dict[str, Any]] = {
         "activity_table_count": 2,
     },
     "pm_procurement": {
-        "label":                "Procurement (Goods Receipt)",
+        "label":                "Beschaffung (Wareneingang)",
         "builder":              _build_procurement,
         "process_type":         "Supply Chain",
         "description":          (
@@ -493,6 +480,19 @@ _REGISTRY: Dict[str, Dict[str, Any]] = {
         "anchor_table":         "public.t_lagervorgang",
         "activity_table_count": 2,
     },
+}
+
+
+# Human-meaningful name for the case-id of each perspective — drives the
+# "Case-ID" dropdown label in the Gantt/timeline view (e.g. the AR-invoice
+# perspective is keyed by a Rechnungsnummer, not an opaque "rnummer").
+_CASE_ID_LABELS: Dict[str, str] = {
+    "pm_ar_invoice":        "Rechnungsnummer",
+    "pm_project_delivery":  "Objektnummer",
+    "pm_quote_to_order":    "Dokumentnummer",
+    "pm_supplier_payment":  "Eingangsrechnungsnr.",
+    "pm_workforce":         "Mitarbeiter",
+    "pm_procurement":       "Artikelnummer",
 }
 
 
@@ -568,6 +568,7 @@ def as_perspective_json(partner: str = "konz and schaefer") -> List[Dict[str, An
             "label":                  cfg["label"],
             "software_partner":       partner,
             "case_id_column":         cfg["case_id_column"],
+            "case_id_label":          _CASE_ID_LABELS.get(pid),
             "anchor_table":           cfg["anchor_table"],
             "coverage":               cfg["activity_table_count"],
             "activity_table_count":   cfg["activity_table_count"],

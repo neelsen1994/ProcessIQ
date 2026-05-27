@@ -1,101 +1,239 @@
-import React, { useState } from "react";
-import { Box, IconButton, Typography, Drawer, Divider } from "@mui/material";
-import { ArrowBackIos, ArrowForwardIos, Close } from "@mui/icons-material";
-import markdownToHtml from "../utils/markdownToHtml"; // adjust path if needed
+import React, { useState, useRef, useEffect } from "react";
+import {
+  Box, IconButton, Typography, Drawer, Divider,
+  Dialog, Tooltip, Paper,
+} from "@mui/material";
+import {
+  ArrowBackIos, ArrowForwardIos, Close,
+  ZoomIn, ZoomOut, OpenInFull, RestartAlt, InfoOutlined,
+} from "@mui/icons-material";
+import markdownToHtml from "../utils/markdownToHtml";
+import { useLanguage } from "../i18n/LanguageContext";
 
+// ── Legend definition ──────────────────────────────────────────────────────────
+const LEGEND_ITEMS = [
+  {
+    label: "Prozessstart",
+    icon: (
+      <svg width="16" height="16" viewBox="0 0 16 16" style={{ flexShrink: 0 }}>
+        <circle cx="8" cy="8" r="7" fill="#4CAF50" stroke="#2E7D32" strokeWidth="1.5" />
+      </svg>
+    ),
+  },
+  {
+    label: "Prozessende",
+    icon: (
+      <svg width="16" height="16" viewBox="0 0 16 16" style={{ flexShrink: 0 }}>
+        <circle cx="8" cy="8" r="7" fill="#FF8C00" stroke="#E65100" strokeWidth="1.5" />
+      </svg>
+    ),
+  },
+  {
+    label: "Aktivität",
+    icon: (
+      <svg width="22" height="14" viewBox="0 0 22 14" style={{ flexShrink: 0 }}>
+        <rect x="1" y="1" width="20" height="12" rx="2" fill="#E3F2FD" stroke="#42A5F5" strokeWidth="1.5" />
+      </svg>
+    ),
+  },
+  {
+    label: "Übergang",
+    icon: (
+      <svg width="26" height="14" viewBox="0 0 26 14" style={{ flexShrink: 0 }}>
+        <line x1="1" y1="7" x2="19" y2="7" stroke="#555" strokeWidth="2" />
+        <polygon points="19,3 26,7 19,11" fill="#555" />
+      </svg>
+    ),
+  },
+];
+
+const GraphLegend = () => (
+  <Paper
+    elevation={0}
+    sx={{
+      display: "flex",
+      flexWrap: "wrap",
+      alignItems: "center",
+      gap: 1.5,
+      px: 2,
+      py: 0.75,
+      borderTop: "1px solid",
+      borderColor: "divider",
+      bgcolor: "#fafafa",
+      flexShrink: 0,
+    }}
+  >
+    <Typography variant="caption" sx={{ fontWeight: 600, color: "text.secondary", mr: 0.5 }}>
+      Legende:
+    </Typography>
+    {LEGEND_ITEMS.map(({ label, icon }) => (
+      <Box key={label} sx={{ display: "flex", alignItems: "center", gap: 0.6 }}>
+        {icon}
+        <Typography variant="caption" sx={{ fontSize: "0.72rem", color: "text.primary" }}>
+          {label}
+        </Typography>
+      </Box>
+    ))}
+  </Paper>
+);
+
+// ── Zoom dialog with pan + scroll-wheel zoom ───────────────────────────────────
+const ZoomDialog = ({ open, onClose, imageSrc }) => {
+  const [view, setView] = useState({ scale: 1, x: 0, y: 0 });
+  const [isDragging, setIsDragging] = useState(false);
+  const containerRef = useRef(null);
+  const dragRef = useRef({ startX: 0, startY: 0, tx: 0, ty: 0, active: false });
+  const viewRef = useRef(view);
+  viewRef.current = view;
+
+  useEffect(() => {
+    if (open) setView({ scale: 1, x: 0, y: 0 });
+  }, [open, imageSrc]);
+
+  // Non-passive wheel listener so we can call preventDefault()
+  useEffect(() => {
+    if (!open) return;
+    const el = containerRef.current;
+    if (!el) return;
+    const onWheel = (e) => {
+      e.preventDefault();
+      const rect = el.getBoundingClientRect();
+      const mx = e.clientX - rect.left - rect.width / 2;
+      const my = e.clientY - rect.top - rect.height / 2;
+      const { scale, x, y } = viewRef.current;
+      const factor = e.deltaY < 0 ? 1.12 : 0.89;
+      const newScale = Math.min(Math.max(scale * factor, 0.15), 10);
+      const f = newScale / scale;
+      setView({ scale: newScale, x: mx - f * (mx - x), y: my - f * (my - y) });
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [open]);
+
+  const onMouseDown = (e) => {
+    e.preventDefault();
+    const { x, y } = viewRef.current;
+    dragRef.current = { startX: e.clientX, startY: e.clientY, tx: x, ty: y, active: true };
+    setIsDragging(true);
+  };
+
+  const onMouseMove = (e) => {
+    if (!dragRef.current.active) return;
+    const { startX, startY, tx, ty } = dragRef.current;
+    setView((prev) => ({ ...prev, x: tx + (e.clientX - startX), y: ty + (e.clientY - startY) }));
+  };
+
+  const onMouseUp = () => {
+    dragRef.current.active = false;
+    setIsDragging(false);
+  };
+
+  const zoomBy = (factor) =>
+    setView((v) => ({ ...v, scale: Math.min(Math.max(v.scale * factor, 0.15), 10) }));
+
+  const reset = () => setView({ scale: 1, x: 0, y: 0 });
+
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      fullScreen
+      PaperProps={{ sx: { bgcolor: "#1a1a1a", display: "flex", flexDirection: "column" } }}
+    >
+      {/* Toolbar */}
+      <Box
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          gap: 0.5,
+          px: 1.5,
+          py: 0.75,
+          bgcolor: "rgba(0,0,0,0.75)",
+          backdropFilter: "blur(4px)",
+          flexShrink: 0,
+        }}
+      >
+        <Tooltip title="Vergrößern (+)">
+          <IconButton size="small" onClick={() => zoomBy(1.25)} sx={{ color: "white" }}>
+            <ZoomIn />
+          </IconButton>
+        </Tooltip>
+        <Tooltip title="Verkleinern (-)">
+          <IconButton size="small" onClick={() => zoomBy(0.8)} sx={{ color: "white" }}>
+            <ZoomOut />
+          </IconButton>
+        </Tooltip>
+        <Tooltip title="Zurücksetzen">
+          <IconButton size="small" onClick={reset} sx={{ color: "white" }}>
+            <RestartAlt />
+          </IconButton>
+        </Tooltip>
+        <Typography sx={{ color: "rgba(255,255,255,0.55)", fontSize: "0.78rem", ml: 1, minWidth: 42 }}>
+          {Math.round(view.scale * 100)} %
+        </Typography>
+        <Box sx={{ flex: 1 }} />
+        <Tooltip title="Schließen (Esc)">
+          <IconButton size="small" onClick={onClose} sx={{ color: "white" }}>
+            <Close />
+          </IconButton>
+        </Tooltip>
+      </Box>
+
+      {/* Pan/zoom canvas */}
+      <Box
+        ref={containerRef}
+        onMouseDown={onMouseDown}
+        onMouseMove={onMouseMove}
+        onMouseUp={onMouseUp}
+        onMouseLeave={onMouseUp}
+        sx={{
+          flex: 1,
+          overflow: "hidden",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          cursor: isDragging ? "grabbing" : "grab",
+          userSelect: "none",
+        }}
+      >
+        <img
+          src={imageSrc}
+          alt="Prozessgraph Vollbild"
+          draggable={false}
+          style={{
+            transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`,
+            transformOrigin: "center center",
+            maxWidth: "none",
+            display: "block",
+            transition: isDragging ? "none" : "transform 0.08s ease-out",
+          }}
+        />
+      </Box>
+
+      {/* Hint bar */}
+      <Typography
+        sx={{
+          textAlign: "center",
+          color: "rgba(255,255,255,0.25)",
+          fontSize: "0.68rem",
+          py: 0.4,
+          flexShrink: 0,
+        }}
+      >
+        Mausrad = Zoom · Ziehen = Verschieben
+      </Typography>
+    </Dialog>
+  );
+};
+
+// ── Main carousel ──────────────────────────────────────────────────────────────
 const GraphCarousel = ({ images }) => {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [zoomOpen, setZoomOpen] = useState(false);
+  const { t } = useLanguage();
 
-  // 🧾 Hardcoded descriptions (use markdown)
-  const descriptions = [
-      `### Process Graphs  
-  #### 1. Heuristics Miner
-
-Heuristics Miner is a process discovery technique used in process mining to extract a model from event logs. It focuses on finding frequent patterns and dependencies between activities, even when real-life processes are noisy or incomplete.
-
-#### 2. DFG (Directly-Follows Graph)
-
-A Directly-Follows Graph shows which activity directly follows another in an event log. It is a simple and visual representation of process flows, where nodes represent activities and arrows show the order in which they occur. It helps in the exploratory analysis of processes.
-
-#### 3. Process Tree
-
-A Process Tree is a hierarchical model that represents a process using structured operators like sequence, choice, parallel, or loop. It is easy to interpret and always describes a sound and well-formed process.
-
-#### 4. BPMN (Business Process Model and Notation)
-
-BPMN is a standard visual modeling language used to represent business processes. It uses flowchart-like symbols (activities, gateways, events) to create a clear and shared understanding of how a process works.`,
-      
-      `### Average Waiting Time per Activity  
-#### Description:
-This bar chart presents the average waiting time for each activity across all process cases. It highlights which stages in the process tend to experience the longest delays before moving forward.
-
-#### Insights:
-
-- Activities such as “Angebot erstellen” and “Rechnung bezahlt” have the highest average waiting times.
-
-- These steps represent critical bottlenecks that contribute most to process inefficiency.
-
-- Delays here may be due to manual approvals, resource allocation issues, or coordination between departments.
-
-- Addressing these bottlenecks will have a high impact on reducing total process time.`,
-      
-      `### Waiting Time vs Case Throughput (Scatter Plot) 
-  #### Description:
-This scatter plot compares average waiting time per case (x-axis) with total case throughput time (y-axis). Each dot represents a single process case.
-
-#### Insights:
-
-- A clear upward trend indicates that longer waiting times strongly correlate with longer total case durations.
-
-- This means that idle time, rather than the work itself, is the main contributor to slow process completion.
-
-- The correlation confirms that improving response times and reducing delays between activities can dramatically shorten end-to-end process time.
-
-- Efforts to optimize activity handovers and approvals will have the highest return on performance improvement.`,
-
-        `### Distribution of Waiting Times (Days) Across Activities
-#### Description:
-This histogram shows the overall spread of waiting times between activities in the business process. Each bar represents how many activities experienced a specific range of waiting days.
-
-#### Insights:
-
-- The majority of activities have relatively short waiting times.
-
-- However, a noticeable tail extends toward very high waiting durations, indicating significant delays in some cases.
-
-- These outliers suggest bottlenecks or idle periods in certain process steps.
-
-- Reducing these long waits can substantially improve total process performance.`,
-        `### Top 10 Most Frequent Transitions
-#### Description:
-This horizontal bar chart displays the ten most common transitions between activities, showing which paths occur most frequently in the process flow.
-
-#### Insights:
-
-- The most frequent transitions represent the core operational path of the process.
-
-- Less frequent transitions may reflect exceptions, rework, or special handling cases.
-
-- Identifying and analyzing low-frequency transitions helps to detect process deviations and standardize execution.
-
-- Understanding these transitions can also guide automation or simplification efforts.`,
-`### Case Throughput Time Distribution
-
-#### Description:
-This histogram illustrates the distribution of total case durations — how long each project or process instance takes from start to finish.
-
-#### Insights:
-
-- Most cases complete in a relatively short time (around a month), but some take much longer — up to several years.
-
-- The large difference between median and maximum duration suggests high process variability.
-
-- Long-duration cases are likely caused by extended waiting periods or repeated rework.
-
-- Investigating these outlier cases can reveal structural inefficiencies and improvement opportunities.`
-
-    ];
+  const descriptions = t("carouselDescriptions");
 
   if (!images || images.length === 0) {
     return (
@@ -115,74 +253,134 @@ This histogram illustrates the distribution of total case durations — how long
     setDrawerOpen(false);
   };
 
-  // pick description for the current image (loop if more images)
   const description = descriptions[currentIndex % descriptions.length];
-
   const current = images[currentIndex];
   const imageSrc = current.data ? `data:image/png;base64,${current.data}` : current;
-  // const description = current.desc || "Keine Beschreibung verfügbar.";
 
   return (
-    <Box sx={{ position: "relative", width: "100%", flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
-      {/* Scrollable image area */}
-      <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto", overflowX: "auto", display: "flex", justifyContent: "center", alignItems: "flex-start" }}>
-        <img
-          src={imageSrc}
-          alt={`Process Graph ${currentIndex + 1}`}
-          style={{ maxWidth: "100%", height: "auto", display: "block", cursor: "pointer" }}
-          onClick={() => setDrawerOpen(true)}
-        />
+    <Box sx={{ width: "100%", flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
+      {/* Image area */}
+      <Box sx={{ flex: 1, minHeight: 0, position: "relative" }}>
+        {/* Scrollable image */}
+        <Box
+          sx={{
+            position: "absolute",
+            inset: 0,
+            overflowY: "auto",
+            overflowX: "auto",
+            display: "flex",
+            justifyContent: "center",
+            alignItems: "flex-start",
+          }}
+        >
+          <img
+            src={imageSrc}
+            alt={`Prozessgraph ${currentIndex + 1}`}
+            style={{ maxWidth: "100%", height: "auto", display: "block", cursor: "zoom-in" }}
+            onClick={() => setZoomOpen(true)}
+          />
+        </Box>
+
+        {/* Zoom button — top right */}
+        <Tooltip title="Vollbild / Zoom">
+          <IconButton
+            size="small"
+            onClick={() => setZoomOpen(true)}
+            sx={{
+              position: "absolute",
+              top: 8,
+              right: 8,
+              zIndex: 2,
+              bgcolor: "rgba(255,255,255,0.85)",
+              "&:hover": { bgcolor: "white" },
+            }}
+          >
+            <OpenInFull fontSize="small" />
+          </IconButton>
+        </Tooltip>
+
+        {/* Info / description button — top left */}
+        <Tooltip title="Diagrammbeschreibung">
+          <IconButton
+            size="small"
+            onClick={() => setDrawerOpen(true)}
+            sx={{
+              position: "absolute",
+              top: 8,
+              left: 8,
+              zIndex: 2,
+              bgcolor: "rgba(255,255,255,0.85)",
+              "&:hover": { bgcolor: "white" },
+            }}
+          >
+            <InfoOutlined fontSize="small" />
+          </IconButton>
+        </Tooltip>
+
+        {/* Counter — bottom centre */}
+        {images.length > 1 && (
+          <Typography
+            variant="caption"
+            sx={{
+              position: "absolute",
+              bottom: 8,
+              left: "50%",
+              transform: "translateX(-50%)",
+              zIndex: 2,
+              bgcolor: "rgba(0,0,0,0.5)",
+              color: "white",
+              px: 1.5,
+              py: 0.3,
+              borderRadius: 1,
+              pointerEvents: "none",
+            }}
+          >
+            {currentIndex + 1} / {images.length}
+          </Typography>
+        )}
+
+        {/* Nav arrows */}
+        {images.length > 1 && (
+          <>
+            <IconButton
+              onClick={prevImage}
+              sx={{
+                position: "absolute",
+                top: "50%",
+                left: 8,
+                zIndex: 2,
+                transform: "translateY(-50%)",
+                bgcolor: "rgba(255,255,255,0.7)",
+                "&:hover": { bgcolor: "rgba(255,255,255,0.95)" },
+              }}
+            >
+              <ArrowBackIos />
+            </IconButton>
+            <IconButton
+              onClick={nextImage}
+              sx={{
+                position: "absolute",
+                top: "50%",
+                right: 8,
+                zIndex: 2,
+                transform: "translateY(-50%)",
+                bgcolor: "rgba(255,255,255,0.7)",
+                "&:hover": { bgcolor: "rgba(255,255,255,0.95)" },
+              }}
+            >
+              <ArrowForwardIos />
+            </IconButton>
+          </>
+        )}
       </Box>
 
-      {/* Arrows */}
-      {images.length > 1 && (
-        <>
-          <IconButton
-            onClick={prevImage}
-            sx={{
-              position: "absolute",
-              top: "50%",
-              left: 8,
-              transform: "translateY(-50%)",
-              backgroundColor: "rgba(255,255,255,0.7)",
-            }}
-          >
-            <ArrowBackIos />
-          </IconButton>
-          <IconButton
-            onClick={nextImage}
-            sx={{
-              position: "absolute",
-              top: "50%",
-              right: 8,
-              transform: "translateY(-50%)",
-              backgroundColor: "rgba(255,255,255,0.7)",
-            }}
-          >
-            <ArrowForwardIos />
-          </IconButton>
-        </>
-      )}
+      {/* Legend strip */}
+      <GraphLegend />
 
-      {/* Counter */}
-      <Typography
-        variant="caption"
-        sx={{
-          position: "absolute",
-          bottom: 8,
-          right: "50%",
-          transform: "translateX(50%)",
-          backgroundColor: "rgba(0,0,0,0.5)",
-          color: "white",
-          px: 1.5,
-          py: 0.3,
-          borderRadius: 1,
-        }}
-      >
-        {currentIndex + 1} / {images.length}
-      </Typography>
+      {/* Zoom dialog */}
+      <ZoomDialog open={zoomOpen} onClose={() => setZoomOpen(false)} imageSrc={imageSrc} />
 
-      {/* Sidebar Drawer */}
+      {/* Description drawer */}
       <Drawer
         anchor="right"
         open={drawerOpen}
@@ -212,9 +410,7 @@ This histogram illustrates the distribution of total case durations — how long
             "& ul": { pl: 3, mb: 2 },
             "& li": { mb: 0.5 },
           }}
-          dangerouslySetInnerHTML={{
-            __html: markdownToHtml(description),
-          }}
+          dangerouslySetInnerHTML={{ __html: markdownToHtml(description) }}
         />
       </Drawer>
     </Box>
