@@ -131,7 +131,7 @@ const BIMaterialTab = ({ filters, onOptionsReady }) => {
             title: { text: t("matConsumption"), font: { size: 13 } },
             barmode: "stack",
             xaxis: { title: "€" },
-            yaxis: { automargin: true },
+            yaxis: { automargin: true, categoryorder: "total ascending" },
             legend: { orientation: "h", y: -0.25 },
             margin: { l: 160, r: 20, t: 40, b: 60 },
           },
@@ -241,48 +241,93 @@ const BIMaterialTab = ({ filters, onOptionsReady }) => {
             title: { text: t("matSuppliers"), font: { size: 13 } },
             barmode: "stack",
             xaxis: { title: "€" },
-            yaxis: { automargin: true },
+            yaxis: { automargin: true, categoryorder: "total ascending" },
             legend: { orientation: "h", y: -0.25 },
             margin: { l: 120, r: 20, t: 40, b: 60 },
           },
         }
       : empty;
 
-    // 5. Material % histogram
+    // 5. Material % histogram — native Plotly histogram with shapes-based median line
     const validPct = fProjects.filter((r) => r.material_pct > 0 && r.material_pct <= 200);
     const medianPct = validPct.length
       ? [...validPct.map((r) => r.material_pct)].sort((a, b) => a - b)[Math.floor(validPct.length / 2)]
       : null;
-    const histBins = validPct.length > 0
-      ? (() => {
-          const binSize = 5;
-          const binMap = {};
-          validPct.forEach((r) => {
-            const bin = Math.floor(r.material_pct / binSize) * binSize;
-            binMap[bin] = (binMap[bin] || 0) + 1;
-          });
-          const bins = Object.keys(binMap).map(Number).sort((a, b) => a - b);
-          return { x: bins.map((b) => `${b}–${b + binSize}%`), y: bins.map((b) => binMap[b]) };
-        })()
-      : null;
-    const pctDist = histBins
+    const pctDist = validPct.length > 0
       ? {
-          data: [
-            { type: "bar", x: histBins.x, y: histBins.y, marker: { color: "#457B9D" } },
-            ...(medianPct != null
-              ? [{ type: "scatter", mode: "lines", x: [`${Math.floor(medianPct / 5) * 5}–${Math.floor(medianPct / 5) * 5 + 5}%`, `${Math.floor(medianPct / 5) * 5}–${Math.floor(medianPct / 5) * 5 + 5}%`], y: [0, Math.max(...histBins.y)], line: { color: "#E63946", dash: "dash" }, name: `Median ${medianPct.toFixed(1)}%` }]
-              : []),
-          ],
+          data: [{
+            type: "histogram",
+            x: validPct.map((r) => r.material_pct),
+            nbinsx: 20,
+            name: "Projects",
+            marker: { color: "#457B9D" },
+          }],
           layout: {
             ...LAYOUT_BASE,
             title: { text: t("matPctDist"), font: { size: 13 } },
-            xaxis: { title: "Material %", tickangle: -45 },
+            xaxis: { title: "Material % of Revenue" },
             yaxis: { title: "Projects" },
+            showlegend: false,
+            shapes: medianPct != null ? [{
+              type: "line", x0: medianPct, x1: medianPct, y0: 0, y1: 1, yref: "paper",
+              line: { dash: "dash", color: "#E63946", width: 1.5 },
+            }] : [],
+            annotations: medianPct != null ? [{
+              x: medianPct, y: 1, yref: "paper",
+              text: `Median ${medianPct.toFixed(1)}%`,
+              showarrow: false, yanchor: "bottom", font: { size: 10 },
+            }] : [],
           },
         }
       : empty;
 
-    return { consumption, yearlySplit, procurement: procurement_, suppChart, pctDist };
+    // 6. Scatter: material cost vs total revenue, bubble size = material_cost, colour = material_pct
+    const scatterProj = fProjects.filter((r) => r.total_revenue > 0);
+    const medScatterPct = scatterProj.length
+      ? [...scatterProj.map((r) => r.material_pct)].sort((a, b) => a - b)[Math.floor(scatterProj.length / 2)]
+      : null;
+    const perProjScatter = scatterProj.length > 0
+      ? {
+          data: [{
+            type: "scatter",
+            mode: "markers",
+            x: scatterProj.map((r) => r.total_revenue),
+            y: scatterProj.map((r) => r.material_pct),
+            text: scatterProj.map((r) =>
+              r.customer_name ? `${r.project_id} — ${r.customer_name}` : String(r.project_id)
+            ),
+            hovertemplate: "%{text}<br>Revenue: €%{x:,.0f}<br>Material %: %{y:.1f}%<br>Material: €%{customdata:,.0f}<extra></extra>",
+            customdata: scatterProj.map((r) => r.material_cost),
+            marker: {
+              size: scatterProj.map((r) => Math.max(6, Math.sqrt(r.material_cost / 80))),
+              color: scatterProj.map((r) => r.material_pct),
+              colorscale: "Turbo",
+              showscale: true,
+              colorbar: { title: "Material %", thickness: 12, len: 0.6, x: 1.02 },
+              opacity: 0.75,
+            },
+          }],
+          layout: {
+            ...LAYOUT_BASE,
+            title: { text: t("matScatter"), font: { size: 13 } },
+            xaxis: { title: "Total Revenue (€)" },
+            yaxis: { title: "Material % of Revenue" },
+            margin: { ...LAYOUT_BASE.margin, r: 80 },
+            shapes: medScatterPct != null ? [{
+              type: "line", x0: 0, x1: 1, xref: "paper",
+              y0: medScatterPct, y1: medScatterPct,
+              line: { dash: "dash", color: "gray", width: 1.5 },
+            }] : [],
+            annotations: medScatterPct != null ? [{
+              x: 1, xref: "paper", y: medScatterPct,
+              text: `Median ${medScatterPct.toFixed(1)}%`,
+              showarrow: false, xanchor: "right", font: { size: 10, color: "gray" },
+            }] : [],
+          },
+        }
+      : empty;
+
+    return { consumption, yearlySplit, procurement: procurement_, suppChart, pctDist, perProjScatter };
   }, [fProjects, fRatio, fProcurement, suppliers, topNProjects, topNSuppliers, procAgg, t]);
 
   if (loading) return (
@@ -333,8 +378,14 @@ const BIMaterialTab = ({ filters, onOptionsReady }) => {
               config={PLOT_CONFIG} style={{ width: "100%", height: "100%" }} useResizeHandler />
           </Paper>
         </Grid>
-        <Grid size={{ xs: 12 }}>
-          <Paper variant="outlined" sx={{ p: 1, height: 280 }}>
+        <Grid size={{ xs: 12, md: 6 }}>
+          <Paper variant="outlined" sx={{ p: 1, height: 300 }}>
+            <Plot data={charts.perProjScatter.data} layout={charts.perProjScatter.layout}
+              config={PLOT_CONFIG} style={{ width: "100%", height: "100%" }} useResizeHandler />
+          </Paper>
+        </Grid>
+        <Grid size={{ xs: 12, md: 6 }}>
+          <Paper variant="outlined" sx={{ p: 1, height: 300 }}>
             <Plot data={charts.pctDist.data} layout={charts.pctDist.layout}
               config={PLOT_CONFIG} style={{ width: "100%", height: "100%" }} useResizeHandler />
           </Paper>
