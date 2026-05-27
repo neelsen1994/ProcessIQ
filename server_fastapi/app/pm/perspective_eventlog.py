@@ -32,11 +32,65 @@ def _load_latest_perspectives() -> List[Dict[str, Any]]:
     return data if isinstance(data, list) else []
 
 
+_CASE_ID_LABEL_CACHE: Optional[Dict[str, str]] = None
+_HANDCRAFTED_LABEL_CACHE: Optional[Dict[str, str]] = None
+
+
+def _handcrafted_case_id_labels() -> Dict[str, str]:
+    """Merged perspective_id → friendly case-id label from both handcrafted
+    registries. K&S labels can't come from the on-disk artifact (a snapshot
+    written before the field existed), so we look them up from the code."""
+    global _CASE_ID_LABEL_CACHE
+    if _CASE_ID_LABEL_CACHE is None:
+        labels: Dict[str, str] = {}
+        for mod_name in ("pm_handcrafted", "pm_handcrafted_Ahrenfeld"):
+            try:
+                mod = __import__(f"app.pm.{mod_name}", fromlist=["_CASE_ID_LABELS"])
+                labels.update(getattr(mod, "_CASE_ID_LABELS", {}) or {})
+            except Exception:  # noqa: BLE001
+                pass
+        _CASE_ID_LABEL_CACHE = labels
+    return _CASE_ID_LABEL_CACHE
+
+
+def _handcrafted_labels() -> Dict[str, str]:
+    """Merged perspective_id → display label from both handcrafted registries.
+
+    The artifact file can contain stale English labels written before the
+    German translations were added.  Code-defined labels always take precedence.
+    """
+    global _HANDCRAFTED_LABEL_CACHE
+    if _HANDCRAFTED_LABEL_CACHE is None:
+        labels: Dict[str, str] = {}
+        for mod_name in ("pm_handcrafted", "pm_handcrafted_Ahrenfeld"):
+            try:
+                mod = __import__(f"app.pm.{mod_name}", fromlist=["_REGISTRY"])
+                for pid, cfg in (getattr(mod, "_REGISTRY", {}) or {}).items():
+                    lbl = cfg.get("label")
+                    if lbl:
+                        labels[pid] = lbl
+            except Exception:  # noqa: BLE001
+                pass
+        _HANDCRAFTED_LABEL_CACHE = labels
+    return _HANDCRAFTED_LABEL_CACHE
+
+
 def _summarize(p: Dict[str, Any], partner: Optional[str]) -> Dict[str, Any]:
+    pid = p.get("perspective_id")
+    # Friendly case-id name: artifact value → code registry → raw column name.
+    case_id_label = (
+        p.get("case_id_label")
+        or _handcrafted_case_id_labels().get(pid)
+        or p.get("case_id_column")
+    )
+    # Display label: code registry wins over artifact to guard against stale
+    # English labels written before German translations were added.
+    label = _handcrafted_labels().get(pid) or p.get("label")
     return {
-        "perspective_id": p.get("perspective_id"),
-        "label": p.get("label"),
+        "perspective_id": pid,
+        "label": label,
         "case_id_column": p.get("case_id_column"),
+        "case_id_label": case_id_label,
         "anchor_table": p.get("anchor_table"),
         "activity_table_count": p.get("activity_table_count"),
         "coverage": p.get("coverage"),

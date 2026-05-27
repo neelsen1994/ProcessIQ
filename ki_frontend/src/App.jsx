@@ -31,6 +31,7 @@ import {
   Accordion,
   AccordionSummary,
   AccordionDetails,
+  Slider,
 } from "@mui/material";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import markdownToHtml from "./utils/markdownToHtml";
@@ -44,6 +45,7 @@ import MuiAppBar from './components/MuiAppBar'
 import MuiDatePicker from './components/MuiDatePicker'
 import MuiDateEnd from './components/MuiDateEnd'
 import GraphCarousel from "./components/GraphCarousel";
+import ProcessGraphSvg from "./components/ProcessGraphSvg";
 import CaseTimeline from "./components/CaseTimeline";
 
 const ChatbotBox = lazy(() => import("./components/ChatbotBox"));
@@ -82,6 +84,11 @@ const isUserFacingPerspective = (p) =>
 const ProcessMiningDashboard = () => {
   const { language, t } = useLanguage();
   const [images, setImages] = useState([]);
+  // Interactive heuristics-net SVG + its sidecar metadata map (node/edge ids
+  // → activities/transitions). Present only for hnet + svg output; falls back
+  // to `images` (PNG carousel) for dfg/bpmn/pt or legacy raster.
+  const [graphSvg, setGraphSvg] = useState("");
+  const [graphMeta, setGraphMeta] = useState(null);
   const [graphUrl, setGraphUrl] = useState("");
   const [prompt, setPrompt] = useState("What is earth");
   const [analytics, setAnalytics] = useState(null);
@@ -102,6 +109,7 @@ const ProcessMiningDashboard = () => {
     endActivity: "All",
     outputFormat: "png",
     visType: "hnet",
+    dependencyThreshold: 0.5,
     perspective: LEGACY_Falkner_ID,
     partnerType: DEFAULT_PARTNER,
   });
@@ -339,8 +347,12 @@ const ProcessMiningDashboard = () => {
     console.log("Updated Vistype:", filters.visType);
   }, [filters.startDate, filters.endDate, filters.visType]);
 
-  // Fetch process mining data
-  const fetchProcessMiningData = async () => {
+  // Fetch process mining data. `overrides` lets a control (e.g. the
+  // dependency-threshold slider) re-render with a just-committed value without
+  // waiting for the async setFilters to settle.
+  const fetchProcessMiningData = async (overrides = {}) => {
+    const effThreshold =
+      overrides.dependencyThreshold ?? filters.dependencyThreshold;
     setLlmInsights("");
     setGraphError("");
     setLoading(true);
@@ -358,6 +370,11 @@ const ProcessMiningDashboard = () => {
         perspective_id: filters.perspective,
       });
 
+      // The interactive renderer needs SVG + the sidecar metadata map, which
+      // only the hnet path produces. For single-case drilldown the backend
+      // forces a DFG, and dfg/bpmn/pt stay on the PNG carousel — so request
+      // SVG only for the merged hnet view.
+      const wantInteractive = filters.visType === "hnet" && !selectedCaseId;
       const response = await api.post(
         "/pm-db-visualization/",
         {
@@ -367,23 +384,31 @@ const ProcessMiningDashboard = () => {
             filters.startActivity === "All" ? null : filters.startActivity,
           end_activity:
             filters.endActivity === "All" ? null : filters.endActivity,
-          output_format: filters.outputFormat,
+          output_format: wantInteractive ? "svg" : filters.outputFormat,
           vis_type: filters.visType,
           perspective_id: filters.perspective,
           case_ids: selectedCaseId ? [selectedCaseId] : null,
+          dependency_threshold: effThreshold,
         }
       );
-      // Convert the blob to a URL
 
       const analyticsData = response.data.analytics;
-      //const base64Image = response.data.image;
 
-      const imgs = response.data.images
-      ? response.data.images.map(img => `data:image/png;base64,${img}`)
-      : response.data.image
-        ? [`data:image/png;base64,${response.data.image}`]
-        : [];
-      setImages(imgs);
+      // Interactive SVG response (hnet): store svg + meta, clear the PNG list.
+      if (response.data.svg) {
+        setGraphSvg(response.data.svg);
+        setGraphMeta(response.data.graph_meta || null);
+        setImages([]);
+      } else {
+        setGraphSvg("");
+        setGraphMeta(null);
+        const imgs = response.data.images
+        ? response.data.images.map(img => `data:image/png;base64,${img}`)
+        : response.data.image
+          ? [`data:image/png;base64,${response.data.image}`]
+          : [];
+        setImages(imgs);
+      }
       // Single-case drilldown payload: when present, the timeline view replaces
       // the merged process graph in the process-graph tab.
       setCaseEvents(
@@ -506,6 +531,8 @@ const ProcessMiningDashboard = () => {
       // Reset graph and surface the backend-supplied reason in the graph
       // pane itself (not the AI insights section).
       setImages([]);
+      setGraphSvg("");
+      setGraphMeta(null);
       setCaseEvents([]);
       setGraphError(detail);
     } finally {
@@ -580,6 +607,13 @@ const ProcessMiningDashboard = () => {
     }
   };
 
+  // Friendly name for the active perspective's case id (e.g. "Rechnungsnummer")
+  // — used by both the Case-ID dropdown and the graph drill-down side panel.
+  const caseIdLabel =
+    perspectives.find((p) => p.perspective_id === filters.perspective)?.case_id_label ||
+    t("caseId") ||
+    "Fall-ID";
+
   // Parameter cards data
   //const parameterCards = [
   //  { title: "Total Cases", value: "----" ? logStats : "762" },
@@ -636,6 +670,8 @@ const ProcessMiningDashboard = () => {
           <MenuItem value="Ahrenfeld">Ahrenfeld</MenuItem>
         </TextField>
 
+        {/* PM filters — only on the Workflow tab. */}
+        {graphTab === 0 && (
         <Accordion disableGutters elevation={0} defaultExpanded sx={{ mt: 1, '&:before': { display: 'none' } }}>
           <AccordionSummary expandIcon={<ExpandMoreIcon />} sx={{ px: 0 }}>
             <Typography variant="subtitle2">{t("pmFilters")}</Typography>
@@ -687,9 +723,34 @@ const ProcessMiningDashboard = () => {
             >
               <MenuItem value="hnet">{t("chartHnet")}</MenuItem>
               <MenuItem value="dfg">{t("chartDfg")}</MenuItem>
-              <MenuItem value="pt">{t("chartPt")}</MenuItem>
-              <MenuItem value="bpmn">{t("chartBpmn")}</MenuItem>
             </TextField>
+
+            {/* Dependency-threshold slider — only meaningful for the
+                interactive Heuristics-Net. Higher = hide weaker connections.
+                Re-renders on release (onChangeCommitted). */}
+            {filters.visType === "hnet" && (
+              <Box sx={{ mb: 2, px: 0.5 }}>
+                <Typography variant="caption" color="text.secondary">
+                  {t("dependencyThreshold") || "Abhängigkeitsschwelle"}: {filters.dependencyThreshold.toFixed(2)}
+                </Typography>
+                <Slider
+                  size="small"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={filters.dependencyThreshold}
+                  onChange={(_, v) => setFilters((p) => ({ ...p, dependencyThreshold: v }))}
+                  onChangeCommitted={(_, v) => {
+                    if (filters.perspective) fetchProcessMiningData({ dependencyThreshold: v });
+                  }}
+                  valueLabelDisplay="auto"
+                  sx={{ mt: 1 }}
+                />
+                <Typography variant="caption" color="text.secondary" sx={{ display: "block", lineHeight: 1.3 }}>
+                  {t("dependencyThresholdHint") || "Höher = nur dominante Übergänge anzeigen."}
+                </Typography>
+              </Box>
+            )}
 
             <TextField
               fullWidth
@@ -728,6 +789,7 @@ const ProcessMiningDashboard = () => {
             </TextField>
           </AccordionDetails>
         </Accordion>
+        )}
 
         {graphTab === 1 && (
           <BIFilterPanel
@@ -737,6 +799,21 @@ const ProcessMiningDashboard = () => {
             biOptions={biOptions}
             partnerType={filters.partnerType}
           />
+        )}
+
+        {/* Apply button inside the drawer — same action as the top toolbar's
+            Apply/Refresh, so users can tweak filters and apply in place. Shown
+            only where there are filters to apply (Workflow + BI tabs). */}
+        {(graphTab === 0 || graphTab === 1) && (
+          <Button
+            fullWidth
+            variant="contained"
+            onClick={() => { fetchProcessMiningData(); setSidebarRightOpen(false); }}
+            disabled={loading}
+            sx={{ mt: 3, backgroundColor: "#000000" }}
+          >
+            {loading ? <CircularProgress size={24} sx={{ color: "white" }} /> : t("applyFilter")}
+          </Button>
         )}
       </Drawer>
 
@@ -823,7 +900,7 @@ const ProcessMiningDashboard = () => {
                   renderInput={(params) => (
                     <TextField
                       {...params}
-                      label={t("caseId") || "Fall-ID"}
+                      label={caseIdLabel}
                       placeholder={t("allCases") || "Alle Fälle"}
                       InputProps={{
                         ...params.InputProps,
@@ -862,6 +939,16 @@ const ProcessMiningDashboard = () => {
                   </Grid>
                   {selectedCaseId && caseEvents.length > 0 ? (
                     <CaseTimeline events={caseEvents} />
+                  ) : graphSvg ? (
+                    <ProcessGraphSvg
+                      svg={graphSvg}
+                      graphMeta={graphMeta}
+                      perspectiveId={filters.perspective}
+                      caseIdLabel={caseIdLabel}
+                      startDate={filters.startDate}
+                      endDate={filters.endDate}
+                      onPickCase={(cid) => setSelectedCaseId(cid)}
+                    />
                   ) : images && images.length > 0 ? (
                     <GraphCarousel images={images} />
                   ) : graphError ? (

@@ -81,6 +81,27 @@ export const translations = {
     caseIdTruncatedNoOpts: "Keine Treffer (Liste gekürzt)",
     filterIgnoredCase: "Wird ignoriert (Fall-ID gewählt)",
 
+    // Interactive process graph (SVG)
+    dependencyThreshold: "Abhängigkeitsschwelle",
+    dependencyThresholdHint: "Höher = nur dominante Übergänge anzeigen.",
+    graphClickHint: "Klicke auf eine Aktivität oder einen Pfeil für Details",
+    activityDetails: "Aktivität",
+    transitionDetails: "Übergang",
+    startsWith: "Startet mit",
+    endsWith: "Endet mit",
+    transitionsLabel: "Übergänge",
+    events: "Ereignisse",
+    cases: "Fälle",
+    showingFirst: "erste",
+    zoomIn: "Vergrößern",
+    zoomOut: "Verkleinern",
+    reset: "Zurücksetzen",
+    legendTitle: "Legende",
+    legendStart: "Prozessstart",
+    legendEnd: "Prozessende",
+    legendActivity: "Aktivität",
+    legendTransition: "Übergang",
+
     // ER diagram
     tabProcessGraph: "Arbeitsablauf",
     tabErDiagram: "ER-Diagramm",
@@ -200,6 +221,97 @@ export const translations = {
     erDownloadTooltip: "Eigenständige HTML-Datei mit eingebetteten Zeilen herunterladen",
     erRowsLoaded: "Zeilen geladen",
     close: "Schließen",
+
+    // GraphCarousel slide descriptions
+    carouselDescriptions: [
+      `### Prozessgraphen
+#### 1. Heuristics Miner
+
+Der Heuristics Miner ist ein Verfahren zur Prozessmodellierung aus Event-Logs. Er erkennt häufige Muster und Abhängigkeiten zwischen Aktivitäten – auch bei unvollständigen oder unregelmäßigen Prozessdaten.
+
+#### 2. DFG (Direkt-Folge-Graph)
+
+Ein Direkt-Folge-Graph zeigt, welche Aktivität direkt auf eine andere folgt. Knoten stellen Aktivitäten dar, Pfeile die Reihenfolge der Ausführung. Er eignet sich zur explorativen Analyse von Prozessabläufen.
+
+#### 3. Prozessbaum
+
+Ein Prozessbaum ist ein hierarchisches Modell mit strukturierten Operatoren wie Sequenz, Auswahl, Parallelität oder Schleife. Er ist leicht interpretierbar und beschreibt stets einen wohlgeformten Prozess.
+
+#### 4. BPMN (Business Process Model and Notation)
+
+BPMN ist eine standardisierte visuelle Modellierungssprache für Geschäftsprozesse. Sie verwendet flussdiagrammartige Symbole (Aktivitäten, Gateways, Ereignisse) für ein gemeinsames Prozessverständnis.`,
+
+      `### Durchschnittliche Wartezeit pro Aktivität
+#### Beschreibung:
+Dieses Balkendiagramm zeigt die mittlere Wartezeit je Aktivität über alle Prozessfälle. Es hebt hervor, welche Schritte die längsten Verzögerungen verursachen.
+
+#### Erkenntnisse:
+
+- Aktivitäten wie „Angebot erstellen" und „Rechnung bezahlt" weisen die höchsten mittleren Wartezeiten auf.
+
+- Diese Schritte sind kritische Engpässe, die maßgeblich zur Prozessineffizienz beitragen.
+
+- Verzögerungen können durch manuelle Genehmigungen, Ressourcenprobleme oder abteilungsübergreifende Abstimmung entstehen.
+
+- Die Beseitigung dieser Engpässe wirkt sich stark auf die Reduktion der Gesamtprozesszeit aus.`,
+
+      `### Wartezeit vs. Falldurchlaufzeit (Streudiagramm)
+#### Beschreibung:
+Dieses Streudiagramm vergleicht die mittlere Wartezeit pro Fall (x-Achse) mit der gesamten Durchlaufzeit (y-Achse). Jeder Punkt steht für einen einzelnen Prozessfall.
+
+#### Erkenntnisse:
+
+- Ein klarer Aufwärtstrend zeigt, dass längere Wartezeiten stark mit längeren Gesamtdauern korrelieren.
+
+- Leerlaufzeiten – nicht die eigentliche Arbeit – sind der Haupttreiber für lange Prozessabschlüsse.
+
+- Schnellere Übergaben und kürzere Wartezeiten zwischen Aktivitäten verkürzen die Ende-zu-Ende-Laufzeit erheblich.
+
+- Optimierungen bei Übergaben und Genehmigungen haben den größten Effekt auf die Prozessleistung.`,
+
+      `### Verteilung der Wartezeiten (Tage) über Aktivitäten
+#### Beschreibung:
+Dieses Histogramm zeigt die Gesamtverteilung der Wartezeiten zwischen Aktivitäten. Jeder Balken gibt an, wie viele Aktivitäten in einen bestimmten Wartezeit-Bereich fallen.
+
+#### Erkenntnisse:
+
+- Die meisten Aktivitäten haben relativ kurze Wartezeiten.
+
+- Ein erkennbarer Ausläufer zu sehr langen Wartezeiten deutet auf erhebliche Verzögerungen in einzelnen Fällen hin.
+
+- Diese Ausreißer weisen auf Engpässe oder Leerlaufphasen in bestimmten Prozessschritten hin.
+
+- Die Reduzierung dieser langen Wartezeiten kann die Gesamtprozessleistung deutlich verbessern.`,
+
+      `### Top-10 häufigste Übergänge
+#### Beschreibung:
+Dieses horizontale Balkendiagramm zeigt die zehn häufigsten Übergänge zwischen Aktivitäten im Prozessverlauf.
+
+#### Erkenntnisse:
+
+- Die häufigsten Übergänge bilden den Kernpfad des Prozesses ab.
+
+- Seltene Übergänge können auf Ausnahmen, Nacharbeit oder Sonderfälle hinweisen.
+
+- Die Analyse seltener Übergänge hilft, Prozessabweichungen zu erkennen und die Ausführung zu standardisieren.
+
+- Das Verständnis dieser Übergänge kann Automatisierungs- und Vereinfachungsmaßnahmen leiten.`,
+
+      `### Verteilung der Falldurchlaufzeiten
+
+#### Beschreibung:
+Dieses Histogramm zeigt die Verteilung der Gesamtdauer aller Fälle – wie lange jedes Projekt oder jeder Vorgang vom Start bis zum Abschluss dauert.
+
+#### Erkenntnisse:
+
+- Die meisten Fälle werden in relativ kurzer Zeit abgeschlossen (ca. ein Monat), einige dauern jedoch deutlich länger – bis zu mehreren Jahren.
+
+- Die große Differenz zwischen Median- und Maximaldauer deutet auf eine hohe Prozessvariabilität hin.
+
+- Langläufer werden häufig durch ausgedehnte Wartezeiten oder wiederholte Nacharbeit verursacht.
+
+- Die Untersuchung dieser Ausreißer kann strukturelle Ineffizienzen und Verbesserungspotenziale aufzeigen.`,
+    ],
   },
   en: {
     search: "Search…",
@@ -272,6 +384,27 @@ export const translations = {
     noCases: "No cases",
     caseIdTruncatedNoOpts: "No matches (list truncated)",
     filterIgnoredCase: "Ignored (case ID selected)",
+
+    // Interactive process graph (SVG)
+    dependencyThreshold: "Dependency threshold",
+    dependencyThresholdHint: "Higher = show only dominant transitions.",
+    graphClickHint: "Click an activity or an arrow for details",
+    activityDetails: "Activity",
+    transitionDetails: "Transition",
+    startsWith: "Starts with",
+    endsWith: "Ends with",
+    transitionsLabel: "transitions",
+    events: "events",
+    cases: "cases",
+    showingFirst: "first",
+    zoomIn: "Zoom in",
+    zoomOut: "Zoom out",
+    reset: "Reset",
+    legendTitle: "Legend",
+    legendStart: "Process start",
+    legendEnd: "Process end",
+    legendActivity: "Activity",
+    legendTransition: "Transition",
 
     tabProcessGraph: "Workflow",
     tabErDiagram: "ER diagram",
@@ -391,5 +524,96 @@ export const translations = {
     erDownloadTooltip: "Download self-contained HTML with rows embedded",
     erRowsLoaded: "rows loaded",
     close: "Close",
+
+    // GraphCarousel slide descriptions
+    carouselDescriptions: [
+      `### Process Graphs
+#### 1. Heuristics Miner
+
+Heuristics Miner is a process discovery technique used in process mining to extract a model from event logs. It focuses on finding frequent patterns and dependencies between activities, even when real-life processes are noisy or incomplete.
+
+#### 2. DFG (Directly-Follows Graph)
+
+A Directly-Follows Graph shows which activity directly follows another in an event log. It is a simple and visual representation of process flows, where nodes represent activities and arrows show the order in which they occur. It helps in the exploratory analysis of processes.
+
+#### 3. Process Tree
+
+A Process Tree is a hierarchical model that represents a process using structured operators like sequence, choice, parallel, or loop. It is easy to interpret and always describes a sound and well-formed process.
+
+#### 4. BPMN (Business Process Model and Notation)
+
+BPMN is a standard visual modeling language used to represent business processes. It uses flowchart-like symbols (activities, gateways, events) to create a clear and shared understanding of how a process works.`,
+
+      `### Average Waiting Time per Activity
+#### Description:
+This bar chart presents the average waiting time for each activity across all process cases. It highlights which stages in the process tend to experience the longest delays before moving forward.
+
+#### Insights:
+
+- Activities such as "Angebot erstellen" and "Rechnung bezahlt" have the highest average waiting times.
+
+- These steps represent critical bottlenecks that contribute most to process inefficiency.
+
+- Delays here may be due to manual approvals, resource allocation issues, or coordination between departments.
+
+- Addressing these bottlenecks will have a high impact on reducing total process time.`,
+
+      `### Waiting Time vs Case Throughput (Scatter Plot)
+#### Description:
+This scatter plot compares average waiting time per case (x-axis) with total case throughput time (y-axis). Each dot represents a single process case.
+
+#### Insights:
+
+- A clear upward trend indicates that longer waiting times strongly correlate with longer total case durations.
+
+- This means that idle time, rather than the work itself, is the main contributor to slow process completion.
+
+- The correlation confirms that improving response times and reducing delays between activities can dramatically shorten end-to-end process time.
+
+- Efforts to optimize activity handovers and approvals will have the highest return on performance improvement.`,
+
+      `### Distribution of Waiting Times (Days) Across Activities
+#### Description:
+This histogram shows the overall spread of waiting times between activities in the business process. Each bar represents how many activities experienced a specific range of waiting days.
+
+#### Insights:
+
+- The majority of activities have relatively short waiting times.
+
+- However, a noticeable tail extends toward very high waiting durations, indicating significant delays in some cases.
+
+- These outliers suggest bottlenecks or idle periods in certain process steps.
+
+- Reducing these long waits can substantially improve total process performance.`,
+
+      `### Top 10 Most Frequent Transitions
+#### Description:
+This horizontal bar chart displays the ten most common transitions between activities, showing which paths occur most frequently in the process flow.
+
+#### Insights:
+
+- The most frequent transitions represent the core operational path of the process.
+
+- Less frequent transitions may reflect exceptions, rework, or special handling cases.
+
+- Identifying and analyzing low-frequency transitions helps to detect process deviations and standardize execution.
+
+- Understanding these transitions can also guide automation or simplification efforts.`,
+
+      `### Case Throughput Time Distribution
+
+#### Description:
+This histogram illustrates the distribution of total case durations — how long each project or process instance takes from start to finish.
+
+#### Insights:
+
+- Most cases complete in a relatively short time (around a month), but some take much longer — up to several years.
+
+- The large difference between median and maximum duration suggests high process variability.
+
+- Long-duration cases are likely caused by extended waiting periods or repeated rework.
+
+- Investigating these outlier cases can reveal structural inefficiencies and improvement opportunities.`,
+    ],
   },
 };

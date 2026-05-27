@@ -60,6 +60,14 @@ _OLLAMA_OPTIONS: Dict[str, Any] = {
     "num_predict": 1024,
     "temperature": 0,
 }
+# Format/answer stage needs more room: a 20-row × 7-col table plus a JSON
+# metadata block can easily exceed 1024 tokens. 2048 covers the worst case
+# without meaningfully impacting latency (the model stops on its own earlier).
+_FORMAT_OLLAMA_OPTIONS: Dict[str, Any] = {
+    "num_ctx":     16384,
+    "num_predict": 2048,
+    "temperature": 0,
+}
 _KEEP_ALIVE = "30m"
 
 
@@ -500,15 +508,23 @@ DATE ARITHMETIC: date - date → INTEGER days. NEVER use EXTRACT(EPOCH FROM ...)
 
 IMPORTANT: There is NO t_mitarbeiter table in this database.
 All employee data lives exclusively in t_lohnvorgang.
+Each row in t_lohnvorgang is one Einsatz (deployment/work session) — one employee on one project on one day.
 
 t_lohnvorgang columns:
   mitarbeiter  — employee ID (INTEGER: values 1,2,3,4,5,7,14 — 7 employees total)
-  objektnr     — project ID
-  datum        — work date (includes future scheduled dates up to ~2046; use CURRENT_DATE filter for actual work)
-  baustart     — work start timestamp (NULL if not yet started)
-  bauende      — work end timestamp (NULL if not yet completed — but bauende IS NULL is NOT reliable for
-                 "currently working": all started sessions also have bauende set in this dataset)
-  lohnstunden      — hours worked (numeric)
+  kundennr     — customer ID (exclude 'Urlaub','Krank','Kurzarbeit','Elternzeit','Feiertag' for actual work)
+  objektnr     — project/object ID
+  datum        — work date (DATE; includes future scheduled dates up to ~2046; use CURRENT_DATE filter)
+  echtzeit     — ACTUAL hours worked on that Einsatz (NUMERIC, always filled, avg ~5.7h, max 65h)
+  lohnstunden  — wage hours (NUMERIC, identical to echtzeit in this dataset)
+  baustart     — DATE of work start (NOT a timestamp — always equals datum, CANNOT be used for duration)
+  bauende      — DATE of work end   (NOT a timestamp — always equals datum, CANNOT be used for duration)
+  fahrzeit     — travel time in minutes (INTEGER, nullable)
+  kilometer    — distance driven in km (INTEGER, nullable)
+
+CRITICAL — baustart and bauende are DATE columns, not timestamps.
+  bauende - baustart is ALWAYS 0 for every row (both always equal datum).
+  To get work duration, use echtzeit (hours) or lohnstunden — NOT bauende - baustart.
 
 CORRECT queries:
   Total distinct employees (all time):
@@ -520,49 +536,40 @@ CORRECT queries:
     WHERE datum BETWEEN CURRENT_DATE - 90 AND CURRENT_DATE
 
   Hours per employee:
-    SELECT mitarbeiter, SUM(lohnstunden) AS total_hours, COUNT(*) AS work_sessions
-    FROM t_lohnvorgang WHERE lohnstunden IS NOT NULL
+    SELECT mitarbeiter, SUM(echtzeit) AS total_hours, COUNT(*) AS einsaetze
+    FROM t_lohnvorgang
+    WHERE kundennr NOT IN ('Urlaub','Krank','Kurzarbeit','Elternzeit','Feiertag')
     GROUP BY mitarbeiter ORDER BY total_hours DESC
 
   Hours per project:
-    SELECT objektnr, SUM(lohnstunden) AS total_hours, COUNT(DISTINCT mitarbeiter) AS n_employees
-    FROM t_lohnvorgang WHERE lohnstunden IS NOT NULL
+    SELECT objektnr, SUM(echtzeit) AS total_hours, COUNT(DISTINCT mitarbeiter) AS n_employees
+    FROM t_lohnvorgang
+    WHERE kundennr NOT IN ('Urlaub','Krank','Kurzarbeit','Elternzeit','Feiertag')
     GROUP BY objektnr ORDER BY total_hours DESC LIMIT 20
 
+  Einsätze / Arbeitstage with more than 10 hours worked:
+    -- Per calendar day per employee (correct for "mehr als 10h pro Tag"):
+    SELECT mitarbeiter, datum, SUM(echtzeit) AS stunden_gesamt, COUNT(*) AS eintraege
+    FROM t_lohnvorgang
+    WHERE kundennr NOT IN ('Urlaub','Krank','Kurzarbeit','Elternzeit','Feiertag')
+    GROUP BY mitarbeiter, datum
+    HAVING SUM(echtzeit) > 10
+    ORDER BY stunden_gesamt DESC
+    -- Returns 148 rows. Note: entries with echtzeit > 24 have baustart=NULL and are
+    -- likely multi-day accumulated totals entered under one date, not genuine single shifts.
+
 WRONG queries — do NOT use:
-  SELECT ... FROM t_mitarbeiter                  ← table does not exist
-  WHERE bauende IS NULL                          ← always returns 0 (all sessions have bauende set)
-  WHERE datum > '2024-01-01'                     ← data starts 2025-01-02, misses nothing but confusing
+  SELECT ... FROM t_mitarbeiter                     ← table does not exist
+  WHERE bauende IS NULL                             ← always returns 0 (all sessions have bauende set)
+  bauende - baustart                                ← always 0, use echtzeit instead
+  EXTRACT(EPOCH FROM bauende - baustart)            ← baustart/bauende are dates, not timestamps
 
 Event log — activities per employee (case_id = mitarbeiter):
-  'Work Started'    →  t_lohnvorgang.baustart   (Start of on-site work)
-  'Work Completed'  →  t_lohnvorgang.bauende    (End of on-site work)
+  'Arbeit begonnen'    →  t_lohnvorgang.baustart   (date only, not clock time)
+  'Arbeit abgeschlossen' →  t_lohnvorgang.bauende  (date only, not clock time)
+  'Stunden erfasst'    →  t_lohnvorgang.datum       (daily anchor event)
 
 DATE ARITHMETIC: date - date → INTEGER days. NEVER use EXTRACT(EPOCH FROM ...).
-
-── Waiting time between Work Started → Work Completed per employee (LEAD) ──
-  WITH events AS (
-      SELECT mitarbeiter, baustart, 'Work Started'   AS activity FROM t_lohnvorgang
-      WHERE  baustart IS NOT NULL
-      UNION ALL
-      SELECT mitarbeiter, bauende,  'Work Completed' AS activity FROM t_lohnvorgang
-      WHERE  bauende IS NOT NULL
-  ),
-  transitions AS (
-      SELECT activity,
-             LEAD(activity) OVER (PARTITION BY mitarbeiter ORDER BY baustart) AS next_activity,
-             LEAD(baustart) OVER (PARTITION BY mitarbeiter ORDER BY baustart) AS next_ts,
-             baustart AS ts
-      FROM   events
-  )
-  SELECT activity, next_activity,
-         ROUND(AVG(next_ts - ts)::numeric, 1) AS avg_wait_days,
-         MAX(next_ts - ts)                     AS max_wait_days,
-         COUNT(*)                              AS n_transitions
-  FROM   transitions
-  WHERE  next_activity IS NOT NULL AND (next_ts - ts) BETWEEN 0 AND 365
-  GROUP  BY activity, next_activity
-  ORDER  BY avg_wait_days DESC;
 """.strip(),
 
     "pm_procurement": """
@@ -1627,11 +1634,62 @@ WHERE cin.CIN_CLOSEDATE IS NULL
 GROUP BY ada.ADA_NAME1
 ORDER BY ueberfaellige_rechnungen DESC"""
 
+    # ── Average AR invoice-to-payment cycle ──────────────────────────────────
+    # "Wie lange dauert es durchschnittlich von der Rechnungserstellung bis zur Zahlung?"
+    if (
+        any(kw in q for kw in ["rechnungserstellung", "rechnungsdatum"])
+        and any(kw in q for kw in ["zahlung", "bezahlt", "zahlungsdatum"])
+        and any(kw in q for kw in ["durchschnitt", "wie lange", "dauert", "dauer", "durchlaufzeit"])
+    ) or any(kw in q for kw in [
+        "rechnungserstellung bis zur zahlung", "rechnungserstellung bis zahlung",
+        "von der rechnung bis zur zahlung", "von rechnungsdatum bis zahlung",
+    ]):
+        return """SELECT CAST(AVG(DATEDIFF(DAY, ci.CIN_INVOICEDATE, cp.CPA_DATE)) AS NUMERIC(10,1)) AS avg_tage_bis_zahlung,
+  COUNT(*) AS anzahl_rechnungen
+FROM CUSTOMERINVOICE ci
+JOIN CUSTOMERPAYMENTS cp ON cp.CPA_CIN_ID = ci.CIN_ID
+WHERE ci.CIN_INVOICEDATE IS NOT NULL AND cp.CPA_DATE IS NOT NULL
+  AND ci.CIN_INVOICEDATE > '2020-01-01'"""
+
     # ── Open customer invoices outstanding for N days ──────────────────────────
     inv_m = re.search(r'(\d+)\s*tag', q)
     if inv_m and any(kw in q for kw in ["rechnung", "rechnungen"]) and \
             any(kw in q for kw in ["offen", "ausstehend", "unbezahlt"]):
         days = inv_m.group(1)
+        wants_total = any(kw in q for kw in [
+            "gesamtbetrag", "gesamtsumme", "gesamtmenge", "wie hoch", "wie viel", "betrag",
+        ])
+        wants_list = any(kw in q for kw in [
+            "liste", "listet", "zeige", "zeig", "auflist", "aufzeigen", "zeigen",
+        ])
+        if wants_list and wants_total:
+            # Combined: list of invoices with embedded total from scalar subquery
+            return f"""SELECT FIRST 20
+  cin.CIN_ID,
+  cin.CIN_INVOICEDATE AS rechnungsdatum,
+  TRIM(ada.ADA_NAME1) AS kundenname,
+  CAST(cin.CIN_OUTSTANDINGAMOUNT AS NUMERIC(14,2)) AS ausstehender_betrag,
+  DATEDIFF(DAY, cin.CIN_INVOICEDATE, CURRENT_DATE) AS tage_offen,
+  (SELECT COUNT(*) FROM CUSTOMERINVOICE x
+   WHERE x.CIN_CLOSEDATE IS NULL AND x.CIN_INVOICEDATE IS NOT NULL
+     AND DATEDIFF(DAY, x.CIN_INVOICEDATE, CURRENT_DATE) > {days}) AS gesamt_anzahl,
+  (SELECT CAST(SUM(x2.CIN_OUTSTANDINGAMOUNT) AS NUMERIC(14,2)) FROM CUSTOMERINVOICE x2
+   WHERE x2.CIN_CLOSEDATE IS NULL AND x2.CIN_INVOICEDATE IS NOT NULL
+     AND DATEDIFF(DAY, x2.CIN_INVOICEDATE, CURRENT_DATE) > {days}) AS gesamt_ausstehend
+FROM CUSTOMERINVOICE cin
+LEFT JOIN ADDRESSDATA ada ON ada.ADA_ID = cin.CIN_ADA_ID
+WHERE cin.CIN_CLOSEDATE IS NULL AND cin.CIN_INVOICEDATE IS NOT NULL
+  AND DATEDIFF(DAY, cin.CIN_INVOICEDATE, CURRENT_DATE) > {days}
+ORDER BY tage_offen DESC"""
+        if wants_total:
+            # Aggregate only — directly answers "wie hoch ist der Gesamtbetrag?"
+            return f"""SELECT COUNT(*) AS anzahl_rechnungen_offen,
+  CAST(SUM(CIN_OUTSTANDINGAMOUNT) AS NUMERIC(14,2)) AS gesamtbetrag_ausstehend,
+  CAST(SUM(CIN_GROSSPRICE) AS NUMERIC(14,2)) AS gesamtbetrag_brutto
+FROM CUSTOMERINVOICE
+WHERE CIN_CLOSEDATE IS NULL AND CIN_INVOICEDATE IS NOT NULL
+  AND DATEDIFF(DAY, CIN_INVOICEDATE, CURRENT_DATE) > {days}"""
+        # List only
         return f"""SELECT FIRST 20
   CIN_ID,
   CIN_INVOICEDATE AS rechnungsdatum,
@@ -2429,7 +2487,13 @@ def _extract_json_block(text: str) -> Optional[Dict[str, Any]]:
 
 
 def _strip_json_block(text: str) -> str:
-    return re.sub(r"\s*```json\s*.*?\s*```\s*$", "", text, flags=re.DOTALL).strip()
+    # Strip complete JSON block at the end
+    cleaned = re.sub(r"\s*```json\s*.*?\s*```\s*$", "", text, flags=re.DOTALL).strip()
+    if cleaned != text.strip():
+        return cleaned
+    # Also strip incomplete JSON block — model was truncated before closing ```
+    cleaned = re.sub(r"\s*```json\s*.*$", "", text, flags=re.DOTALL).strip()
+    return cleaned
 
 
 def _detect_type(text: str, json_meta: Optional[Dict]) -> str:
@@ -2699,7 +2763,7 @@ async def chat_v2(req: ChatV2Request):
                             model=model,
                             messages=tool_messages,
                             stream=True,
-                            options=_OLLAMA_OPTIONS,
+                            options=_FORMAT_OLLAMA_OPTIONS,
                             keep_alive=_KEEP_ALIVE,
                         ):
                             token = _chunk_token(chunk)
@@ -2853,7 +2917,7 @@ async def chat_v2(req: ChatV2Request):
                         {"role": "user",   "content": format_user},
                     ],
                     stream=True,
-                    options=_OLLAMA_OPTIONS,
+                    options=_FORMAT_OLLAMA_OPTIONS,
                     keep_alive=_KEEP_ALIVE,
                 ):
                     token = _chunk_token(chunk)

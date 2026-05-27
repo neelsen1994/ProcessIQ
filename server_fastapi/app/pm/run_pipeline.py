@@ -75,8 +75,8 @@ def _is_noise(activity: str) -> bool:
 
 # ─── German → English activity label translations ─────────────────────────────
 _ACTIVITY_RENAME: dict[str, str] = {
-    "Ausfuehrung": "Work Performed",
-    "Faellig":     "Invoice Due",
+    "Ausfuehrung": "Arbeit ausgeführt",
+    "Faellig":     "Fällig",
 }
 
 

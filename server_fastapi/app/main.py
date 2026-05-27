@@ -398,6 +398,10 @@ class RequestModel(BaseModel):
     # When provided, restrict the event log to these case (project) IDs
     # before mining. Empty/None means no case filtering.
     case_ids: Optional[List[str]] = None
+    # Heuristics-miner dependency threshold (0.0–1.0). Drives the "hide weak
+    # connections" slider on the interactive SVG. None → fall back to the
+    # perspective's configured value, else 0.5.
+    dependency_threshold: Optional[float] = None
 
 CHROMA_PATH = "chroma_2" #"chroma"
 COLLECTION_NAME = "Bottlenecks_Deutch"
@@ -1324,6 +1328,160 @@ async def list_perspective_case_ids(
     }
 
 
+def _perspective_dataframe(perspective_id: str, start_date, end_date):
+    """Shared helper: build the (date-filtered) event log for a perspective and
+    return it as a tidy DataFrame with normalised column names.
+
+    Returns ``(df, case_col, act_col, ts_col)`` or ``(None, …)`` when empty.
+    """
+    log = _build_log_for_perspective(perspective_id, start_date, end_date)
+    if log is None:
+        return None, None, None, None
+    df = pm.convert_to_dataframe(log) if not isinstance(log, pd.DataFrame) else log
+    case_col = "case:concept:name" if "case:concept:name" in df.columns else "project_id"
+    act_col = "concept:name" if "concept:name" in df.columns else "activity"
+    ts_col = "time:timestamp" if "time:timestamp" in df.columns else "timestamp"
+    if ts_col in df.columns:
+        df = df[df[ts_col].notna()]
+    return df, case_col, act_col, ts_col
+
+
+@app.get("/pm-db/perspectives/{perspective_id}/transition-cases")
+async def list_transition_cases(
+    perspective_id: str,
+    from_activity: str,
+    to_activity: str,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    limit: int = 500,
+):
+    """Cases whose trace contains ``from_activity`` *directly followed by*
+    ``to_activity`` — i.e. the cases flowing through one edge of the process
+    map. Powers the click-an-arrow drilldown.
+    """
+    if not perspective_id:
+        raise HTTPException(status_code=400, detail="perspective_id is required")
+    try:
+        df, case_col, act_col, ts_col = _perspective_dataframe(perspective_id, start_date, end_date)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.error(f"transition-cases failed for '{perspective_id}': {exc}")
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    if df is None or df.empty:
+        return {"perspective_id": perspective_id, "from": from_activity, "to": to_activity,
+                "case_ids": [], "total_cases": 0, "total_transitions": 0, "truncated": False}
+
+    df = df.sort_values([case_col, ts_col])
+    df["__next"] = df.groupby(case_col, sort=False)[act_col].shift(-1)
+    mask = (df[act_col] == from_activity) & (df["__next"] == to_activity)
+    matched = df.loc[mask, case_col].astype(str)
+    total_transitions = int(mask.sum())
+    case_ids = matched.drop_duplicates().tolist()
+    total_cases = len(case_ids)
+    return {
+        "perspective_id": perspective_id,
+        "from": from_activity,
+        "to": to_activity,
+        "case_ids": case_ids[:limit],
+        "total_cases": total_cases,
+        "total_transitions": total_transitions,
+        "truncated": total_cases > limit,
+    }
+
+
+@app.get("/pm-db/perspectives/{perspective_id}/boundary-cases")
+async def list_boundary_cases(
+    perspective_id: str,
+    activity: str,
+    boundary: str = "start",
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    limit: int = 500,
+):
+    """Cases whose trace *starts* (boundary=start) or *ends* (boundary=end)
+    with ``activity`` — powers clicking the green start / orange end connector
+    arrows on the process map.
+    """
+    if not perspective_id:
+        raise HTTPException(status_code=400, detail="perspective_id is required")
+    if boundary not in ("start", "end"):
+        raise HTTPException(status_code=400, detail="boundary must be 'start' or 'end'")
+    try:
+        df, case_col, act_col, ts_col = _perspective_dataframe(perspective_id, start_date, end_date)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.error(f"boundary-cases failed for '{perspective_id}': {exc}")
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    if df is None or df.empty:
+        return {"perspective_id": perspective_id, "activity": activity, "boundary": boundary,
+                "case_ids": [], "total_cases": 0, "truncated": False}
+
+    df = df.sort_values([case_col, ts_col])
+    keep = "first" if boundary == "start" else "last"
+    boundary_rows = df.drop_duplicates(case_col, keep=keep)
+    matched = boundary_rows.loc[boundary_rows[act_col] == activity, case_col].astype(str)
+    case_ids = matched.drop_duplicates().tolist()
+    total_cases = len(case_ids)
+    return {
+        "perspective_id": perspective_id,
+        "activity": activity,
+        "boundary": boundary,
+        "case_ids": case_ids[:limit],
+        "total_cases": total_cases,
+        "truncated": total_cases > limit,
+    }
+
+
+@app.get("/pm-db/perspectives/{perspective_id}/activity-events")
+async def list_activity_events(
+    perspective_id: str,
+    activity: str,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    limit: int = 500,
+):
+    """Events that passed through a given activity (one node of the process
+    map): ``[{case_id, timestamp}]`` plus totals. Powers the click-a-box
+    drilldown.
+    """
+    if not perspective_id:
+        raise HTTPException(status_code=400, detail="perspective_id is required")
+    try:
+        df, case_col, act_col, ts_col = _perspective_dataframe(perspective_id, start_date, end_date)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.error(f"activity-events failed for '{perspective_id}': {exc}")
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    if df is None or df.empty:
+        return {"perspective_id": perspective_id, "activity": activity,
+                "events": [], "total_events": 0, "total_cases": 0, "truncated": False}
+
+    sub = df[df[act_col] == activity].sort_values(ts_col)
+    total_events = len(sub)
+    total_cases = int(sub[case_col].nunique())
+    events = [
+        {
+            "case_id": str(r[case_col]),
+            "timestamp": r[ts_col].isoformat() if hasattr(r[ts_col], "isoformat") else str(r[ts_col]),
+        }
+        for _, r in sub.head(limit).iterrows()
+    ]
+    return {
+        "perspective_id": perspective_id,
+        "activity": activity,
+        "events": events,
+        "total_events": total_events,
+        "total_cases": total_cases,
+        "truncated": total_events > limit,
+    }
+
+
 class ReportRequest(BaseModel):
     perspective_id: str
     start_date: Optional[str] = None
@@ -2083,9 +2241,24 @@ async def process_mining_db(request: RequestModel):
         #    }
         #)
 
+        # Resolve the dependency threshold: explicit request value wins, else
+        # the perspective's configured value, else 0.5. Drives the "hide weak
+        # connections" slider on the interactive SVG.
+        dep_thresh = 0.5
+        if request.dependency_threshold is not None:
+            dep_thresh = max(0.0, min(1.0, float(request.dependency_threshold)))
+        else:
+            try:
+                from app.pm import pm_handcrafted as _pm_handcrafted
+                _cfg = _pm_handcrafted.get_pm_config(request.perspective_id) if request.perspective_id else None
+                if _cfg and _cfg.get("dependency_threshold") is not None:
+                    dep_thresh = float(_cfg["dependency_threshold"])
+            except Exception:
+                pass
+
         # Discover process model using Heuristics Miner
         heu_net = heuristics_miner.apply_heu(log, parameters={
-            heuristics_miner.Variants.CLASSIC.value.Parameters.DEPENDENCY_THRESH: 0.5
+            heuristics_miner.Variants.CLASSIC.value.Parameters.DEPENDENCY_THRESH: dep_thresh
         })
 
         perf_df = calculate_performance_metrics(log)
@@ -2250,7 +2423,34 @@ async def process_mining_db(request: RequestModel):
 
         # Generate visualization
         # Heuristics Net
-        if request.vis_type == "hnet":           
+        if request.vis_type == "hnet":
+            # Interactive SVG path: emit a graphviz SVG with decodable element
+            # ids + a sidecar metadata map so the frontend can wire
+            # click-to-drilldown and a dependency-threshold slider. PNG/JPG
+            # keep the legacy pm4py raster path for back-compat.
+            if request.output_format == "svg" and not single_case:
+                from app.pm import hnet_render
+                try:
+                    svg, graph_meta = hnet_render.render_svg(
+                        heu_net,
+                        dependency_threshold=dep_thresh,
+                        # Pass the full {activity: count} maps so the green/orange
+                        # start/end connectors can show their frequencies.
+                        start_activities=start_activities,
+                        end_activities=end_activities,
+                    )
+                except Exception as _svg_err:
+                    logger.error(f"Interactive SVG render failed: {_svg_err}")
+                    raise HTTPException(status_code=500, detail=f"SVG render failed: {_svg_err}") from _svg_err
+                return JSONResponse(content={
+                    "svg": svg,
+                    "graph_meta": graph_meta,
+                    "analytics": insights,
+                    "case_events": case_events,
+                    "single_case": single_case,
+                    "dependency_threshold": dep_thresh,
+                })
+
             gviz = hn_visualizer.apply(heu_net)
             with tempfile.NamedTemporaryFile(delete=False, suffix=f".{request.output_format}") as temp_file:
                 hn_visualizer.save(gviz, temp_file.name)
@@ -2264,7 +2464,7 @@ async def process_mining_db(request: RequestModel):
             for path in image_paths:
                 with open(path, "rb") as img_file:
                     images_base64.append(base64.b64encode(img_file.read()).decode("utf-8"))
-                
+
             analytics = insights
             # Return both image and analytics
             return JSONResponse(content={

@@ -122,10 +122,10 @@ def _build_order_lifecycle(conn: FirebirdConnection) -> pd.DataFrame:
 
     for r in bookends:
         cid = str(r["ORD_ID"])
-        e = _ev(cid, "Order Created", r.get("CRE"))
+        e = _ev(cid, "Auftrag erstellt", r.get("CRE"))
         if e:
             events.append(e)
-        e = _ev(cid, "Order Archived", r.get("ARCH"))
+        e = _ev(cid, "Auftrag archiviert", r.get("ARCH"))
         if e:
             events.append(e)
 
@@ -143,7 +143,7 @@ def _build_order_lifecycle(conn: FirebirdConnection) -> pd.DataFrame:
                 events.append(e)
         if new_t and new_t != old_t:
             label = (
-                f"Type: {old_t} → {new_t}" if old_t else f"Type set: {new_t}"
+                f"Typ: {old_t} → {new_t}" if old_t else f"Typ gesetzt: {new_t}"
             )
             e = _ev(cid, label, ts)
             if e:
@@ -200,29 +200,29 @@ def _build_ar_invoice(conn: FirebirdConnection) -> pd.DataFrame:
     for r in invoices:
         cid = str(r["CIN_ID"])
         for col, lbl in [
-            ("CRE",    "Invoice Drafted"),
-            ("INV",    "Invoice Issued"),
-            ("CD1",    "Cash Discount 1 Window Closes"),
-            ("CD2",    "Cash Discount 2 Window Closes"),
-            ("CD3",    "Cash Discount 3 Window Closes"),
-            ("DUE1",   "Payment Due"),
-            ("DUE2",   "Final Payment Due"),
-            ("VAL",    "Value Date"),
-            ("PAID",   "Payment Recorded on Invoice"),
-            ("CLOSED", "Invoice Closed"),
+            ("CRE",    "Rechnung entworfen"),
+            ("INV",    "Rechnung ausgestellt"),
+            ("CD1",    "Skonto-Frist 1 endet"),
+            ("CD2",    "Skonto-Frist 2 endet"),
+            ("CD3",    "Skonto-Frist 3 endet"),
+            ("DUE1",   "Zahlung fällig"),
+            ("DUE2",   "Letzte Zahlung fällig"),
+            ("VAL",    "Valutadatum"),
+            ("PAID",   "Zahlung verbucht"),
+            ("CLOSED", "Rechnung geschlossen"),
         ]:
             e = _ev(cid, lbl, r.get(col))
             if e:
                 events.append(e)
         for pd_ts in pay_by_inv.get(cid, []):
-            e = _ev(cid, "Payment Received", pd_ts)
+            e = _ev(cid, "Zahlung eingegangen", pd_ts)
             if e:
                 events.append(e)
         for rem in rem_by_inv.get(cid, []):
             level = _to_int(rem.get("LEVEL"))
             label = (
-                f"Dunning Level {level}" if level
-                else f"Dunning ({rem.get('RNAME') or 'Reminder'})"
+                f"Mahnstufe {level}" if level
+                else f"Mahnung ({rem.get('RNAME') or 'Erinnerung'})"
             )
             e = _ev(cid, label, rem.get("RDATE"))
             if e:
@@ -263,20 +263,20 @@ def _build_ap_invoice(conn: FirebirdConnection) -> pd.DataFrame:
     for r in invoices:
         cid = str(r["SIN_ID"])
         for col, lbl in [
-            ("INBOX", "Supplier Invoice Received"),
-            ("INV",   "Invoice Booked"),
-            ("CD1",   "Skonto Window 1 Closes"),
-            ("CD2",   "Skonto Window 2 Closes"),
-            ("CD3",   "Skonto Window 3 Closes"),
-            ("DUE1",  "Payment Due"),
-            ("DUE2",  "Final Payment Due"),
-            ("VAL",   "Value Date"),
+            ("INBOX", "Lieferantenrechnung eingegangen"),
+            ("INV",   "Rechnung gebucht"),
+            ("CD1",   "Skonto-Frist 1 endet"),
+            ("CD2",   "Skonto-Frist 2 endet"),
+            ("CD3",   "Skonto-Frist 3 endet"),
+            ("DUE1",  "Zahlung fällig"),
+            ("DUE2",  "Letzte Zahlung fällig"),
+            ("VAL",   "Valutadatum"),
         ]:
             e = _ev(cid, lbl, r.get(col))
             if e:
                 events.append(e)
         for pd_ts in pay_by_inv.get(cid, []):
-            e = _ev(cid, "Payment Released", pd_ts)
+            e = _ev(cid, "Zahlung freigegeben", pd_ts)
             if e:
                 events.append(e)
 
@@ -344,30 +344,30 @@ def _build_procurement_chain(conn: FirebirdConnection) -> pd.DataFrame:
         cid = str(r["ONS_ID"])
         nr = (r.get("ONS_NR") or "").strip()
         for col, lbl in [
-            ("CRE",  "PO Created"),
-            ("QUO",  "Quotation Received"),
-            ("DREQ", "Delivery Requested"),
-            ("DGIV", "Delivery Promised"),
-            ("DACT", "Delivery Recorded on PO"),
+            ("CRE",  "Bestellung erstellt"),
+            ("QUO",  "Angebot eingegangen"),
+            ("DREQ", "Lieferung angefordert"),
+            ("DGIV", "Lieferung zugesagt"),
+            ("DACT", "Lieferung auf Bestellung erfasst"),
         ]:
             e = _ev(cid, lbl, r.get(col))
             if e:
                 events.append(e)
         for rd in recv_by_ons.get(cid, []):
-            e = _ev(cid, "Goods Received in Stock", rd)
+            e = _ev(cid, "Wareneingang ins Lager", rd)
             if e:
                 events.append(e)
         for inv in inv_by_nr.get(nr, []):
-            e = _ev(cid, "Supplier Invoice Received", inv.get("INBOX"))
+            e = _ev(cid, "Lieferantenrechnung eingegangen", inv.get("INBOX"))
             if e:
                 events.append(e)
-            e = _ev(cid, "Supplier Invoice Valuta", inv.get("VAL"))
+            e = _ev(cid, "Lieferantenrechnung Valutadatum", inv.get("VAL"))
             if e:
                 events.append(e)
             sin_id = str(inv["SIN_ID"]) if inv.get("SIN_ID") is not None else None
             if sin_id:
                 for pd_ts in pay_by_inv.get(sin_id, []):
-                    e = _ev(cid, "Supplier Paid", pd_ts)
+                    e = _ev(cid, "Lieferant bezahlt", pd_ts)
                     if e:
                         events.append(e)
 
@@ -422,7 +422,7 @@ def _build_workforce_bde(conn: FirebirdConnection) -> pd.DataFrame:
             continue
         from_ts = day + ft
         cid = f"emp{emp}-{day.date().isoformat()}"
-        label = (r.get("ACTIVITY") or "Time Booking").strip()
+        label = (r.get("ACTIVITY") or "Zeitbuchung").strip()
 
         ev = _ev(cid, label, from_ts)
         if ev:
@@ -435,7 +435,7 @@ def _build_workforce_bde(conn: FirebirdConnection) -> pd.DataFrame:
                 tt = pd.Timedelta(str(tt_raw))
                 to_ts = day + tt
                 if to_ts > from_ts:
-                    ev2 = _ev(cid, f"{label} (end)", to_ts)
+                    ev2 = _ev(cid, f"{label} (Ende)", to_ts)
                     if ev2:
                         events.append(ev2)
                         by_case[cid].append(
@@ -449,9 +449,9 @@ def _build_workforce_bde(conn: FirebirdConnection) -> pd.DataFrame:
     for cid, stamps in by_case.items():
         first = min(stamps) - pd.Timedelta(seconds=1)
         last = max(stamps) + pd.Timedelta(seconds=1)
-        events.append({"project_id": cid, "activity": "Shift Started",
+        events.append({"project_id": cid, "activity": "Schicht begonnen",
                        "timestamp": _fmt(first)})
-        events.append({"project_id": cid, "activity": "Shift Ended",
+        events.append({"project_id": cid, "activity": "Schicht beendet",
                        "timestamp": _fmt(last)})
 
     return pd.DataFrame(events)
@@ -484,17 +484,17 @@ def _build_field_craftsman(conn: FirebirdConnection) -> pd.DataFrame:
     events: List[Dict] = []
     for r in rows:
         cid = str(r["ORD_ID"])
-        group = (r.get("DGS_NAME") or "Document").strip()
+        group = (r.get("DGS_NAME") or "Dokument").strip()
         ok = _to_int(r.get("OK")) or 0
         sk = _to_int(r.get("SK")) or 0
         if sk > 0 and ok == 0:
-            label = f"{group} — Skipped"
+            label = f"{group} — Übersprungen"
         elif ok > 0 and sk == 0:
-            label = f"{group} — Logged OK"
+            label = f"{group} — OK erfasst"
         elif ok > 0 and sk > 0:
-            label = f"{group} — Mixed"
+            label = f"{group} — Gemischt"
         else:
-            label = f"{group} — Touched"
+            label = f"{group} — Aufgerufen"
         e = _ev(cid, label, r.get("TS"))
         if e:
             events.append(e)
@@ -549,14 +549,14 @@ def _build_delivery_billing(conn: FirebirdConnection) -> pd.DataFrame:
     events: List[Dict] = []
     for r in orders:
         cid = str(r["ORD_ID"])
-        e = _ev(cid, "Order Created", r.get("CRE"));        events.append(e) if e else None
-        e = _ev(cid, "Order Confirmed", r.get("CONF"));     events.append(e) if e else None
+        e = _ev(cid, "Auftrag erstellt", r.get("CRE"));        events.append(e) if e else None
+        e = _ev(cid, "Auftrag bestätigt", r.get("CONF"));     events.append(e) if e else None
         # ORD_INVOICEDATE is duplicated by the per-line invoice events below,
         # but keep it as a fallback when no CUSTOMERINVOICEPOS row links back.
-        e = _ev(cid, "Order Invoice Date Set", r.get("INV"))
+        e = _ev(cid, "Rechnungsdatum gesetzt", r.get("INV"))
         if e:
             events.append(e)
-        e = _ev(cid, "Order Archived", r.get("ARCH"));      events.append(e) if e else None
+        e = _ev(cid, "Auftrag archiviert", r.get("ARCH"));      events.append(e) if e else None
 
     seen_dni: set = set()
     for r in deliveries:
@@ -566,22 +566,22 @@ def _build_delivery_billing(conn: FirebirdConnection) -> pd.DataFrame:
         if key in seen_dni:
             continue
         seen_dni.add(key)
-        e = _ev(cid, "Delivery Note Issued", r.get("DDATE"))
+        e = _ev(cid, "Lieferschein erstellt", r.get("DDATE"))
         if e:
             events.append(e)
-        e = _ev(cid, "Goods Receipt Confirmed", r.get("RDATE"))
+        e = _ev(cid, "Wareneingang bestätigt", r.get("RDATE"))
         if e:
             events.append(e)
 
     seen_inv: set = set()
     for r in inv_pos:
         cid = str(r["ORD_ID"])
-        cit = (r.get("CIT_NAME") or "Standard Invoice").strip()
+        cit = (r.get("CIT_NAME") or "Standardrechnung").strip()
         key = (cid, r.get("INV_DATE"), cit)
         if key in seen_inv:
             continue
         seen_inv.add(key)
-        e = _ev(cid, f"Invoice — {cit}", r.get("INV_DATE"))
+        e = _ev(cid, f"Rechnung — {cit}", r.get("INV_DATE"))
         if e:
             events.append(e)
 
@@ -592,7 +592,7 @@ def _build_delivery_billing(conn: FirebirdConnection) -> pd.DataFrame:
         if key in seen_pay:
             continue
         seen_pay.add(key)
-        e = _ev(cid, "Customer Payment Received", r.get("PAY_DATE"))
+        e = _ev(cid, "Kundenzahlung eingegangen", r.get("PAY_DATE"))
         if e:
             events.append(e)
 
@@ -603,7 +603,7 @@ def _build_delivery_billing(conn: FirebirdConnection) -> pd.DataFrame:
 
 _REGISTRY: Dict[str, Dict[str, Any]] = {
     "pm_gb_order_lifecycle": {
-        "label":                "Order State Machine",
+        "label":                "Auftragsstatus-Verlauf",
         "builder":              _build_order_lifecycle,
         "process_type":         "Operations",
         "description":          (
@@ -619,7 +619,7 @@ _REGISTRY: Dict[str, Dict[str, Any]] = {
         "activity_table_count": 3,
     },
     "pm_gb_ar_invoice": {
-        "label":                "AR Invoice Lifecycle (with Dunning)",
+        "label":                "Ausgangsrechnung (mit Mahnung)",
         "builder":              _build_ar_invoice,
         "process_type":         "Financial",
         "description":          (
@@ -634,7 +634,7 @@ _REGISTRY: Dict[str, Dict[str, Any]] = {
         "activity_table_count": 3,
     },
     "pm_gb_ap_invoice": {
-        "label":                "AP Invoice Lifecycle (with Skonto)",
+        "label":                "Eingangsrechnung (mit Skonto)",
         "builder":              _build_ap_invoice,
         "process_type":         "Financial",
         "description":          (
@@ -647,7 +647,7 @@ _REGISTRY: Dict[str, Dict[str, Any]] = {
         "activity_table_count": 2,
     },
     "pm_gb_procurement": {
-        "label":                "Procurement Chain (PO → GR → Pay)",
+        "label":                "Beschaffungskette (Bestellung → WE → Zahlung)",
         "builder":              _build_procurement_chain,
         "process_type":         "Supply Chain",
         "description":          (
@@ -661,7 +661,7 @@ _REGISTRY: Dict[str, Dict[str, Any]] = {
         "activity_table_count": 4,
     },
     "pm_gb_workforce": {
-        "label":                "Workforce — Daily Time Tracking",
+        "label":                "Arbeitszeiterfassung (täglich)",
         "builder":              _build_workforce_bde,
         "process_type":         "HR / Operations",
         "description":          (
@@ -675,7 +675,7 @@ _REGISTRY: Dict[str, Dict[str, Any]] = {
         "activity_table_count": 2,
     },
     "pm_gb_field_craftsman": {
-        "label":                "Mobile Field Activity (CraftNote)",
+        "label":                "Mobile Feldaktivität (CraftNote)",
         "builder":              _build_field_craftsman,
         "process_type":         "Operations / Field",
         "description":          (
@@ -689,7 +689,7 @@ _REGISTRY: Dict[str, Dict[str, Any]] = {
         "activity_table_count": 3,
     },
     "pm_gb_delivery_billing": {
-        "label":                "Delivery → Invoice → Payment (per Order)",
+        "label":                "Lieferung → Rechnung → Zahlung (je Auftrag)",
         "builder":              _build_delivery_billing,
         "process_type":         "Sales / Financial",
         "description":          (
@@ -702,6 +702,19 @@ _REGISTRY: Dict[str, Dict[str, Any]] = {
         "anchor_table":         "firebird.ORDERS",
         "activity_table_count": 4,
     },
+}
+
+
+# Human-meaningful case-id name per perspective — drives the "Case-ID" dropdown
+# label in the Gantt/timeline view.
+_CASE_ID_LABELS: Dict[str, str] = {
+    "pm_gb_order_lifecycle":   "Auftragsnummer",
+    "pm_gb_ar_invoice":        "Ausgangsrechnungsnr.",
+    "pm_gb_ap_invoice":        "Eingangsrechnungsnr.",
+    "pm_gb_procurement":       "Bestellnummer",
+    "pm_gb_workforce":         "Mitarbeiter · Tag",
+    "pm_gb_field_craftsman":   "Auftragsnummer",
+    "pm_gb_delivery_billing":  "Auftragsnummer",
 }
 
 
@@ -757,6 +770,7 @@ def as_perspective_json(partner: str = "Ahrenfeld") -> List[Dict[str, Any]]:
             "label":                  cfg["label"],
             "software_partner":       partner,
             "case_id_column":         cfg["case_id_column"],
+            "case_id_label":          _CASE_ID_LABELS.get(pid),
             "anchor_table":           cfg["anchor_table"],
             "coverage":               cfg["activity_table_count"],
             "activity_table_count":   cfg["activity_table_count"],
