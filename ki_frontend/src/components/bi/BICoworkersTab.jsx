@@ -92,7 +92,7 @@ const BICoworkersTab = ({ filters, onOptionsReady }) => {
   const charts = useMemo(() => {
     if (filtered.length === 0) {
       const empty = { data: [{ type: "bar", x: ["—"], y: [0] }], layout: { ...LAYOUT_BASE } };
-      return { productivity: empty, prodPie: empty, heatmap: empty, absence: empty, comparison: empty };
+      return { productivity: empty, prodPie: empty, npTrend: empty, heatmap: empty, absence: empty, comparison: empty };
     }
 
     // 1. Productivity line: performance % per period per team
@@ -124,7 +124,8 @@ const BICoworkersTab = ({ filters, onOptionsReady }) => {
         title: { text: t("cowProductivity"), font: { size: 13 } },
         xaxis: { tickangle: -45 },
         yaxis: { title: "%" },
-        legend: { orientation: "h", y: -0.3 },
+        legend: { orientation: "v", yanchor: "top", y: 1, xanchor: "left", x: 1.02, bgcolor: "rgba(255,255,255,0.8)", bordercolor: "#e0e0e0", borderwidth: 1 },
+        margin: { ...LAYOUT_BASE.margin, r: 150 },
       },
     };
 
@@ -140,9 +141,35 @@ const BICoworkersTab = ({ filters, onOptionsReady }) => {
         values: Object.values(statusCounts),
         hole: 0.35,
         marker: { colors: Object.keys(statusCounts).map((s) => STATUS_COLORS[s] || "#888") },
-        textinfo: "percent+label",
+        textinfo: "percent+label+value",
       }],
       layout: { ...LAYOUT_BASE, title: { text: t("cowProdPie"), font: { size: 13 } } },
+    };
+
+    // Non-productive % trend over time
+    const npMap = {};
+    filtered.forEach((r) => {
+      const period = `${r.year}-${String(r.month).padStart(2, "0")}`;
+      if (!npMap[period]) npMap[period] = { total: 0, nonprod: 0 };
+      npMap[period].total += 1;
+      if (r.status === "NOT_PRODUCTIVE") npMap[period].nonprod += 1;
+    });
+    const npPeriods = Object.keys(npMap).sort();
+    const npTrend = {
+      data: [{
+        type: "scatter", mode: "lines+markers",
+        name: t("cowNpTrend"),
+        x: npPeriods,
+        y: npPeriods.map((p) => npMap[p].total > 0 ? +((npMap[p].nonprod / npMap[p].total) * 100).toFixed(2) : 0),
+        line: { color: "#f44336" },
+      }],
+      layout: {
+        ...LAYOUT_BASE,
+        title: { text: t("cowNpTrend"), font: { size: 13 } },
+        xaxis: { tickangle: -45 },
+        yaxis: { title: "%", range: [0, 100] },
+        showlegend: false,
+      },
     };
 
     // 3. Heatmap: team × period (performance %)
@@ -200,7 +227,8 @@ const BICoworkersTab = ({ filters, onOptionsReady }) => {
         title: { text: t("cowAbsence"), font: { size: 13 } },
         xaxis: { tickangle: -45 },
         yaxis: { title: "%" },
-        legend: { orientation: "h", y: -0.3 },
+        legend: { orientation: "v", yanchor: "top", y: 1, xanchor: "left", x: 1.02, bgcolor: "rgba(255,255,255,0.8)", bordercolor: "#e0e0e0", borderwidth: 1 },
+        margin: { ...LAYOUT_BASE.margin, r: 150 },
       },
     };
 
@@ -217,22 +245,24 @@ const BICoworkersTab = ({ filters, onOptionsReady }) => {
       const avgB = compMap[b].sum / compMap[b].cnt;
       return avgB - avgA;
     });
+    const compValues = compTeams.map((tn) => +((compMap[tn].sum / compMap[tn].cnt) * 100).toFixed(1));
     const comparison = {
       data: [{
         type: "bar",
         x: compTeams,
-        y: compTeams.map((tn) => +((compMap[tn].sum / compMap[tn].cnt) * 100).toFixed(1)),
-        marker: { color: "#1976d2" },
+        y: compValues,
+        marker: { color: compValues, colorscale: "Turbo", showscale: false },
       }],
       layout: {
         ...LAYOUT_BASE,
         title: { text: t("cowComparison"), font: { size: 13 } },
         xaxis: { tickangle: -30 },
         yaxis: { title: "%" },
+        showlegend: false,
       },
     };
 
-    return { productivity, prodPie, heatmap, absence, comparison };
+    return { productivity, prodPie, npTrend, heatmap, absence, comparison };
   }, [filtered, t]);
 
   if (loading) return (
@@ -272,6 +302,12 @@ const BICoworkersTab = ({ filters, onOptionsReady }) => {
           </Paper>
         </Grid>
         <Grid size={{ xs: 12, md: 6 }}>
+          <Paper variant="outlined" sx={{ p: 1, height: 300 }}>
+            <Plot data={charts.npTrend.data} layout={charts.npTrend.layout}
+              config={PLOT_CONFIG} style={{ width: "100%", height: "100%" }} useResizeHandler />
+          </Paper>
+        </Grid>
+        <Grid size={{ xs: 12 }}>
           <Paper variant="outlined" sx={{ p: 1, height: 300 }}>
             <Plot data={charts.heatmap.data} layout={charts.heatmap.layout}
               config={PLOT_CONFIG} style={{ width: "100%", height: "100%" }} useResizeHandler />
