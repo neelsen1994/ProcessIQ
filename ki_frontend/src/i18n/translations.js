@@ -222,6 +222,8 @@ export const translations = {
     erDownload: "HTML herunterladen",
     erDownloadTooltip: "Eigenständige HTML-Datei mit eingebetteten Zeilen herunterladen",
     erRowsLoaded: "Zeilen geladen",
+    downloadSvg: "SVG herunterladen",
+    downloadPng: "PNG herunterladen",
     close: "Schließen",
 
     // GraphCarousel slide descriptions
@@ -527,6 +529,8 @@ Dieses Histogramm zeigt die Verteilung der Gesamtdauer aller Fälle – wie lang
     erDownload: "Download HTML",
     erDownloadTooltip: "Download self-contained HTML with rows embedded",
     erRowsLoaded: "rows loaded",
+    downloadSvg: "Download SVG",
+    downloadPng: "Download PNG",
     close: "Close",
 
     // GraphCarousel slide descriptions

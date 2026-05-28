@@ -88,13 +88,8 @@ def _to_int(v: Any) -> Optional[int]:
 
 # ── Builder 1 — Order State Machine (ORDERSCHANGELOG) ────────────────────────
 
-def _build_order_lifecycle(conn: FirebirdConnection) -> pd.DataFrame:
-    """
-    One event per row of ORDERSCHANGELOG, decoded against ORDERSTATUS and
-    ORDERTYPES so activities carry the German status label
-    (Planung, Auftrag in Arbeit, abgerechnet, …) rather than an opaque ID.
-    Adds synthetic 'Order Created' / 'Order Archived' bookends from ORDERS.
-    """
+def _fetch_order_changelog(conn: FirebirdConnection):
+    """Shared query for Builder 1a and 1b — returns (transitions, bookends)."""
     transitions = _qry(conn, """
         SELECT
           ocl.OCL_ORD_ID         AS ORD_ID,
@@ -111,13 +106,83 @@ def _build_order_lifecycle(conn: FirebirdConnection) -> pd.DataFrame:
         WHERE ocl.OCL_ORD_ID IS NOT NULL
           AND ocl.OCL_TIMESTAMP IS NOT NULL
     """)
-
     bookends = _qry(conn, """
         SELECT ORD_ID, ORD_CREATIONDATE AS CRE, ORD_ARCHIVINGDATE AS ARCH
         FROM ORDERS
         WHERE ORD_CREATIONDATE IS NOT NULL
     """)
+    return transitions, bookends
 
+
+def _build_order_status(conn: FirebirdConnection) -> pd.DataFrame:
+    """
+    Status-only view: one event per status change in ORDERSCHANGELOG
+    (Planung, Termin vereinbart, Auftrag in Arbeit, …), bookended with
+    'Auftrag erstellt' / 'Auftrag archiviert' from ORDERS.
+    Typ (order-type) transitions are excluded so the graph stays clean.
+    """
+    transitions, bookends = _fetch_order_changelog(conn)
+    events: List[Dict] = []
+
+    for r in bookends:
+        cid = str(r["ORD_ID"])
+        e = _ev(cid, "Auftrag erstellt", r.get("CRE"))
+        if e:
+            events.append(e)
+        e = _ev(cid, "Auftrag archiviert", r.get("ARCH"))
+        if e:
+            events.append(e)
+
+    for r in transitions:
+        cid = str(r["ORD_ID"])
+        new_s = r.get("NEW_S")
+        old_s = r.get("OLD_S")
+        if new_s and new_s != old_s:
+            e = _ev(cid, f"Status: {new_s}", r.get("TS"))
+            if e:
+                events.append(e)
+
+    return pd.DataFrame(events)
+
+
+def _build_order_type_changes(conn: FirebirdConnection) -> pd.DataFrame:
+    """
+    Typ-only view: one event per order-type change in ORDERSCHANGELOG
+    (Angebot → Auftrag conversions and other type shifts), bookended with
+    'Auftrag erstellt' / 'Auftrag archiviert' from ORDERS.
+    Status transitions are excluded so only type-change patterns are visible.
+    """
+    transitions, bookends = _fetch_order_changelog(conn)
+    events: List[Dict] = []
+
+    for r in bookends:
+        cid = str(r["ORD_ID"])
+        e = _ev(cid, "Auftrag erstellt", r.get("CRE"))
+        if e:
+            events.append(e)
+        e = _ev(cid, "Auftrag archiviert", r.get("ARCH"))
+        if e:
+            events.append(e)
+
+    for r in transitions:
+        cid = str(r["ORD_ID"])
+        new_t = r.get("NEW_T")
+        old_t = r.get("OLD_T")
+        if new_t and new_t != old_t:
+            label = f"Typ: {old_t} → {new_t}" if old_t else f"Typ gesetzt: {new_t}"
+            e = _ev(cid, label, r.get("TS"))
+            if e:
+                events.append(e)
+
+    return pd.DataFrame(events)
+
+
+def _build_order_lifecycle(conn: FirebirdConnection) -> pd.DataFrame:
+    """
+    Combined view: both Status and Typ events together (original behaviour).
+    Kept for backwards compatibility; prefer the split perspectives for analysis.
+    """
+    transitions, bookends = _fetch_order_changelog(conn)
     events: List[Dict] = []
 
     for r in bookends:
@@ -136,15 +201,12 @@ def _build_order_lifecycle(conn: FirebirdConnection) -> pd.DataFrame:
         old_s = r.get("OLD_S")
         new_t = r.get("NEW_T")
         old_t = r.get("OLD_T")
-
         if new_s and new_s != old_s:
             e = _ev(cid, f"Status: {new_s}", ts)
             if e:
                 events.append(e)
         if new_t and new_t != old_t:
-            label = (
-                f"Typ: {old_t} → {new_t}" if old_t else f"Typ gesetzt: {new_t}"
-            )
+            label = f"Typ: {old_t} → {new_t}" if old_t else f"Typ gesetzt: {new_t}"
             e = _ev(cid, label, ts)
             if e:
                 events.append(e)
@@ -602,16 +664,46 @@ def _build_delivery_billing(conn: FirebirdConnection) -> pd.DataFrame:
 # ── Registry ──────────────────────────────────────────────────────────────────
 
 _REGISTRY: Dict[str, Dict[str, Any]] = {
-    "pm_gb_order_lifecycle": {
+    "pm_gb_order_status": {
         "label":                "Auftragsstatus-Verlauf",
+        "builder":              _build_order_status,
+        "process_type":         "Operations",
+        "description":          (
+            "Status-only order lifecycle from ORDERSCHANGELOG: every status "
+            "transition (Planung → Termin vereinbart → Auftrag in Arbeit → "
+            "Fertigungsstellungsanzeige → abgerechnet → Abgelegter Auftrag), "
+            "bookended with creation and archiving. "
+            "Order-type (Typ) changes are excluded for a cleaner graph."
+        ),
+        "dependency_threshold": 0.5,
+        "case_id_column":       "ORD_ID",
+        "anchor_table":         "firebird.ORDERS",
+        "activity_table_count": 3,
+    },
+    "pm_gb_order_type": {
+        "label":                "Auftragstyp-Verlauf",
+        "builder":              _build_order_type_changes,
+        "process_type":         "Operations",
+        "description":          (
+            "Type-change order lifecycle from ORDERSCHANGELOG: every order-type "
+            "transition (Angebot → Auftrag conversions and other type shifts), "
+            "bookended with creation and archiving. "
+            "Status changes are excluded so only type-conversion patterns are visible."
+        ),
+        "dependency_threshold": 0.4,
+        "case_id_column":       "ORD_ID",
+        "anchor_table":         "firebird.ORDERS",
+        "activity_table_count": 2,
+    },
+    "pm_gb_order_lifecycle": {
+        "label":                "Auftragsstatus-Verlauf (Status + Typ)",
         "builder":              _build_order_lifecycle,
         "process_type":         "Operations",
         "description":          (
-            "Order lifecycle reconstructed from ORDERSCHANGELOG: every status "
-            "transition (Planung → Termin vereinbart → Auftrag in Arbeit → "
-            "Fertigungsstellungsanzeige → abgerechnet → Abgelegter Auftrag) "
-            "and quote↔order type conversions, bookended with creation and "
-            "archiving."
+            "Combined order lifecycle: both status transitions and order-type "
+            "changes from ORDERSCHANGELOG, bookended with creation and archiving. "
+            "Use the split perspectives (Auftragsstatus-Verlauf / Auftragstyp-Verlauf) "
+            "for cleaner, single-focus graphs."
         ),
         "dependency_threshold": 0.5,
         "case_id_column":       "ORD_ID",
@@ -708,6 +800,8 @@ _REGISTRY: Dict[str, Dict[str, Any]] = {
 # Human-meaningful case-id name per perspective — drives the "Case-ID" dropdown
 # label in the Gantt/timeline view.
 _CASE_ID_LABELS: Dict[str, str] = {
+    "pm_gb_order_status":      "Auftragsnummer",
+    "pm_gb_order_type":        "Auftragsnummer",
     "pm_gb_order_lifecycle":   "Auftragsnummer",
     "pm_gb_ar_invoice":        "Ausgangsrechnungsnr.",
     "pm_gb_ap_invoice":        "Eingangsrechnungsnr.",

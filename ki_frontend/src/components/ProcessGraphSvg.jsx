@@ -4,7 +4,7 @@ import {
   List, ListItemButton, ListItemText, CircularProgress, Chip,
 } from "@mui/material";
 import {
-  ZoomIn, ZoomOut, RestartAlt, Close, InfoOutlined,
+  ZoomIn, ZoomOut, RestartAlt, Close, InfoOutlined, FileDownload,
 } from "@mui/icons-material";
 import { api } from "../api";
 import { useLanguage } from "../i18n/LanguageContext";
@@ -223,6 +223,19 @@ const ProcessGraphSvg = ({
   // Reset = re-fit the whole diagram to the viewport, centred.
   const reset = () => setView(fitView(dims.w, dims.h));
 
+  const downloadSvg = useCallback(() => {
+    if (!svg) return;
+    const blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "process_graph.svg";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }, [svg]);
+
   // Wheel zoom about the cursor (standard expectation for fine control).
   useEffect(() => {
     const el = containerRef.current;
@@ -261,6 +274,7 @@ const ProcessGraphSvg = ({
         <Tooltip title={t("zoomIn") || "Vergrößern"}><IconButton size="small" onClick={() => zoomBy(1.25)}><ZoomIn fontSize="small" /></IconButton></Tooltip>
         <Tooltip title={t("zoomOut") || "Verkleinern"}><IconButton size="small" onClick={() => zoomBy(0.8)}><ZoomOut fontSize="small" /></IconButton></Tooltip>
         <Tooltip title={t("reset") || "Zurücksetzen"}><IconButton size="small" onClick={reset}><RestartAlt fontSize="small" /></IconButton></Tooltip>
+        <Tooltip title={t("downloadSvg") || "SVG herunterladen"}><IconButton size="small" onClick={downloadSvg}><FileDownload fontSize="small" /></IconButton></Tooltip>
       </Box>
 
       {/* Hint */}
