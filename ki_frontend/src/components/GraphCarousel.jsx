@@ -5,7 +5,7 @@ import {
 } from "@mui/material";
 import {
   ArrowBackIos, ArrowForwardIos, Close,
-  ZoomIn, ZoomOut, OpenInFull, RestartAlt, InfoOutlined,
+  ZoomIn, ZoomOut, OpenInFull, RestartAlt, InfoOutlined, FileDownload,
 } from "@mui/icons-material";
 import markdownToHtml from "../utils/markdownToHtml";
 import { useLanguage } from "../i18n/LanguageContext";
@@ -257,6 +257,15 @@ const GraphCarousel = ({ images }) => {
   const current = images[currentIndex];
   const imageSrc = current.data ? `data:image/png;base64,${current.data}` : current;
 
+  const downloadPng = () => {
+    const a = document.createElement("a");
+    a.href = imageSrc;
+    a.download = images.length > 1 ? `process_graph_${currentIndex + 1}.png` : "process_graph.png";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  };
+
   return (
     <Box sx={{ width: "100%", flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
       {/* Image area */}
@@ -281,23 +290,27 @@ const GraphCarousel = ({ images }) => {
           />
         </Box>
 
-        {/* Zoom button — top right */}
-        <Tooltip title="Vollbild / Zoom">
-          <IconButton
-            size="small"
-            onClick={() => setZoomOpen(true)}
-            sx={{
-              position: "absolute",
-              top: 8,
-              right: 8,
-              zIndex: 2,
-              bgcolor: "rgba(255,255,255,0.85)",
-              "&:hover": { bgcolor: "white" },
-            }}
-          >
-            <OpenInFull fontSize="small" />
-          </IconButton>
-        </Tooltip>
+        {/* Top-right controls: zoom + download */}
+        <Box sx={{ position: "absolute", top: 8, right: 8, zIndex: 2, display: "flex", gap: 0.5 }}>
+          <Tooltip title={t("downloadPng") || "PNG herunterladen"}>
+            <IconButton
+              size="small"
+              onClick={downloadPng}
+              sx={{ bgcolor: "rgba(255,255,255,0.85)", "&:hover": { bgcolor: "white" } }}
+            >
+              <FileDownload fontSize="small" />
+            </IconButton>
+          </Tooltip>
+          <Tooltip title="Vollbild / Zoom">
+            <IconButton
+              size="small"
+              onClick={() => setZoomOpen(true)}
+              sx={{ bgcolor: "rgba(255,255,255,0.85)", "&:hover": { bgcolor: "white" } }}
+            >
+              <OpenInFull fontSize="small" />
+            </IconButton>
+          </Tooltip>
+        </Box>
 
         {/* Info / description button — top left */}
         <Tooltip title="Diagrammbeschreibung">
