@@ -81,11 +81,32 @@ _BUSINESS_CONTEXTS: Dict[str, str] = {
     ),
 
     # ── Gottsberg (Firebird) ─────────────────────────────────────────────────
+    "pm_gb_order_status": (
+        "Diese Auswertung zeigt, wie Aufträge die Statusfolge durchlaufen — "
+        "von der Planung über die Baustelle bis zur Ablage. "
+        "Wartepunkte zwischen Status-Schritten zeigen, wo Aufträge feststecken. "
+        "Besonders kritisch: jede Wartezeit bei 'Fertigungsstellungsanzeige' "
+        "blockiert direkt die Rechnungsstellung. "
+        "Gute Empfehlungen z.B.: 'Vertrieb prüft alle Aufträge im Status Planung "
+        "älter als 14 Tage'; 'Klären Sie, warum Aufträge nach der "
+        "Fertigungsstellungsanzeige nicht sofort abgerechnet werden'."
+    ),
+    "pm_gb_order_type": (
+        "Diese Auswertung zeigt, wann und wie Auftragstypen vergeben und "
+        "geändert werden — insbesondere die Konvertierung von Angeboten zu "
+        "bestätigten Aufträgen, die den eigentlichen Verkaufsabschluss markiert. "
+        "Lange Wartezeit bis zur ersten Typvergabe deutet auf Erfassungslücken; "
+        "häufige Typ-Wechsel können auf unklare Auftragsstruktur hinweisen. "
+        "Gute Empfehlungen z.B.: 'Vertrieb stellt sicher, dass neue Aufträge "
+        "sofort mit dem richtigen Typ angelegt werden'; 'Klären Sie, welche "
+        "Typ-Wechsel häufig vorkommen und ob sie vermeidbar sind'."
+    ),
     "pm_gb_order_lifecycle": (
         "Diese Auswertung betrifft Ihren Auftragsdurchlauf — vom Erstkontakt "
-        "bis zur Ablage. Aufträge, die in einem Zwischenstatus stecken, "
-        "binden Aufmerksamkeit und verzögern die Fakturierung. "
-        "Gute Empfehlungen z.B.: 'Vertrieb prüft alle Aufträge im Status X "
+        "bis zur Ablage, mit Status- und Typwechseln kombiniert. "
+        "Aufträge, die in einem Zwischenstatus stecken, binden Aufmerksamkeit "
+        "und verzögern die Fakturierung. "
+        "Gute Empfehlungen z.B.: 'Vertrieb prüft alle Aufträge im Status Planung "
         "älter als N Tage'; 'Klären Sie, warum der Übergang Y → Z "
         "systematisch zu lange dauert'."
     ),
@@ -178,6 +199,203 @@ _PROCESS_TYPE_FALLBACKS: Dict[str, str] = {
         "(Polier, Schichtleitung) und einen konkreten ersten Schritt."
     ),
 }
+
+
+# ── Activity glossaries (Gottsberg order perspectives only) ───────────────────
+# Pre-formatted text blocks injected into the prompt so the LLM knows what
+# each activity *means* in plain German, not just its technical name.
+
+_ACTIVITY_GLOSSARIES: Dict[str, str] = {
+    "pm_gb_ap_invoice": (
+        "- **Lieferantenrechnung eingegangen** — Rechnung physisch oder digital erhalten; "
+        "ab hier läuft die Skonto-Frist\n"
+        "- **Rechnung gebucht** — Rechnung im ERP erfasst; das ist das Datum auf dem Lieferantendokument\n"
+        "- **Skonto-Frist 1 endet** — Rabattfenster des Lieferanten schließt sich: "
+        "zahlt Gottsberg VOR diesem Datum, gibt es einen prozentualen Abzug; "
+        "57% aller Eingangsrechnungen haben Skonto\n"
+        "  → **Wichtig:** In der Abfolge zeigt die Reihenfolge von 'Zahlung freigegeben' "
+        "und 'Skonto-Frist 1 endet', ob der Skonto genutzt wurde:\n"
+        "    • Zahlung VOR Skonto-Frist = Skonto genutzt (79% der Skonto-Rechnungen)\n"
+        "    • Zahlung NACH Skonto-Frist = Skonto verpasst, Geld verloren (21%)\n"
+        "- **Valutadatum** — Wertstellungsdatum der Bank für die Buchung\n"
+        "- **Zahlung freigegeben** — Zahlung ausgeführt; eine Rechnung kann mehrere "
+        "Teilzahlungen haben"
+    ),
+    "pm_gb_ar_invoice": (
+        "- **Rechnung entworfen** — Rechnungsdatensatz im System angelegt, noch nicht an Kunden gesendet\n"
+        "- **Rechnung ausgestellt** — Rechnung offiziell ausgestellt; dieses Datum steht auf dem Dokument\n"
+        "- **Skonto-Frist 1/2/3 endet** — Skonto-Fenster schließt sich: zahlt der Kunde bis hier, "
+        "bekommt er einen prozentualen Rabatt; nur ~10% der Rechnungen haben Skonto\n"
+        "- **Zahlung fällig** — erstes vertragliches Zahlungsziel\n"
+        "- **Letzte Zahlung fällig** — letztes Zahlungsziel (bei Teilzahlungsvereinbarung)\n"
+        "- **Valutadatum** — buchhalterisches Wertstellungsdatum der Bank\n"
+        "- **Zahlung eingegangen** — tatsächlicher Geldeingang auf dem Konto (aus CUSTOMERPAYMENTS); "
+        "eine Rechnung kann mehrere Teilzahlungen haben\n"
+        "- **Zahlung verbucht** — Zahlung im ERP-System erfasst (administrativer Akt)\n"
+        "- **Rechnung geschlossen** — Rechnung vollständig beglichen und abgeschlossen\n"
+        "- **Mahnstufe 1** — erste Mahnung verschickt: Rechnung ist überfällig (16% aller Rechnungen)\n"
+        "- **Mahnstufe 2** — zweite Mahnung: Eskalation (4% aller Rechnungen)\n"
+        "- **Mahnstufe 3** — dritte Mahnung: erhöhtes Forderungsausfallrisiko (1% aller Rechnungen)"
+    ),
+    "pm_gb_order_status": (
+        "- **Auftrag erstellt** — Auftrag neu im System angelegt\n"
+        "- **Status: Planung** — Auftrag erfasst, noch kein Termin vergeben\n"
+        "- **Status: Termin einplanbar** — bereit zur Terminplanung, Ressourcen noch offen\n"
+        "- **Status: Termin vereinbart** — Kundentermin bestätigt, Arbeit noch nicht begonnen\n"
+        "- **Status: Auftrag in Arbeit (Arbeitsnachweis)** — Handwerker aktiv auf der Baustelle, Stunden werden gebucht\n"
+        "- **Status: Fertigungsstellungsanzeige** — Handwerker meldet Arbeit als erledigt; "
+        "dieser Schritt gibt die Abrechnung frei — Wartezeit hier verzögert direkt die Rechnungsstellung\n"
+        "- **Status: Auftrag beendet** — Arbeit offiziell abgeschlossen, Rechnung noch ausstehend\n"
+        "- **Status: Arbeit nicht beendet** — Arbeit nicht fertiggestellt, Nacharbeit oder Abbruch nötig\n"
+        "- **Status: Ersatzteile bestellen / bestellt** — Auftrag wartet auf Ersatzteillieferung\n"
+        "- **Status: Abrechnung** — Rechnung wird vorbereitet\n"
+        "- **Status: abgerechnet** — Rechnung erstellt und verbucht, Kundenzahlung noch ausstehend\n"
+        "- **Status: Auftrag nicht erhalten / Preis zu hoch** — Angebot vom Kunden abgelehnt\n"
+        "- **Status: Abgelegter Auftrag** — manuell abgelegt: Vorgang vollständig abgeschlossen\n"
+        "- **Auftrag archiviert** — systemseitig aus dem aktiven Bestand entfernt"
+    ),
+    "pm_gb_order_type": (
+        "- **Auftrag erstellt** — Auftrag oder Angebot neu im System angelegt\n"
+        "- **Typ gesetzt: [Name]** — Auftragstyp erstmals vergeben "
+        "(z.B. 'Angebot', 'Wartungsauftrag', 'Reparatur')\n"
+        "- **Typ: [Alt] → [Neu]** — Auftragstyp geändert; "
+        "der wichtigste Fall ist die Konvertierung eines Angebots zu einem bestätigten Auftrag "
+        "— das ist der tatsächliche Verkaufsabschluss\n"
+        "- **Auftrag archiviert** — systemseitig aus dem aktiven Bestand entfernt"
+    ),
+    "pm_gb_order_lifecycle": (
+        "- **Auftrag erstellt** — Auftrag neu im System angelegt\n"
+        "- **Status: [Name]** — Statuswechsel im Lebenszyklus "
+        "(Planung → Termin → Baustelle → Fertigstellung → Abrechnung → Ablage)\n"
+        "- **Status: Fertigungsstellungsanzeige** — Handwerker meldet Arbeit als erledigt; "
+        "Wartezeit hier blockiert direkt die Rechnungsstellung\n"
+        "- **Status: abgerechnet** — Rechnung erstellt und verbucht\n"
+        "- **Status: Abgelegter Auftrag** — manuell abgelegt, Vorgang abgeschlossen\n"
+        "- **Typ: [Alt] → [Neu]** — Auftragstyp geändert "
+        "(z.B. Angebot → bestätigter Auftrag = Verkaufsabschluss)\n"
+        "- **Auftrag archiviert** — systemseitig aus dem aktiven Bestand entfernt"
+    ),
+}
+
+# Compact per-activity meanings for inline bottleneck enrichment.
+# Keys must match the exact activity strings in the event log.
+# "Typ: ..." and "Typ gesetzt: ..." are handled via prefix matching in the prompt builder.
+_ACTIVITY_MEANINGS: Dict[str, Dict[str, str]] = {
+    "pm_gb_ap_invoice": {
+        "Lieferantenrechnung eingegangen": "erhalten, Skonto-Frist beginnt",
+        "Rechnung gebucht":                "im ERP erfasst",
+        "Skonto-Frist 1 endet":            "Rabattfenster schließt — zahlt Gottsberg danach, ist der Skonto verloren",
+        "Skonto-Frist 2 endet":            "2. Rabattfenster schließt",
+        "Zahlung fällig":                  "Zahlungsziel (selten gesetzt)",
+        "Valutadatum":                     "Wertstellungsdatum Bank",
+        "Zahlung freigegeben":             "Zahlung ausgeführt",
+    },
+    "pm_gb_ar_invoice": {
+        "Rechnung entworfen":       "im System angelegt, noch nicht gesendet",
+        "Rechnung ausgestellt":     "offiziell ausgestellt, Zahlungsfrist läuft",
+        "Skonto-Frist 1 endet":     "Rabattfenster schließt sich",
+        "Skonto-Frist 2 endet":     "2. Rabattfenster schließt sich",
+        "Skonto-Frist 3 endet":     "3. Rabattfenster schließt sich",
+        "Zahlung fällig":           "vertragliches Zahlungsziel",
+        "Letzte Zahlung fällig":    "letztes Zahlungsziel",
+        "Valutadatum":              "Wertstellungsdatum Bank",
+        "Zahlung eingegangen":      "Geldeingang auf Konto",
+        "Zahlung verbucht":         "im ERP erfasst",
+        "Rechnung geschlossen":     "vollständig beglichen",
+        "Mahnstufe 1":              "erste Mahnung — Rechnung überfällig",
+        "Mahnstufe 2":              "zweite Mahnung — Eskalation",
+        "Mahnstufe 3":              "dritte Mahnung — Forderungsausfallrisiko",
+    },
+    "pm_gb_order_status": {
+        "Auftrag erstellt":                            "neu angelegt",
+        "Status: Planung":                             "kein Termin vergeben",
+        "Status: Termin einplanbar":                   "bereit zur Terminplanung",
+        "Status: Termin vereinbart":                   "Termin bestätigt, Arbeit nicht begonnen",
+        "Status: Auftrag in Arbeit (Arbeitsnachweis)": "Handwerker auf Baustelle",
+        "Status: Fertigungsstellungsanzeige":          "Arbeit erledigt, Abrechnung steht aus",
+        "Status: Auftrag beendet":                     "abgeschlossen, Rechnung ausstehend",
+        "Status: Arbeit nicht beendet":                "nicht fertiggestellt",
+        "Status: Ersatzteile bestellen":               "wartet auf Ersatzteilbestellung",
+        "Status: Ersatzteile bestellt":                "wartet auf Ersatzteillieferung",
+        "Status: Abrechnung":                          "Rechnung in Vorbereitung",
+        "Status: abgerechnet":                         "Rechnung verbucht, Zahlung ausstehend",
+        "Status: Auftrag nicht erhalten":              "Angebot abgelehnt",
+        "Status: Preis zu hoch":                       "Angebot wegen Preis abgelehnt",
+        "Status: Abgelegtes Angebot":                  "Angebot abgelegt",
+        "Status: Abgelegte Reklamation":               "Reklamation abgelegt",
+        "Status: Abgelegter Auftrag":                  "manuell abgelegt, abgeschlossen",
+        "Auftrag archiviert":                          "systemseitig archiviert",
+    },
+    "pm_gb_order_type": {
+        "Auftrag erstellt":  "neu angelegt",
+        "Auftrag archiviert": "systemseitig archiviert",
+        # "Typ: ..." / "Typ gesetzt: ..." matched via prefix in the prompt builder
+    },
+    "pm_gb_order_lifecycle": {
+        "Auftrag erstellt":                            "neu angelegt",
+        "Status: Planung":                             "kein Termin vergeben",
+        "Status: Termin vereinbart":                   "Termin bestätigt, Arbeit nicht begonnen",
+        "Status: Auftrag in Arbeit (Arbeitsnachweis)": "Handwerker auf Baustelle",
+        "Status: Fertigungsstellungsanzeige":          "Arbeit erledigt, Abrechnung steht aus",
+        "Status: Auftrag beendet":                     "abgeschlossen, Rechnung ausstehend",
+        "Status: Abrechnung":                          "Rechnung in Vorbereitung",
+        "Status: abgerechnet":                         "Rechnung verbucht, Zahlung ausstehend",
+        "Status: Abgelegter Auftrag":                  "manuell abgelegt, abgeschlossen",
+        "Auftrag archiviert":                          "systemseitig archiviert",
+    },
+}
+
+# Expected happy-path sequence per perspective.
+# Used to classify top variants as Normalablauf / Abkürzung / Rückläufer / Abbruch.
+# pm_gb_order_type is omitted — type names are dynamic and have no fixed happy path.
+_HAPPY_PATHS: Dict[str, List[str]] = {
+    "pm_gb_ar_invoice": [
+        "Rechnung entworfen",
+        "Rechnung ausgestellt",
+        "Zahlung fällig",
+        "Zahlung eingegangen",
+        "Zahlung verbucht",
+        "Rechnung geschlossen",
+    ],
+    "pm_gb_order_status": [
+        "Auftrag erstellt",
+        "Status: Planung",
+        "Status: Termin vereinbart",
+        "Status: Auftrag in Arbeit (Arbeitsnachweis)",
+        "Status: Fertigungsstellungsanzeige",
+        "Status: abgerechnet",
+        "Status: Abgelegter Auftrag",
+        "Auftrag archiviert",
+    ],
+    "pm_gb_order_lifecycle": [
+        "Auftrag erstellt",
+        "Status: Planung",
+        "Status: Termin vereinbart",
+        "Status: Auftrag in Arbeit (Arbeitsnachweis)",
+        "Status: Fertigungsstellungsanzeige",
+        "Status: abgerechnet",
+        "Status: Abgelegter Auftrag",
+        "Auftrag archiviert",
+    ],
+}
+
+
+def activity_glossary_for(perspective_id: Optional[str]) -> str:
+    """Return the pre-formatted activity-glossary block for injection into the prompt.
+    Returns '' for perspectives that don't have one."""
+    return _ACTIVITY_GLOSSARIES.get(perspective_id or "", "")
+
+
+def activity_meanings_for(perspective_id: Optional[str]) -> Dict[str, str]:
+    """Return {activity_name: short_description} for inline bottleneck enrichment.
+    Returns {} for perspectives that don't have one."""
+    return _ACTIVITY_MEANINGS.get(perspective_id or "", {})
+
+
+def happy_path_for(perspective_id: Optional[str]) -> List[str]:
+    """Return the expected happy-path activity sequence for a perspective.
+    Returns [] for perspectives that don't have a declared happy path."""
+    return _HAPPY_PATHS.get(perspective_id or "", [])
 
 
 def business_context_for(
