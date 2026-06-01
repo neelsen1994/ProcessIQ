@@ -6,9 +6,15 @@ fits into the context window even for wide schemas.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
-from app.analytics.business_context import bi_anchor_snippet, business_context_for
+from app.analytics.business_context import (
+    activity_glossary_for,
+    activity_meanings_for,
+    bi_anchor_snippet,
+    business_context_for,
+    happy_path_for,
+)
 
 
 def _num(v: Any) -> float:
@@ -38,6 +44,50 @@ def _top(items: List[Dict[str, Any]], n: int = 5) -> List[Dict[str, Any]]:
 
 def _bullets(rows: List[str]) -> str:
     return "\n".join(f"- {r}" for r in rows) if rows else "- (keine)"
+
+
+def _lookup_meaning(activity: str, meanings: Dict[str, str]) -> str:
+    """Return the short business meaning for an activity name.
+    Falls back to prefix matching for dynamic 'Typ: X → Y' activities."""
+    if activity in meanings:
+        return meanings[activity]
+    if activity.startswith("Typ: ") or activity.startswith("Typ gesetzt: "):
+        return "Auftragstyp-Änderung (z.B. Angebot → Auftrag)"
+    return ""
+
+
+def _classify_variant(variant: List[str], happy_path: List[str]) -> str:
+    """Classify a variant sequence relative to the expected happy path.
+
+    Returns one of:
+      Normalablauf  — follows the happy path (may have extra steps)
+      Abkürzung     — skips two or more expected middle steps
+      Rückläufer    — at least one backwards step (rework / reversal)
+      Abbruch       — never reaches a billing or filing step
+    """
+    if not happy_path or not variant:
+        return ""
+
+    hp_index = {a: i for i, a in enumerate(happy_path)}
+
+    # Rückläufer: any consecutive pair moves backwards in the happy-path order
+    for i in range(len(variant) - 1):
+        curr, nxt = variant[i], variant[i + 1]
+        if curr in hp_index and nxt in hp_index and hp_index[nxt] < hp_index[curr]:
+            return "Rückläufer"
+
+    # Abbruch: never reaches billing or filing
+    terminal = {"Status: abgerechnet", "Status: Abgelegter Auftrag", "Auftrag archiviert"}
+    if not any(a in terminal for a in variant):
+        return "Abbruch"
+
+    # Abkürzung: skips two or more expected middle steps
+    middle = happy_path[1:-1]
+    skipped = sum(1 for step in middle if step not in variant)
+    if skipped >= 2:
+        return "Abkürzung"
+
+    return "Normalablauf"
 
 
 def _bottleneck_section(bn: Dict[str, Any]) -> str:
@@ -100,13 +150,20 @@ def _dq_section(dq: Dict[str, Any]) -> str:
 # "Impact", "Stärke") that means nothing to a non-PM audience. Kept separate
 # from the detailed formatters so the existing detailed report is untouched.
 
-def _simple_bottleneck_section(bn: Dict[str, Any]) -> str:
+def _simple_bottleneck_section(
+    bn: Dict[str, Any],
+    meanings: Optional[Dict[str, str]] = None,
+) -> str:
     by_act = _top(bn.get("by_activity", []), 5)
-    rows = [
-        f"**{b['activity']}** — Ø {b['avg_waiting_days']} Tage Wartezeit, "
-        f"{b['frequency']}× betroffen"
-        for b in by_act
-    ]
+    rows = []
+    for b in by_act:
+        activity = b["activity"]
+        meaning = _lookup_meaning(activity, meanings) if meanings else ""
+        meaning_str = f" *({meaning})*" if meaning else ""
+        rows.append(
+            f"**{activity}**{meaning_str} — "
+            f"Ø {b['avg_waiting_days']} Tage Wartezeit, {b['frequency']}× betroffen"
+        )
     return _bullets(rows)
 
 
@@ -118,6 +175,21 @@ def _simple_connections_section(conn: Dict[str, Any]) -> str:
 
 def _simple_loops_section(loops: List[Dict[str, Any]]) -> str:
     return _bullets([f"{lp.get('activity')}" for lp in _top(loops, 5)])
+
+
+def _enriched_variants_section(
+    var: Dict[str, Any],
+    happy_path: Optional[List[str]] = None,
+) -> str:
+    """Variant list with classification tags when a happy path is declared."""
+    top_vars = _top(var.get("top_variants", []), 5)
+    rows = []
+    for v in top_vars:
+        seq = v["variant"]
+        tag = _classify_variant(seq, happy_path) if happy_path else ""
+        tag_str = f" **[{tag}]**" if tag else ""
+        rows.append(f"{v['count']}×{tag_str} — {' → '.join(seq)}")
+    return _bullets(rows)
 
 
 _SEVERE_NULL_RATIO = 0.20  # >20% missing timestamps → worth flagging
@@ -192,11 +264,13 @@ def _build_simple_pm_prompt(bundle: Dict[str, Any], lang: str) -> str:
         f"(in 95% der Fälle höchstens {_fmt_num(ck.get('p95_case_duration_days'))} Tage)"
     )
 
+    pid = persp.get("perspective_id")
+
     dq_block = ""
     if _has_severe_dq(bundle.get("data_quality", {})):
         dq_block = "# Datenqualität\n" + _simple_dq_warning(bundle.get("data_quality", {}))
 
-    biz_ctx = business_context_for(persp.get("perspective_id"), persp.get("process_type"))
+    biz_ctx = business_context_for(pid, persp.get("process_type"))
     biz_block = f"# Geschäftlicher Kontext\n{biz_ctx}" if biz_ctx else ""
 
     volume_snippet = bi_anchor_snippet(bundle)
@@ -208,6 +282,18 @@ def _build_simple_pm_prompt(bundle: Dict[str, Any], lang: str) -> str:
         f"{volume_snippet}"
     ) if volume_snippet else ""
 
+    # ── Activity glossary + happy-path classification (order perspectives only) ──
+    glossary_text = activity_glossary_for(pid)
+    glossary_block = (
+        "# Was bedeuten die Aktivitäten\n"
+        "Verwende diese Bedeutungen, wenn du Wartepunkte und Abläufe erklärst — "
+        "nenne nie nur den Aktivitätsnamen, sondern immer auch was er im Betrieb bedeutet.\n"
+        f"{glossary_text}"
+    ) if glossary_text else ""
+
+    meanings = activity_meanings_for(pid)
+    happy_path = happy_path_for(pid)
+
     prompt = f"""{directive}
 
 Du bist erfahrener Unternehmensberater für Handwerks- und Mittelstandsbetriebe.
@@ -216,6 +302,8 @@ Geschäftsführer in 2 Minuten klarmacht, was im Prozess passiert, wo Geld
 oder Zeit verloren geht und was er konkret diese Woche tun sollte.
 
 {biz_block}
+
+{glossary_block}
 
 Sprache & Stil:
 - Keine Fachbegriffe aus Prozessmining oder Statistik im Fließtext.
@@ -228,6 +316,8 @@ Sprache & Stil:
     Throughput / Durchsatz   → Bearbeitungstempo
     Median                   → typischer Wert
     P95 / 95. Perzentil      → "in 95% der Fälle höchstens"
+- Wenn du einen Aktivitätsnamen nennst, erkläre in einem Halbsatz, was er bedeutet
+  (Hilfe dazu im Abschnitt "Was bedeuten die Aktivitäten" oben).
 - Nur Zahlen aus den Daten unten verwenden, nichts erfinden oder schätzen.
 - Konkrete Euro-Beträge nur nennen, wenn sie aus dem Abschnitt "Geschäftliches
   Volumen" plausibel ableitbar sind (z.B. anteilig nach Wartetagen oder
@@ -242,10 +332,12 @@ Verfügbare Daten:
 {overview}
 
 # Wartepunkte im Ablauf (häufigste & längste)
-{_simple_bottleneck_section(bundle.get("bottlenecks", {}))}
+{_simple_bottleneck_section(bundle.get("bottlenecks", {}), meanings or None)}
 
 # Häufigste tatsächliche Abläufe
-{_variants_section(bundle.get("variants", {}))}
+Legende: [Normalablauf] = Standardweg | [Abkürzung] = Schritte übersprungen |
+[Rückläufer] = Schritt rückgängig gemacht | [Abbruch] = nie abgerechnet
+{_enriched_variants_section(bundle.get("variants", {}), happy_path or None)}
 
 # Typische Übergänge
 {_simple_connections_section(bundle.get("connections", {}))}
@@ -327,13 +419,28 @@ def build_report_prompt(
         f"P95 {_fmt_num(ck.get('p95_case_duration_days'))})"
     )
 
+    pid = persp.get("perspective_id")
     lang_label = "English" if lang == "en" else "Deutsch"
+
+    glossary_text = activity_glossary_for(pid)
+    glossary_block = (
+        "# Aktivitäten-Bedeutung\n"
+        f"{glossary_text}"
+    ) if glossary_text else ""
+
+    meanings = activity_meanings_for(pid)
+    happy_path = happy_path_for(pid)
+
     prompt = f"""{directive}
 
 Du bist Prozessanalyst. Erstelle einen klaren, strukturierten Management-Bericht
 auf {lang_label} (Markdown) basierend auf den folgenden Prozessmining-Metriken.
 Schreibe nüchtern, konkret, ohne Floskeln. Priorisiere: (1) Engpässe und ihre
 Geschäftswirkung, (2) auffällige Varianten/Schleifen, (3) Datenqualität.
+Wenn du einen Aktivitätsnamen nennst, erkläre kurz was er im Betrieb bedeutet
+(Hilfe dazu im Abschnitt "Aktivitäten-Bedeutung").
+
+{glossary_block}
 
 # Übersicht
 {overview}
@@ -342,7 +449,9 @@ Geschäftswirkung, (2) auffällige Varianten/Schleifen, (3) Datenqualität.
 {_bottleneck_section(bundle.get("bottlenecks", {}))}
 
 # Häufigste Varianten
-{_variants_section(bundle.get("variants", {}))}
+Legende: [Normalablauf] | [Abkürzung] = Schritte übersprungen |
+[Rückläufer] = Schritt rückgängig gemacht | [Abbruch] = nie abgerechnet
+{_enriched_variants_section(bundle.get("variants", {}), happy_path or None)}
 
 # Starke Abhängigkeiten (Heuristics Net)
 {_connections_section(bundle.get("connections", {}))}
@@ -357,12 +466,12 @@ Geschäftswirkung, (2) auffällige Varianten/Schleifen, (3) Datenqualität.
 Struktur des Berichts:
 1. **Executive Summary** (3–5 Sätze: Gesamtbild, größter Hebel)
 2. **Prozesskennzahlen** (Fälle, Durchlaufzeit, Varianten — mit Interpretation)
-3. **Engpässe & Handlungsempfehlungen** (konkret pro Aktivität)
+3. **Engpässe & Handlungsempfehlungen** (konkret pro Aktivität, mit Erklärung was die Aktivität bedeutet)
 4. **Prozessstruktur** (Abhängigkeiten, Schleifen — was ist auffällig?)
 5. **Datenqualität** (Risiken für die Aussagekraft)
 
 Verwende die genauen Zahlen oben. Keine neuen Zahlen erfinden. Zitiere Aktivitätsnamen
-wörtlich.
+wörtlich, aber erkläre immer was sie bedeuten.
 
 {directive}
 """
