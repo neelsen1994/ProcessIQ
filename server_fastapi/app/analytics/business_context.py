@@ -128,14 +128,15 @@ _BUSINESS_CONTEXTS: Dict[str, str] = {
         "den wiederkehrenden Freigabe-Stau'."
     ),
     "pm_gb_procurement": (
-        "Diese Auswertung betrifft Ihre Beschaffungskette — von der "
-        "Bestellung über den Wareneingang bis zur Lieferantenzahlung. "
-        "Verzögerungen zwischen Bestellung und Wareneingang blockieren "
-        "Baustellen; Diskrepanzen zwischen Wunsch- und Liefertermin zeigen "
-        "Lieferantenrisiken. "
-        "Gute Empfehlungen z.B.: 'Einkauf spricht mit Lieferant X über "
-        "regelmäßige Verzüge bei Artikel Y'; 'Prüfen Sie Zweitlieferanten "
-        "für kritische Artikel'."
+        "Diese Auswertung betrifft Ihre Beschaffungskette — von der Bestellung "
+        "bis zur Lieferantenzahlung. Wichtig: nur 48% der Bestellungen haben eine "
+        "verknüpfte Rechnung — bei den restlichen 52% fehlt entweder die Abrechnung "
+        "oder die Bestellnummer auf der Lieferantenrechnung. Das ist die häufigste "
+        "Lücke im Prozess. Außerdem erfassen nur 18% der Bestellungen einen "
+        "Wunschliefertermin, was Lieferantenverzüge im System unsichtbar macht. "
+        "Gute Empfehlungen z.B.: 'Einkauf stellt sicher, dass jede Bestellnummer "
+        "auf der Lieferantenrechnung erscheint'; 'Wunschlieferdatum bei jeder "
+        "Bestellung eintragen, um Verzüge messbar zu machen'."
     ),
     "pm_gb_workforce": (
         "Diese Auswertung betrifft Ihre tägliche Personaleinsatz-Disziplin "
@@ -206,6 +207,73 @@ _PROCESS_TYPE_FALLBACKS: Dict[str, str] = {
 # each activity *means* in plain German, not just its technical name.
 
 _ACTIVITY_GLOSSARIES: Dict[str, str] = {
+    "pm_gb_field_craftsman": (
+        "**Was dieser Graph zeigt:** Welche Dokumentengruppen ein Handwerker "
+        "auf der Baustelle in welcher Reihenfolge am Mobilgerät geöffnet hat. "
+        "Jeder Fall (Case) = ein Auftrag.\n"
+        "\n"
+        "**Wichtiger Hinweis zu Aktivitätsnamen:** Alle Aktivitäten enden auf "
+        "'— Aufgerufen', weil die Felder CNL_TIMES_OK und CNL_TIMES_SKIPPED in dieser "
+        "Datenbank durchgängig leer sind. Die eigentlich vorgesehenen Qualifikatoren "
+        "('OK erfasst', 'Übersprungen', 'Gemischt') erscheinen im Graphen nicht. "
+        "Der Graph zeigt daher nur Öffnungs-Muster, nicht ob etwas ausgefüllt wurde.\n"
+        "\n"
+        "**Häufigste Dokumentengruppen (= Aktivitäten im Graphen):**\n"
+        "- **Fotomaterial — Aufgerufen** — Fotodokumentation geöffnet (38% aller Log-Einträge)\n"
+        "- **C Leistungsnachweis Ablage — Aufgerufen** — Leistungsnachweis-Archiv geöffnet (36%)\n"
+        "- **Dokument — Aufgerufen** — Dokument ohne zugewiesene Gruppe (13%)\n"
+        "- **C Abnahmeschein — Aufgerufen** — Abnahme-/Unterschriftsdokument geöffnet (4%)\n"
+        "- **Wartungslisten — Aufgerufen** — Wartungscheckliste geöffnet (3%)\n"
+        "- **Grundrisse / Lagepläne — Aufgerufen** — Pläne auf Baustelle geöffnet (2%)\n"
+        "- **C Grüne Karte — Aufgerufen** — regulatorisches Compliance-Dokument (1%)\n"
+        "\n"
+        "**Achtung bei Wartezeiten:** Einige wenige Aufträge haben über 100.000 "
+        "Log-Einträge — wahrscheinlich Daueraufträge/Wartungsverträge. Diese können "
+        "Wartezeit- und Häufigkeitsstatistiken stark verzerren."
+    ),
+    "pm_gb_workforce": (
+        "**Besonderheit dieser Auswertung:** Ein 'Fall' (Case) ist kein Auftrag, "
+        "sondern ein Arbeitstag eines Mitarbeiters (Fall-ID: emp{Nr}-{Datum}). "
+        "Jede Zeile im Graphen zeigt, welche Tätigkeiten an einem Tag gebucht wurden.\n"
+        "\n"
+        "- **Schicht begonnen** — synthetisch erzeugt: 1 Sekunde vor der ersten "
+        "Buchung des Tages; kein echter Datenpunkt\n"
+        "- **{Aktivitätsname}** — gebuchte Tätigkeit aus ACTIVITIES; "
+        "häufigste Typen in diesem System:\n"
+        "  · *GLD (nur für GLD Mitarbeiter)* — dominierende interne Tätigkeitsart (66% der Buchungen)\n"
+        "  · *IA Verwaltung / IA Planung / IA EDV* — Verwaltungs-, Planungs- und EDV-Arbeit "
+        "auf internen Aufträgen\n"
+        "  · *Planung, CAD* — Planungs- und Zeichenarbeiten\n"
+        "- **{Aktivitätsname} (Ende)** — Ende der Tätigkeit; fehlt wenn kein Endzeitstempel "
+        "gesetzt wurde (1,7% der Buchungen)\n"
+        "- **Zeitbuchung** — Platzhalter: Buchung ohne zugewiesenen Tätigkeitstyp "
+        "(4% der Buchungen — Datenqualitätslücke)\n"
+        "- **Schicht beendet** — synthetisch erzeugt: 1 Sekunde nach der letzten "
+        "Buchung des Tages\n"
+        "\n"
+        "Typischer Tag: Ø 2 Buchungen pro Mitarbeiter-Tag; 28 Mitarbeiter erfasst."
+    ),
+    "pm_gb_procurement": (
+        "- **Bestellung erstellt** — Bestelldokument an Lieferant gesetzt\n"
+        "- **Angebot eingegangen** — Spalte im System nie befüllt: diese Aktivität erscheint "
+        "im echten Graphen nicht\n"
+        "- **Lieferung angefordert** — Wunschlieferdatum an Lieferant kommuniziert "
+        "(nur 18% der Bestellungen)\n"
+        "- **Lieferung zugesagt** — Lieferant bestätigt sein Lieferdatum "
+        "(nur 17% der Bestellungen)\n"
+        "- **Lieferung auf Bestellung erfasst** — Lieferdatum direkt an der Bestellung "
+        "eingetragen; das ist die häufigste Form des Wareneingangs (50% der Bestellungen)\n"
+        "- **Wareneingang ins Lager** — formale Lagerbuchung über STOCKTRACKING; "
+        "wird kaum genutzt (<1% der Bestellungen)\n"
+        "- **Lieferantenrechnung eingegangen** — Eingangsrechnung verknüpft über "
+        "Bestellnummer-Textabgleich; 48% der Bestellungen haben eine verknüpfte Rechnung\n"
+        "- **Lieferantenrechnung Valutadatum** — Wertstellungsdatum der Bank für diese Rechnung\n"
+        "- **Lieferant bezahlt** — Zahlung ausgeführt\n"
+        "\n"
+        "Hinweis: ~52% der Bestellungen haben keine verknüpfte Rechnung — "
+        "entweder weil die Bestellung nie abgerechnet wurde oder weil die "
+        "Bestellnummer auf der Lieferantenrechnung fehlt."
+    ),
     "pm_gb_ap_invoice": (
         "- **Lieferantenrechnung eingegangen** — Rechnung physisch oder digital erhalten; "
         "ab hier läuft die Skonto-Frist\n"
@@ -281,6 +349,27 @@ _ACTIVITY_GLOSSARIES: Dict[str, str] = {
 # Keys must match the exact activity strings in the event log.
 # "Typ: ..." and "Typ gesetzt: ..." are handled via prefix matching in the prompt builder.
 _ACTIVITY_MEANINGS: Dict[str, Dict[str, str]] = {
+    "pm_gb_workforce": {
+        "Schicht begonnen":                       "synthetischer Schichtstart (kein echter Datenpunkt)",
+        "Schicht beendet":                        "synthetisches Schichtende (kein echter Datenpunkt)",
+        "Zeitbuchung":                            "Buchung ohne Tätigkeitstyp — Datenqualitätslücke",
+        "GLD (nur für GLD Mitarbeiter)":          "interne GLD-Tätigkeit (66% aller Buchungen)",
+        "967 IA Verwaltung (interne Aufträge)":   "Verwaltungsarbeit auf internem Auftrag",
+        "IA Planung (nur für interne Aufträge)":  "Planungsarbeit auf internem Auftrag",
+        "968 IA EDV (interne Aufträge)":          "EDV-/IT-Arbeit auf internem Auftrag",
+        "Planung":                                "Planungsarbeit",
+        "CAD":                                    "CAD-Zeichenarbeit",
+    },
+    "pm_gb_procurement": {
+        "Bestellung erstellt":               "Bestelldokument platziert",
+        "Lieferung angefordert":             "Wunschtermin an Lieferant (18% der Bestellungen)",
+        "Lieferung zugesagt":                "Lieferant bestätigt Termin (17%)",
+        "Lieferung auf Bestellung erfasst":  "Wareneingang auf Bestellung (50%)",
+        "Wareneingang ins Lager":            "formale Lagerbuchung (< 1% — selten genutzt)",
+        "Lieferantenrechnung eingegangen":   "Eingangsrechnung erhalten (48% der Bestellungen)",
+        "Lieferantenrechnung Valutadatum":   "Wertstellungsdatum Bank",
+        "Lieferant bezahlt":                 "Zahlung ausgeführt",
+    },
     "pm_gb_ap_invoice": {
         "Lieferantenrechnung eingegangen": "erhalten, Skonto-Frist beginnt",
         "Rechnung gebucht":                "im ERP erfasst",
@@ -349,6 +438,12 @@ _ACTIVITY_MEANINGS: Dict[str, Dict[str, str]] = {
 # Used to classify top variants as Normalablauf / Abkürzung / Rückläufer / Abbruch.
 # pm_gb_order_type is omitted — type names are dynamic and have no fixed happy path.
 _HAPPY_PATHS: Dict[str, List[str]] = {
+    "pm_gb_procurement": [
+        "Bestellung erstellt",
+        "Lieferung auf Bestellung erfasst",
+        "Lieferantenrechnung eingegangen",
+        "Lieferant bezahlt",
+    ],
     "pm_gb_ar_invoice": [
         "Rechnung entworfen",
         "Rechnung ausgestellt",

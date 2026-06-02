@@ -9,7 +9,7 @@ password = "YourPassword"
 database = "procmine"
 
 # Path to the folder containing CSV files
-csv_folder = "/home/debayansen/projects/procminingserver-backend/csv_files"
+csv_folder = "/home/debayansen/projects/kinchi_pm_dbexplore/server_fastapi/app/csv_files"
 
 # Connect to MySQL server
 conn = mysql.connector.connect(

@@ -63,22 +63,25 @@ def _classify_variant(variant: List[str], happy_path: List[str]) -> str:
       Normalablauf  — follows the happy path (may have extra steps)
       Abkürzung     — skips two or more expected middle steps
       Rückläufer    — at least one backwards step (rework / reversal)
-      Abbruch       — never reaches a billing or filing step
+      Abbruch       — never reaches the final step(s) of the happy path
     """
     if not happy_path or not variant:
         return ""
 
     hp_index = {a: i for i, a in enumerate(happy_path)}
 
-    # Rückläufer: any consecutive pair moves backwards in the happy-path order
+    # Rückläufer: any consecutive pair that both appear in the happy path
+    # but move backwards in its order.
     for i in range(len(variant) - 1):
         curr, nxt = variant[i], variant[i + 1]
         if curr in hp_index and nxt in hp_index and hp_index[nxt] < hp_index[curr]:
             return "Rückläufer"
 
-    # Abbruch: never reaches billing or filing
-    terminal = {"Status: abgerechnet", "Status: Abgelegter Auftrag", "Auftrag archiviert"}
-    if not any(a in terminal for a in variant):
+    # Abbruch: never reaches the last two steps of the happy path.
+    # Using the last two (not just the last) so that near-complete variants
+    # that stop one step short are not falsely labelled Abbruch.
+    terminal_set = set(happy_path[max(0, len(happy_path) - 2):])
+    if not any(a in terminal_set for a in variant):
         return "Abbruch"
 
     # Abkürzung: skips two or more expected middle steps
