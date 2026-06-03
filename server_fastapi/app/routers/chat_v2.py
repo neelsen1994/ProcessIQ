@@ -37,7 +37,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.db.artifacts import latest_artifact
-from app.db.query import execute_sql_safe, execute_sql_safe_firebird
+from app.db.query import execute_sql_safe, execute_sql_safe_firebird, execute_sql_safe_mysql
 from app.analytics import report_bundle as _report_bundle
 from app.pm import pm_handcrafted as _pm_handcrafted
 
@@ -103,10 +103,18 @@ class StructuredResponse(BaseModel):
 # ─── Tool definitions ─────────────────────────────────────────────────────────
 
 def _build_tools(partner: Optional[str]) -> list:
-    """Return the tool list, adapting the description for Firebird when Ahrenfeld is active."""
+    """Return the tool list, adapting the description for the active partner's DB."""
     is_fb = _is_Ahrenfeld(partner)
-    db_label = "Firebird" if is_fb else "PostgreSQL"
-    sql_label = "Firebird SELECT statement (use SELECT FIRST N instead of LIMIT N)" if is_fb else "A valid PostgreSQL SELECT statement."
+    is_my = _is_Falkner(partner)
+    if is_fb:
+        db_label = "Firebird"
+        sql_label = "Firebird SELECT statement (use SELECT FIRST N instead of LIMIT N)"
+    elif is_my:
+        db_label = "MySQL"
+        sql_label = "A valid MySQL SELECT statement (use LIMIT N, standard MySQL syntax)."
+    else:
+        db_label = "PostgreSQL"
+        sql_label = "A valid PostgreSQL SELECT statement."
     return [
         {
             "type": "function",
@@ -142,6 +150,10 @@ def _is_Ahrenfeld(partner: Optional[str]) -> bool:
     return bool(partner) and partner.lower().strip() in ("Ahrenfeld",)
 
 
+def _is_Falkner(partner: Optional[str]) -> bool:
+    return bool(partner) and partner.lower().strip() in ("Falkner",)
+
+
 def _firebird_sql_note() -> str:
     """Extra SQL syntax rules injected into system prompts when Ahrenfeld (Firebird) is active."""
     return """
@@ -159,6 +171,165 @@ You MUST use Firebird-compatible SQL.  Key differences from PostgreSQL:
 - No RETURNING clause; no CTEs with WITH ... AS (...) in older Firebird versions — prefer subqueries.
 
 Always write SELECT FIRST N at the start, not at the end.
+""".strip()
+
+
+# ─── Falkner (MySQL procmine) schema context ─────────────────────────────────
+
+_Falkner_SQL_CONTEXT = """
+## MySQL Schema — Falkner (database: procmine)
+
+This is a MySQL database. Use standard MySQL syntax: LIMIT N (not SELECT FIRST N),
+NOW() for current timestamp, CONCAT() for string concatenation, no :: casts.
+
+### Tables
+
+modul_project_important (761 rows)
+  pk: project_id (int)
+  key cols: project_name1 varchar, project_date varchar (format 'YYYY-MM-DD'),
+            pstatus1/pstatus2/pstatus3 varchar ('f'=false/'t'=true),
+            erfasst varchar (created timestamp), geaendert varchar (last modified),
+            erfasstuser varchar, sollstd int (planned hours ×100),
+            kosten int (planned cost)
+  purpose: Master project table — one row per project/job
+
+modul_offer_important (689 rows)
+  pk: offer_id (int)
+  fk: project_id → modul_project_important.project_id
+  key cols: offer_date varchar (format 'YYYY-MM-DD'), typ varchar (always 'Angebot'),
+            amount int (netto, cents), amount_brutto int (brutto, cents),
+            status1/status2/status3 varchar
+  purpose: Quotes/Angebote sent to customers before a project is confirmed
+
+modul_invoice_important (502 rows)
+  pk: invoice_id (int)
+  fk: project_id → modul_project_important.project_id
+  key cols: invoice_date varchar (format 'YYYY-MM-DD'),
+            amount int (total invoice amount, cents),
+            paid_amount int (amount already paid, cents),
+            typ varchar ('1. Abschlagsrechnung', '2. Abschlagsrechnung',
+                         'Schlussrechnung', 'Rechnung', 'Teilrechnung',
+                         'Gutschrift', 'Abschlagsrechnung', 'A-Kontorechnung',
+                         'Intervallvorlage'),
+            status1/status2/status3 varchar,
+            payment_terms varchar, remind_date varchar, paid_at varchar
+  purpose: Invoices issued to customers — partial (Abschlags-) and final (Schluss-)
+
+modul_invoice_paid_important (463 rows)
+  pk: invoice_id (int) — same ID as modul_invoice_important
+  key cols: paid_id int, paid_date varchar (format 'YYYY-MM-DD'),
+            paid_amount int (cents), bank varchar, description varchar
+  purpose: Individual payment transactions against an invoice
+  join: JOIN modul_invoice_important i ON i.invoice_id = p.invoice_id
+
+modul_kostenkontrolle_buchungen_important (15267 rows)
+  pk: buchungsid (int)
+  fk: projectid → modul_project_important.project_id
+  key cols: datum varchar (format 'YYYY-MM-DD'), mitarbeiter varchar (employee name),
+            buchungstyp varchar (always 'Einzelbuchung auf LST'),
+            soll int (planned cost, cents), ist int (actual cost, cents),
+            sollstd int (planned hours ×100), iststd int (actual hours ×100),
+            kostenstelle int, leistungsid int, lohnstundensatz int (hourly rate, cents)
+  purpose: Labor/time bookings per project — one row per employee work session
+
+### Key joins
+  invoice → payment:  JOIN modul_invoice_paid_important p ON p.invoice_id = i.invoice_id
+  project → invoice:  JOIN modul_invoice_important i ON i.project_id = p.project_id
+  project → offer:    JOIN modul_offer_important o ON o.project_id = p.project_id
+  project → bookings: JOIN modul_kostenkontrolle_buchungen_important b ON b.projectid = p.project_id
+
+### Important: amounts and hours are stored scaled
+  - Monetary amounts (amount, paid_amount, soll, ist): stored in CENTS → divide by 100 for EUR
+  - Hours (iststd, sollstd): stored ×100 → divide by 100 for actual hours
+
+### Canonical queries
+
+-- Total invoiced vs paid (EUR)
+SELECT ROUND(SUM(amount)/100.0, 2) AS total_invoiced_eur,
+       ROUND(SUM(paid_amount)/100.0, 2) AS total_paid_eur,
+       ROUND((SUM(amount) - SUM(paid_amount))/100.0, 2) AS outstanding_eur
+FROM modul_invoice_important;
+
+-- Invoice payment status breakdown
+SELECT
+  SUM(CASE WHEN paid_amount >= amount THEN 1 ELSE 0 END) AS fully_paid,
+  SUM(CASE WHEN paid_amount > 0 AND paid_amount < amount THEN 1 ELSE 0 END) AS partial,
+  SUM(CASE WHEN paid_amount = 0 THEN 1 ELSE 0 END) AS unpaid
+FROM modul_invoice_important;
+
+-- Top 10 employees by actual hours
+SELECT mitarbeiter,
+       ROUND(SUM(iststd)/100.0, 1) AS actual_hours,
+       ROUND(SUM(ist)/100.0, 2) AS actual_cost_eur
+FROM modul_kostenkontrolle_buchungen_important
+GROUP BY mitarbeiter
+ORDER BY actual_hours DESC
+LIMIT 10;
+
+-- Monthly invoice throughput
+SELECT DATE_FORMAT(STR_TO_DATE(invoice_date, '%Y-%m-%d'), '%Y-%m') AS month,
+       COUNT(*) AS invoice_count,
+       ROUND(SUM(amount)/100.0, 2) AS total_eur
+FROM modul_invoice_important
+WHERE invoice_date IS NOT NULL AND invoice_date > '2019-01-01'
+GROUP BY month
+ORDER BY month;
+
+-- Projects with most labor hours
+SELECT p.project_id, p.project_name1,
+       ROUND(SUM(b.iststd)/100.0, 1) AS hours
+FROM modul_project_important p
+JOIN modul_kostenkontrolle_buchungen_important b ON b.projectid = p.project_id
+GROUP BY p.project_id, p.project_name1
+ORDER BY hours DESC
+LIMIT 10;
+""".strip()
+
+
+def _Falkner_full_context() -> str:
+    """Domain knowledge block for Falkner — injected as partner_context in the chat prompt."""
+    return """
+## Falkner — Business Context
+
+Falkner is a German craftsmen company (Schreiner/Tischler = joinery/carpentry).
+The database (MySQL, `procmine`) covers their operational data from 2019 to mid-2024.
+
+### Business process (Quote → Project → Work → Invoice → Payment)
+1. **Angebot** (Quote) — offer created in `modul_offer_important`, linked to a project
+2. **Projekt** — master record in `modul_project_important`; contains technical fields for heating,
+   solar, and pump installations (many projects are installation/maintenance jobs)
+3. **Buchungen** (Labor bookings) — daily employee time entries in
+   `modul_kostenkontrolle_buchungen_important`; `iststd` = actual hours × 100
+4. **Rechnung** (Invoice) — partial invoices (Abschlagsrechnungen) and final invoices
+   (Schlussrechnung) in `modul_invoice_important`
+5. **Zahlung** (Payment) — individual payment receipts in `modul_invoice_paid_important`
+
+### Key German field vocabulary
+- **Angebot** = Quote/Offer
+- **Abschlagsrechnung** = Partial/instalment invoice (1., 2., ...)
+- **Schlussrechnung** = Final/closing invoice
+- **Gutschrift** = Credit note
+- **Ist / Soll** = Actual / Planned
+- **iststd / sollstd** = Actual hours / Planned hours (stored ×100)
+- **Mitarbeiter** = Employee
+- **Kostenstelle** = Cost centre
+- **Buchung** = Booking/entry
+- **erfasst** = Created (timestamp)
+- **geaendert** = Last modified
+- **pstatus1/2/3** = Project status flags ('f'=false, 't'=true)
+
+### Team (19 employees)
+Falkner Haustechnik, Luis Falkner, Kletus Sackmann, Christian Wolter, Dominik Sackmann,
+Helmut Doll, Kevin Glassmann, Mirco Straub, Nicolas Schneider, Roberto Sean Kuhs,
+Simon Glauner, Thomas Schmiederer, Thomas Schneider, Thorsten Maurer, Tobias Zerr,
+Tsvetomir Mirchev, Feline Schirmer, Aushilfe Lehrling, Buchhaltung
+
+### Summary KPIs (as of mid-2024)
+- 761 projects, 689 quotes, 502 invoices
+- Total invoiced: ~55,777 EUR (note: amounts in DB are in cents ÷ 100)
+- Total paid: ~38,116 EUR | Outstanding: ~17,766 EUR
+- 418 fully paid, 50 partial, 39 unpaid invoices
+- 15,267 labor booking entries across 407 projects
 """.strip()
 
 
@@ -1542,6 +1713,8 @@ def _dispatch_tool(name: str, args: Dict[str, Any], partner: Optional[str] = Non
         max_rows = min(int(args.get("max_rows", 500)), 1000)
         if _is_Ahrenfeld(partner):
             return execute_sql_safe_firebird(sql, max_rows=max_rows)
+        if _is_Falkner(partner):
+            return execute_sql_safe_mysql(sql, max_rows=max_rows)
         return execute_sql_safe(sql, max_rows=max_rows)
     return {"error": f"Unknown tool '{name}'"}
 
@@ -2197,6 +2370,9 @@ def _load_sql_context(partner: Optional[str] = None) -> str:
     scopes the lookup so a K&S session never sees Ahrenfeld's Firebird schema
     (or vice versa). When omitted, falls back to the most recent introspect
     across all partners."""
+    if _is_Falkner(partner):
+        return _Falkner_SQL_CONTEXT
+
     introspect = latest_artifact("introspect.json", partner=partner)
     if not introspect:
         return _load_description_context(partner=partner)
@@ -2631,6 +2807,7 @@ async def chat_v2(req: ChatV2Request):
             _PM_ALGORITHM_KNOWLEDGE
             if _is_ks_partner(active_partner)
             or _is_Ahrenfeld(active_partner)
+            or _is_Falkner(active_partner)
             or (req.perspective_id and _pm_handcrafted.is_handcrafted(req.perspective_id))
             else ""
         )
@@ -2640,6 +2817,10 @@ async def chat_v2(req: ChatV2Request):
         # perspective the user has selected.
         if _is_Ahrenfeld(active_partner):
             partner_context = _Ahrenfeld_full_context()
+            pm_sql_ground = ""
+            ks_context = ""
+        elif _is_Falkner(active_partner):
+            partner_context = _Falkner_full_context()
             pm_sql_ground = ""
             ks_context = ""
         elif _is_ks_partner(active_partner):
@@ -2855,7 +3036,12 @@ async def chat_v2(req: ChatV2Request):
                         logger.info("Ahrenfeld canonical query injected (NO_SQL fallback): {}", sql[:100])
 
             sql_error: Optional[str] = None
-            _sql_exec = execute_sql_safe_firebird if _is_Ahrenfeld(active_partner) else execute_sql_safe
+            if _is_Ahrenfeld(active_partner):
+                _sql_exec = execute_sql_safe_firebird
+            elif _is_Falkner(active_partner):
+                _sql_exec = execute_sql_safe_mysql
+            else:
+                _sql_exec = execute_sql_safe
 
             if sql:
                 yield f"data: {json.dumps({'type': 'sql', 'sql': sql})}\n\n"
