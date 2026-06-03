@@ -1183,6 +1183,7 @@ async def list_pm_perspectives():
         "label": "Bohnert (legacy MySQL)",
         "software_partner": "bohnert",
         "case_id_column": "project_id",
+        "case_id_label": "Projektnummer",
         "anchor_table": None,
         "activity_table_count": 5,
         "coverage": 5,
