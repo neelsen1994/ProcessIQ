@@ -343,6 +343,43 @@ _ACTIVITY_GLOSSARIES: Dict[str, str] = {
         "(z.B. Angebot → bestätigter Auftrag = Verkaufsabschluss)\n"
         "- **Auftrag archiviert** — systemseitig aus dem aktiven Bestand entfernt"
     ),
+    "pm_gb_delivery_billing": (
+        "**Was dieser Graph zeigt:** Den Weg eines Auftrags von der Auftragsbestätigung "
+        "über Lieferung und Rechnungsstellung bis zur Kundenzahlung.\n"
+        "\n"
+        "**Wichtiger Datenbefund:** Das Kunden-Rechnungs- und Zahlungsmodul "
+        "(CUSTOMERINVOICE / CUSTOMERPAYMENTS) ist in dieser Datenbank nahezu leer — "
+        "nur 10 von 18.621 Aufträgen haben eine verknüpfte Kundenrechnung. "
+        "Der Graph zeigt daher hauptsächlich Meilenstein-Daten aus dem ORDERS-Datensatz. "
+        "Die 'echte' Rechnungskette wird vermutlich außerhalb dieses Systems verwaltet.\n"
+        "\n"
+        "**Aktivitäten im Graphen:**\n"
+        "- **Auftrag erstellt** — Auftrag im System angelegt (100% aller Fälle)\n"
+        "- **Auftrag bestätigt** — Auftragsbestätigung an den Kunden (70% der Aufträge; "
+        "Ø 14 Tage nach Erstellung)\n"
+        "- **Lieferschein erstellt** — Lieferschein zur Baustelle ausgestellt "
+        "(24% der Aufträge; aus DELIVERYNOTES)\n"
+        "- **Wareneingang bestätigt** — Eingangsbestätigung beim Kunden "
+        "(praktisch nie befüllt — DNO_RECEIPTDATE ist in < 0,01% der Fälle gesetzt; "
+        "diese Aktivität erscheint im Graph kaum)\n"
+        "- **Rechnungsdatum gesetzt** — Rechnungsdatum am Auftrag eingetragen "
+        "(64% der Aufträge; Ø 64 Tage nach Erstellung; "
+        "Fallback-Aktivität da CUSTOMERINVOICE leer ist)\n"
+        "- **Rechnung — [Typ]** — Kundenrechnung aus dem Rechnungsmodul; "
+        "Typen: 'Vorauszahlungsvereinbarung' oder 'Storno/Gutschrift absolut' "
+        "(zusammen nur 10 Aufträge — statistisch nicht auswertbar)\n"
+        "- **Kundenzahlung eingegangen** — Zahlung im ERP verbucht (10 Aufträge — "
+        "erscheint im Graph nicht aussagekräftig)\n"
+        "- **Auftrag archiviert** — systemseitig abgeschlossen (72% der Aufträge; "
+        "Ø 89 Tage nach Erstellung)\n"
+        "\n"
+        "**Kernbotschaft für Interpretationen:** Die aussagekräftigsten Wartezeiten "
+        "in diesem Graphen sind Erstellung → Bestätigung (Ø 14 Tage), "
+        "Bestätigung → Rechnungsdatum (ca. 50 Tage) und "
+        "Rechnungsdatum → Archivierung (ca. 25 Tage). "
+        "Fehlende Zahlungsdaten bedeuten nicht, dass nicht bezahlt wurde — "
+        "nur dass das ERP-Zahlungsmodul nicht genutzt wird."
+    ),
 }
 
 # Compact per-activity meanings for inline bottleneck enrichment.
@@ -432,6 +469,29 @@ _ACTIVITY_MEANINGS: Dict[str, Dict[str, str]] = {
         "Status: Abgelegter Auftrag":                  "manuell abgelegt, abgeschlossen",
         "Auftrag archiviert":                          "systemseitig archiviert",
     },
+    "pm_gb_field_craftsman": {
+        "Auftrag geöffnet":                          "synthetischer Startpunkt (kein echter Datenpunkt)",
+        "Auftrag abgeschlossen":                     "synthetischer Endpunkt (kein echter Datenpunkt)",
+        "Fotomaterial — Aufgerufen":                 "Fotodokumentation geöffnet (38% aller Zugriffe)",
+        "C Leistungsnachweis Ablage — Aufgerufen":   "Leistungsnachweis-Archiv geöffnet (36%)",
+        "Dokument — Aufgerufen":                     "Dokument ohne zugewiesene Gruppe geöffnet (13%)",
+        "C Abnahmeschein — Aufgerufen":              "Abnahme-/Unterschriftsdokument geöffnet (4%)",
+        "Wartungslisten — Aufgerufen":               "Wartungscheckliste geöffnet (3%)",
+        "Grundrisse / Lagepläne — Aufgerufen":       "Baupläne auf Baustelle geöffnet (2%)",
+        "C Grüne Karte — Aufgerufen":                "regulatorisches Compliance-Dokument geöffnet (1%)",
+    },
+    "pm_gb_delivery_billing": {
+        "Auftrag erstellt":              "Auftrag im System angelegt",
+        "Auftrag bestätigt":             "Auftragsbestätigung an Kunden (Ø 14 Tage nach Erstellung)",
+        "Lieferschein erstellt":         "Lieferschein ausgestellt — nur 24% der Aufträge",
+        "Wareneingang bestätigt":        "Eingangsbestätigung Kunde — im System praktisch nie gesetzt",
+        "Rechnungsdatum gesetzt":        "Rechnungsdatum am Auftrag eingetragen (Ø 64 Tage nach Erstellung)",
+        "Rechnung — Vorauszahlungsvereinbarung": "Vorauszahlungsrechnung — Randfall (6 Aufträge gesamt)",
+        "Rechnung — Storno/Gutschrift absolut":  "Stornorechnung — Randfall (4 Aufträge gesamt)",
+        "Rechnung — Standardrechnung":   "Standardrechnung aus dem ERP-Rechnungsmodul",
+        "Kundenzahlung eingegangen":     "Zahlung im ERP verbucht — Modul kaum genutzt (10 Fälle)",
+        "Auftrag archiviert":            "systemseitig abgeschlossen (Ø 89 Tage nach Erstellung)",
+    },
 }
 
 # Expected happy-path sequence per perspective.
@@ -470,6 +530,16 @@ _HAPPY_PATHS: Dict[str, List[str]] = {
         "Status: Fertigungsstellungsanzeige",
         "Status: abgerechnet",
         "Status: Abgelegter Auftrag",
+        "Auftrag archiviert",
+    ],
+    # Lieferschein is the ideal step but only 24% of orders have it.
+    # The classifier will mark orders without it as "Abkürzung" — intentional,
+    # since skipping the delivery note is a data-quality gap worth flagging.
+    "pm_gb_delivery_billing": [
+        "Auftrag erstellt",
+        "Auftrag bestätigt",
+        "Lieferschein erstellt",
+        "Rechnungsdatum gesetzt",
         "Auftrag archiviert",
     ],
 }
