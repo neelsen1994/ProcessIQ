@@ -43,7 +43,7 @@ def _handcrafted_case_id_labels() -> Dict[str, str]:
     global _CASE_ID_LABEL_CACHE
     if _CASE_ID_LABEL_CACHE is None:
         labels: Dict[str, str] = {}
-        for mod_name in ("pm_handcrafted", "pm_handcrafted_Ahrenfeld"):
+        for mod_name in ("pm_handcrafted", "pm_handcrafted_Ahrenfeld", "pm_handcrafted_Falkner"):
             try:
                 mod = __import__(f"app.pm.{mod_name}", fromlist=["_CASE_ID_LABELS"])
                 labels.update(getattr(mod, "_CASE_ID_LABELS", {}) or {})
@@ -62,7 +62,7 @@ def _handcrafted_labels() -> Dict[str, str]:
     global _HANDCRAFTED_LABEL_CACHE
     if _HANDCRAFTED_LABEL_CACHE is None:
         labels: Dict[str, str] = {}
-        for mod_name in ("pm_handcrafted", "pm_handcrafted_Ahrenfeld"):
+        for mod_name in ("pm_handcrafted", "pm_handcrafted_Ahrenfeld", "pm_handcrafted_Falkner"):
             try:
                 mod = __import__(f"app.pm.{mod_name}", fromlist=["_REGISTRY"])
                 for pid, cfg in (getattr(mod, "_REGISTRY", {}) or {}).items():
@@ -156,6 +156,18 @@ def list_perspectives_summary() -> List[Dict[str, Any]]:
             out.append(_summarize(p, "Ahrenfeld"))
     except Exception as exc:  # noqa: BLE001
         logger.debug("Skipping Ahrenfeld handcrafted merge: %s", exc)
+
+    # Merge in the Falkner handcrafted perspectives (MySQL / procmine).
+    try:
+        from app.pm import pm_handcrafted_Falkner as _bn
+        for p in _bn.as_perspective_json(partner="Falkner"):
+            pid = p.get("perspective_id")
+            if pid in seen_ids:
+                continue
+            seen_ids.add(pid)
+            out.append(_summarize(p, "Falkner"))
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Skipping Falkner handcrafted merge: %s", exc)
 
     return out
 

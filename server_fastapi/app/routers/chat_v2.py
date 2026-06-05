@@ -786,6 +786,91 @@ Base filter: t_lagervorgang.datum > '2020-01-01'
   GROUP  BY activity, next_activity
   ORDER  BY avg_wait_days DESC;
 """.strip(),
+
+    "pm_Falkner_finance": """
+## SQL Grounding — Invoice & Payment Lifecycle (pm_Falkner_finance) — MySQL
+
+Event log — activities per case (case_id = invoice_id):
+  'Abschlagsrechnung gestellt' → modul_invoice_important.invoice_date  (typ contains Abschlags/A-Konto)
+  'Rechnung erstellt'          → modul_invoice_important.invoice_date  (typ = 'Rechnung')
+  'Schlussrechnung gestellt'   → modul_invoice_important.invoice_date  (typ = 'Schlussrechnung')
+  'Gutschrift erstellt'        → modul_invoice_important.invoice_date  (typ = 'Gutschrift')
+  'Zahlung eingegangen'        → modul_invoice_paid_important.paid_date
+  'Rechnung offen'             → invoice_date + 1 day (sentinel for unpaid invoices)
+
+Key columns:
+  modul_invoice_important:  invoice_id (PK), invoice_date, typ, amount (cents), paid_amount (cents)
+  modul_invoice_paid_important: invoice_id (FK), paid_date, paid_amount (cents)
+
+IMPORTANT — amounts stored in CENTS: divide by 100.0 for EUR.
+Average payment time: 16.5 days. Outliers up to 358 days.
+Total invoiced: ~55,777 EUR | paid: ~38,116 EUR | outstanding: ~17,661 EUR
+
+-- Open invoices (no payment record at all)
+SELECT i.invoice_id, i.invoice_date, i.typ,
+       ROUND(i.amount/100.0, 2) AS amount_eur
+FROM modul_invoice_important i
+LEFT JOIN modul_invoice_paid_important p ON p.invoice_id = i.invoice_id
+WHERE p.invoice_id IS NULL AND i.amount > 0
+ORDER BY STR_TO_DATE(i.invoice_date,'%Y-%m-%d') DESC
+LIMIT 20;
+
+-- Average days from invoice to payment by invoice type
+SELECT i.typ,
+       COUNT(*) AS n,
+       ROUND(AVG(DATEDIFF(p.paid_date, i.invoice_date)), 1) AS avg_days_to_pay,
+       MAX(DATEDIFF(p.paid_date, i.invoice_date)) AS max_days
+FROM modul_invoice_important i
+JOIN modul_invoice_paid_important p ON p.invoice_id = i.invoice_id
+WHERE i.invoice_date NOT LIKE '%1111%' AND p.paid_date NOT LIKE '%1111%'
+GROUP BY i.typ ORDER BY avg_days_to_pay DESC;
+""".strip(),
+
+    "pm_Falkner_project_lifecycle": """
+## SQL Grounding — Project Lifecycle (pm_Falkner_project_lifecycle) — MySQL
+
+Event log — activities per case (case_id = project_id):
+  'Angebot erstellt'              → modul_offer_important.offer_date (first offer per project)
+  'Projekt angelegt'              → modul_project_important.project_date
+  'Arbeit begonnen'               → MIN(modul_kostenkontrolle_buchungen_important.datum)
+  'Arbeit abgeschlossen'          → MAX(datum) per project (only if multi-day)
+  'Abschlagsrechnung gestellt'    → first invoice where typ contains Abschlags/A-Konto
+  'Rechnung gestellt'             → first Rechnung/Schlussrechnung per project
+  'Zahlung eingegangen'           → first payment per project
+  'Angebot nicht abgerechnet'     → sentinel: offer exists but no invoice ever raised
+
+Key numbers: 761 projects, 297 with full cycle (offer→booking→invoice→payment),
+  243 projects with offer but NO invoice — these show as dead-end paths.
+  Avg days offer→first invoice: 134 days. Avg days booking→invoice: 155 days.
+
+IMPORTANT — amounts stored in CENTS: divide by 100.0 for EUR.
+
+-- Projects with offer but no invoice (stalled pipeline)
+SELECT p.project_id, p.project_name1, MIN(o.offer_date) AS offer_date
+FROM modul_project_important p
+JOIN modul_offer_important o ON o.project_id = p.project_id
+LEFT JOIN modul_invoice_important i ON i.project_id = p.project_id
+WHERE i.invoice_id IS NULL
+GROUP BY p.project_id, p.project_name1
+ORDER BY offer_date DESC LIMIT 20;
+
+-- Average project duration (first booking to last payment)
+SELECT
+  ROUND(AVG(DATEDIFF(p.paid_date, b.first_booking)), 1) AS avg_project_days,
+  COUNT(*) AS n
+FROM (
+  SELECT projectid, MIN(datum) AS first_booking
+  FROM modul_kostenkontrolle_buchungen_important GROUP BY projectid
+) b
+JOIN (
+  SELECT i.project_id, MAX(p.paid_date) AS paid_date
+  FROM modul_invoice_important i
+  JOIN modul_invoice_paid_important p ON p.invoice_id = i.invoice_id
+  GROUP BY i.project_id
+) p ON p.project_id = b.projectid
+WHERE b.first_booking NOT LIKE '%1111%' AND p.paid_date NOT LIKE '%1111%'
+  AND DATEDIFF(p.paid_date, b.first_booking) BETWEEN 0 AND 1500;
+""".strip(),
 }
 
 

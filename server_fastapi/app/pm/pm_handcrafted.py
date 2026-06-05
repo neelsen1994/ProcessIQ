@@ -34,30 +34,42 @@ def _Ahrenfeld_module():
     return _gb
 
 
+def _Falkner_module():
+    """Lazy import for the Falkner (MySQL) handcrafted perspectives."""
+    from app.pm import pm_handcrafted_Falkner as _bn
+    return _bn
+
+
 def _owning_module(perspective_id: str):
     """Return the handcrafted module that owns ``perspective_id``.
 
-    Ahrenfeld perspectives are dispatched to ``pm_handcrafted_Ahrenfeld``
-    (which opens a Firebird connection explicitly); everything else stays
-    in this module's Postgres registry. Returns ``None`` for unknown IDs.
+    Dispatches to pm_handcrafted_Ahrenfeld (Firebird) or pm_handcrafted_Falkner
+    (MySQL) when appropriate; everything else stays in this module's Postgres
+    registry. Returns ``None`` for unknown IDs.
     """
     if perspective_id in _REGISTRY:
         return None  # local (Postgres / K&S) registry
     try:
         gb = _Ahrenfeld_module()
+        if perspective_id in gb._REGISTRY:
+            return gb
     except Exception:  # noqa: BLE001 — optional Firebird helpers
-        return False
-    if perspective_id in gb._REGISTRY:
-        return gb
-    return False  # neither registry owns this id
+        pass
+    try:
+        bn = _Falkner_module()
+        if perspective_id in bn._REGISTRY:
+            return bn
+    except Exception:  # noqa: BLE001 — optional MySQL helpers
+        pass
+    return False  # no registry owns this id
 
 
 def active_registry() -> Dict[str, Dict[str, Any]]:
-    """Union of both handcrafted registries (Postgres + Firebird).
+    """Union of all handcrafted registries (Postgres + Firebird + MySQL).
 
     Used by main.py prewarm and the perspectives listing endpoint. Each entry
     stays bound to its own builder, which opens the right engine internally,
-    so a single backend instance can serve both partners.
+    so a single backend instance can serve all partners.
     """
     merged: Dict[str, Dict[str, Any]] = dict(_REGISTRY)
     try:
@@ -67,6 +79,13 @@ def active_registry() -> Dict[str, Dict[str, Any]]:
                 merged[pid] = cfg
     except Exception as exc:  # noqa: BLE001
         logger.debug("Skipping Ahrenfeld registry merge: %s", exc)
+    try:
+        bn = _Falkner_module()
+        for pid, cfg in bn._REGISTRY.items():
+            if pid not in merged:
+                merged[pid] = cfg
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Skipping Falkner registry merge: %s", exc)
     return merged
 
 # ── Shared helpers ────────────────────────────────────────────────────────────
