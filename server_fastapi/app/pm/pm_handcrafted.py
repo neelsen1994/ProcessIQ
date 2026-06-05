@@ -34,30 +34,42 @@ def _gottsberg_module():
     return _gb
 
 
+def _bohnert_module():
+    """Lazy import for the Bohnert (MySQL) handcrafted perspectives."""
+    from app.pm import pm_handcrafted_bohnert as _bn
+    return _bn
+
+
 def _owning_module(perspective_id: str):
     """Return the handcrafted module that owns ``perspective_id``.
 
-    Gottsberg perspectives are dispatched to ``pm_handcrafted_gottsberg``
-    (which opens a Firebird connection explicitly); everything else stays
-    in this module's Postgres registry. Returns ``None`` for unknown IDs.
+    Dispatches to pm_handcrafted_gottsberg (Firebird) or pm_handcrafted_bohnert
+    (MySQL) when appropriate; everything else stays in this module's Postgres
+    registry. Returns ``None`` for unknown IDs.
     """
     if perspective_id in _REGISTRY:
         return None  # local (Postgres / K&S) registry
     try:
         gb = _gottsberg_module()
+        if perspective_id in gb._REGISTRY:
+            return gb
     except Exception:  # noqa: BLE001 — optional Firebird helpers
-        return False
-    if perspective_id in gb._REGISTRY:
-        return gb
-    return False  # neither registry owns this id
+        pass
+    try:
+        bn = _bohnert_module()
+        if perspective_id in bn._REGISTRY:
+            return bn
+    except Exception:  # noqa: BLE001 — optional MySQL helpers
+        pass
+    return False  # no registry owns this id
 
 
 def active_registry() -> Dict[str, Dict[str, Any]]:
-    """Union of both handcrafted registries (Postgres + Firebird).
+    """Union of all handcrafted registries (Postgres + Firebird + MySQL).
 
     Used by main.py prewarm and the perspectives listing endpoint. Each entry
     stays bound to its own builder, which opens the right engine internally,
-    so a single backend instance can serve both partners.
+    so a single backend instance can serve all partners.
     """
     merged: Dict[str, Dict[str, Any]] = dict(_REGISTRY)
     try:
@@ -67,6 +79,13 @@ def active_registry() -> Dict[str, Dict[str, Any]]:
                 merged[pid] = cfg
     except Exception as exc:  # noqa: BLE001
         logger.debug("Skipping Gottsberg registry merge: %s", exc)
+    try:
+        bn = _bohnert_module()
+        for pid, cfg in bn._REGISTRY.items():
+            if pid not in merged:
+                merged[pid] = cfg
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Skipping Bohnert registry merge: %s", exc)
     return merged
 
 # ── Shared helpers ────────────────────────────────────────────────────────────
