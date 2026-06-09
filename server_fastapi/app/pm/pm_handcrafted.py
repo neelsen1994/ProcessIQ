@@ -130,6 +130,7 @@ def _build_ar_invoice(conn) -> pd.DataFrame:
         SELECT rnummer, datum, buchungsda, faellig, lastpaydate, fibuuebertragen
         FROM t_rechnung
         WHERE datum IS NOT NULL AND datum > '2017-01-01'
+          AND rnummer LIKE 'HW-%'
     """)
     events: List[Dict] = []
     for r in rows:
