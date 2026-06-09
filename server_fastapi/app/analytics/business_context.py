@@ -80,6 +80,28 @@ _BUSINESS_CONTEXTS: Dict[str, str] = {
         "Zweitlieferant für Artikel Z sinnvoll ist'."
     ),
 
+    # ── Bohnert (MySQL / procmine) ───────────────────────────────────────────
+    "pm_bohnert_finance": (
+        "Diese Auswertung betrifft Ihren Rechnungs- und Zahlungskreislauf — "
+        "von der Rechnungserstellung bis zum Zahlungseingang. "
+        "90% der Rechnungen werden bezahlt; die 10% offenen Rechnungen und "
+        "die 12%, die länger als 30 Tage auf Zahlung warten, sind die "
+        "kritischen Fälle. "
+        "Gute Empfehlungen z.B.: 'Buchhaltung prüft alle Rechnungen, die "
+        "seit über 30 Tagen offen sind'; 'Klären Sie, welche Kunden wiederholt "
+        "spät zahlen und ob ein Mahnprozess eingeführt werden sollte'."
+    ),
+    "pm_bohnert_project_lifecycle": (
+        "Diese Auswertung betrifft den vollständigen Projektlebenszyklus — "
+        "von Angebot und Projektanlage über die Bauphase bis zur Rechnung "
+        "und Zahlung. 41% der Projekte mit Angebot werden nie abgerechnet; "
+        "der Weg von Projektanlage zur ersten Rechnung dauert im Schnitt "
+        "7 Monate. "
+        "Gute Empfehlungen z.B.: 'Vertrieb klärt, welche der 218 Projekte "
+        "mit Angebot aber ohne Rechnung noch aktiv sind'; 'Prüfen Sie, ob "
+        "Abschlagsrechnungen früher im Projektverlauf gestellt werden können'."
+    ),
+
     # ── Gottsberg (Firebird) ─────────────────────────────────────────────────
     "pm_gb_order_status": (
         "Diese Auswertung zeigt, wie Aufträge die Statusfolge durchlaufen — "
@@ -380,6 +402,199 @@ _ACTIVITY_GLOSSARIES: Dict[str, str] = {
         "Fehlende Zahlungsdaten bedeuten nicht, dass nicht bezahlt wurde — "
         "nur dass das ERP-Zahlungsmodul nicht genutzt wird."
     ),
+
+    # ── Bohnert (MySQL / procmine) ───────────────────────────────────────────
+    "pm_bohnert_finance": (
+        "**Was dieser Graph zeigt:** Den Lebenszyklus einer einzelnen Rechnung — "
+        "von der Erstellung bis zur Zahlung. Jeder Fall (Case) = eine Rechnungsnummer.\n"
+        "\n"
+        "**Rechnungstypen im Graphen:**\n"
+        "- **Rechnung erstellt** — Standardrechnung (75% aller Rechnungen)\n"
+        "- **Abschlagsrechnung gestellt** — Abschlags- oder A-Kontorechnung während "
+        "des Projekts (20%)\n"
+        "- **Schlussrechnung gestellt** — Abschlussrechnung nach Projektende (3,6%)\n"
+        "- **Gutschrift erstellt** — Korrektur oder Rückerstattung (1,6%)\n"
+        "- **Teilrechnung / Intervallvorlage erstellt** — Sonderformen (< 1%)\n"
+        "\n"
+        "**Aktivitäten im Graphen:**\n"
+        "- **[Rechnungstyp] erstellt/gestellt** — Rechnung im System angelegt "
+        "(invoice_date); 100% der Fälle\n"
+        "- **Zahlung eingegangen** — Zahlung erhalten (paid_date); "
+        "90% der Rechnungen werden bezahlt; Ø 16 Tage nach Rechnungsdatum; "
+        "12% brauchen länger als 30 Tage; 2,4% länger als 90 Tage; "
+        "Ausreißer bis 358 Tage\n"
+        "- **Rechnung offen** — synthetisch (1 Tag nach Rechnungsdatum): "
+        "kein Zahlungseingang gefunden; 49 Rechnungen (9,8%) — "
+        "diese sind dead-end-Pfade im Graphen"
+    ),
+    "pm_bohnert_project_lifecycle": (
+        "**Was dieser Graph zeigt:** Den vollständigen Projektlebenszyklus von "
+        "der Projektanlage über Angebot, Bauphase und Rechnungsstellung bis zur "
+        "Zahlung. Jeder Fall (Case) = eine Projektnummer.\n"
+        "\n"
+        "**Projektphasen-Abdeckung:**\n"
+        "- Projekt angelegt: 761 (100%)\n"
+        "- Hat Angebot: 527 (69%)\n"
+        "- Hat Arbeitsbuchungen: 408 (54%)\n"
+        "- Hat Rechnung: 316 (42%)\n"
+        "- Hat Zahlung: 295 (39%)\n"
+        "- Angebot ohne Rechnung (gestoppt): 218 (41% aller Projekte mit Angebot)\n"
+        "\n"
+        "**Aktivitäten im Graphen:**\n"
+        "- **Projekt angelegt** — Projekt im System erstellt (project_date); 100%\n"
+        "- **Angebot erstellt** — frühestes Angebotsdatum (modul_offer_important); 69%\n"
+        "- **Arbeit begonnen** — erste Arbeitsbuchung (modul_kostenkontrolle); 54%; "
+        "Ø 383 Tage von Projektanlage bis letzte Buchung\n"
+        "- **Arbeit abgeschlossen** — letzte Arbeitsbuchung; nur wenn letzter Tag ≠ "
+        "erster Tag — Eintagsprojekte zeigen nur 'Arbeit begonnen'\n"
+        "- **Abschlagsrechnung gestellt** — erste Teilrechnung (A-Konto/Abschlags); "
+        "Minderheit der Projekte\n"
+        "- **Rechnung gestellt** — erste Schluss- oder Standardrechnung; 42%; "
+        "Ø 223 Tage (7 Monate) nach Projektanlage\n"
+        "- **Zahlung eingegangen** — erste Zahlung über alle Rechnungen; 39%; "
+        "Ø 16 Tage nach erster Rechnung\n"
+        "- **Angebot nicht abgerechnet** — synthetisch (Angebotsdatum + 2 Tage): "
+        "218 Projekte mit Angebot aber ohne Rechnung — "
+        "dead-end-Pfad, kein echter Zeitstempel\n"
+        "\n"
+        "**Kernbotschaft:** 41% der Angebotsprojekte werden nie abgerechnet — "
+        "das ist das größte Verlustrisiko in diesem Graphen. "
+        "Kunden zahlen schnell (Ø 16 Tage) sobald eine Rechnung existiert; "
+        "die Lücke liegt im langen Weg von Projekt zu Rechnung (Ø 7 Monate)."
+    ),
+
+    # ── K&S (Postgres) ───────────────────────────────────────────────────────
+    "pm_quote_to_order": (
+        "**Was dieser Graph zeigt:** Wie Angebote entstehen, versendet werden "
+        "und ob sie zu einem Auftrag (= Rechnung) konvertiert werden. "
+        "Jeder Fall (Case) = eine Angebotsdokumentnummer.\n"
+        "\n"
+        "**Strukturelle Datenbefunde:**\n"
+        "- Nur 16% der Angebote haben ein Druckdatum (druckdatum) — "
+        "'Angebot versandt' erscheint nur bei jedem 6. Angebot; "
+        "84% werden wahrscheinlich per E-Mail oder mündlich übermittelt\n"
+        "- 'Angebot nicht konvertiert' ist ein synthetisches Ereignis "
+        "(1 Tag nach Erstellung gesetzt) — kein echter Ablehnungszeitpunkt; "
+        "nicht konvertierte Angebote liegen Ø 3,5 Jahre unverändert im System\n"
+        "\n"
+        "**Aktivitäten im Graphen:**\n"
+        "- **Angebot erstellt** — Angebotsdokument angelegt (datum); 100% der Fälle\n"
+        "- **Angebot versandt** — Druckdatum gesetzt (druckdatum); "
+        "nur 16% der Angebote; bei 86% davon am selben Tag wie Erstellung\n"
+        "- **Ausführung geplant** — geplantes Ausführungsdatum gesetzt (ausfuehrung); "
+        "77% der Angebote; Ø 2 Tage nach Erstellung\n"
+        "- **Auftrag gewonnen — Rechnung gestellt** — früheste passende Rechnung "
+        "für diese Kunden-Objekt-Kombination gefunden; "
+        "61,3% aller Angebote werden gewonnen; Ø 54 Tage bis zur ersten Rechnung\n"
+        "- **Angebot nicht konvertiert** — synthetisch (kein Rechnungseingang); "
+        "38,7% der Angebote; die Abweisungsquote steigt: 67% Gewinnrate "
+        "in 2020–2021 vs. 53% in 2024–2025 — ein konkretes Geschäftssignal\n"
+        "\n"
+        "**Kernbotschaft:** Die Gewinnrate ist messbar gesunken (67% → 53% in 4 Jahren). "
+        "954 nicht konvertierte Angebote liegen im Schnitt 3,5 Jahre ohne "
+        "Rückmeldung im System — strukturelle Nachfasslücke."
+    ),
+    "pm_project_delivery": (
+        "**Was dieser Graph zeigt:** Den Projektlebenszyklus von der ersten "
+        "Dokumentanlage über die Bauausführung bis zur Rechnungsstellung und "
+        "Zahlung. Jeder Fall (Case) = eine Objektnummer (Baustelle/Projekt).\n"
+        "\n"
+        "**Strukturelle Datenbefunde:**\n"
+        "- Nur 8,7% der Objekte (164 von 1.877) haben Arbeitszeiteinträge "
+        "(t_lohnvorgang) — der Graph ist für 91% der Objekte rein dokumentenbasiert\n"
+        "- 98% der Dokumente werden am selben Tag erstellt und gedruckt — "
+        "'Dokument erstellt' und 'Dokument gedruckt' teilen denselben Zeitstempel "
+        "und erscheinen im Graph als ein Punkt\n"
+        "- Baubeginn und Bauende sind Datumswerte (kein Zeitstempel) und liegen "
+        "meist am gleichen Kalendertag — kein Subtaggranularität\n"
+        "- Nur 7 Mitarbeiter erfassen Arbeitszeit in diesem Modul\n"
+        "\n"
+        "**Aktivitäten im Graphen:**\n"
+        "- **Dokument erstellt** — Projektdokument angelegt (datum); "
+        "100% der Objekte\n"
+        "- **Dokument gedruckt** — Dokument ausgedruckt (druckdatum); "
+        "bei 98% identisch mit Erstellungsdatum\n"
+        "- **Ausführungsdatum gesetzt** — geplantes Ausführungsdatum eingetragen "
+        "(ausfuehrung); 81% der Dokumente; Ø 11 Tage nach Erstellung\n"
+        "- **Baubeginn** — erster Arbeitstag auf der Baustelle (baustart); "
+        "nur 8,7% der Objekte; Ø 174 Tage nach erstem Dokument\n"
+        "- **Bauende** — letzter Arbeitstag auf der Baustelle (bauende); "
+        "gleicher Datumswert wie Baubeginn in den meisten Zeilen — "
+        "ein Tag = ein Eintrag, kein Subtaggranularität\n"
+        "- **Rechnung gestellt** — Ausgangsrechnung erzeugt (datum aus t_rechnung); "
+        "54% der Objekte; Ø 86 Tage nach erstem Dokument\n"
+        "- **Rechnung bezahlt** — Zahlung eingegangen (lastpaydate); "
+        "99,7% der Rechnungen bezahlt; Ø 7 Tage nach Rechnungsstellung\n"
+        "\n"
+        "**Kernbotschaft:** Die aussagekräftigsten Wartezeiten sind "
+        "Dokumentanlage → Rechnungsstellung (Ø 86 Tage) und "
+        "Dokumentanlage → Baubeginn (Ø 174 Tage für die 8,7% mit Arbeitszeiterfassung). "
+        "46% der Objekte haben keine Rechnung — entweder noch in Arbeit oder "
+        "nicht abrechenbar."
+    ),
+    "pm_supplier_payment": (
+        "**Was dieser Graph zeigt:** Den Lebenszyklus einer Eingangsrechnung — "
+        "von der Rechnungsankunft über das Zahlungsziel bis zur Zahlung. "
+        "Jeder Fall (Case) = eine Eingangsrechnungsnummer (ilfdnr).\n"
+        "\n"
+        "**Struktureller Datenbefund:** 86% aller Eingangsrechnungen haben "
+        "'Zahlung fällig' am selben Tag wie 'Lieferantenrechnung eingegangen' — "
+        "K&S zahlt de facto auf Sicht (keine Zahlungsziele mit Lieferanten). "
+        "Beide Aktivitäten teilen daher meist denselben Zeitstempel und erscheinen "
+        "im Graph als ein einziger Punkt.\n"
+        "\n"
+        "**Aktivitäten im Graphen:**\n"
+        "- **Lieferantenrechnung eingegangen** — Rechnung im System erfasst "
+        "(eingangsdatum); 100% der Fälle\n"
+        "- **Zahlung fällig** — Zahlungsziel (faellig); bei 86% der Rechnungen "
+        "identisch mit dem Eingangsdatum — kein Zahlungsaufschub\n"
+        "- **Rechnung bezahlt** — Zahlung ausgeführt (zahldatum); 85% am selben "
+        "Tag wie Rechnungseingang; 0% der bezahlten Rechnungen wurden nach dem "
+        "Zahlungsziel beglichen — K&S zahlt immer pünktlich oder früher\n"
+        "- **Rechnung noch offen** — synthetisch erzeugt (zahldatum fehlt): "
+        "erscheint 1 Tag nach Zahlungsziel; betrifft 170 Rechnungen (4%) — "
+        "aktuell noch nicht bezahlt oder im Klärungsprozess\n"
+        "\n"
+        "**Skonto:** Kaum relevant — nur 5,5% der Rechnungen haben Skonto-Fristen; "
+        "im Gegensatz zu Gottsberg spielen Skonto-Chancen hier keine Rolle.\n"
+        "\n"
+        "**Kernbotschaft:** Der Graph zeigt fast keine Wartezeiten zwischen den "
+        "Schritten — das ist kein Datenproblem, sondern korrekt. Die einzig "
+        "relevante Frage ist: Welche der 170 offenen Rechnungen sind überfällig "
+        "und warum?"
+    ),
+    "pm_ar_invoice": (
+        "**Was dieser Graph zeigt:** Den Lebenszyklus einer Ausgangsrechnung — "
+        "von der Erstellung über Verbuchung und Übergabe an die Finanzbuchhaltung "
+        "bis zur Zahlung. Jeder Fall (Case) = eine Rechnungsnummer.\n"
+        "\n"
+        "**Rechnungstypen im Graphen (Feld 'typ'):**\n"
+        "- **R – Reguläre Rechnung** — Standardrechnung (62% aller Rechnungen)\n"
+        "- **X – Gutschrift** — Korrektur oder Storno einer bereits gestellten Rechnung "
+        "(20% — jede 5. Rechnung wird korrigiert)\n"
+        "- **S – Schlussrechnung** — Abschlussrechnung nach Projektabschluss (17%)\n"
+        "- **A – Abschlagsrechnung** — Anzahlung während des Projekts (1%)\n"
+        "\n"
+        "**Aktivitäten im Graphen:**\n"
+        "- **Rechnung erstellt** — Rechnungsdokument im System angelegt (datum); "
+        "100% der Rechnungen\n"
+        "- **Rechnung gebucht** — Rechnung ins Hauptbuch gebucht (buchungsda); "
+        "Ø 12 Tage nach Erstellung\n"
+        "- **An FIBU übergeben** — Export in die externe Finanzbuchhaltung; "
+        "teilt denselben Zeitstempel wie 'Rechnung gebucht', da kein eigenes Datum "
+        "erfasst wird; 68% aller Rechnungen werden übertragen\n"
+        "- **Zahlung fällig** — Zahlungsziel (faellig); Ø 11 Tage nach Erstellung\n"
+        "- **Zahlung eingegangen** — letzte Zahlung erhalten (lastpaydate); "
+        "99,8% werden tatsächlich bezahlt; Ø-Zahlung kommt 7 Tage nach Erstellung "
+        "— also VOR dem Zahlungsziel (80% zahlen pünktlich oder früh); "
+        "20% zahlen im Schnitt 13 Tage zu spät\n"
+        "\n"
+        "**Wichtig bei der Graphinterpretation:** Da Kunden im Schnitt früher zahlen "
+        "als das Zahlungsziel, erscheint 'Zahlung eingegangen' im Graphen oft VOR "
+        "'Zahlung fällig' — das ist kein Fehler, sondern ein Zeichen guter "
+        "Zahlungsmoral. Rechnungen mit 'Zahlung eingegangen' NACH 'Zahlung fällig' "
+        "sind die eigentlich kritischen Fälle (20%)."
+    ),
 }
 
 # Compact per-activity meanings for inline bottleneck enrichment.
@@ -492,6 +707,59 @@ _ACTIVITY_MEANINGS: Dict[str, Dict[str, str]] = {
         "Kundenzahlung eingegangen":     "Zahlung im ERP verbucht — Modul kaum genutzt (10 Fälle)",
         "Auftrag archiviert":            "systemseitig abgeschlossen (Ø 89 Tage nach Erstellung)",
     },
+
+    # ── Bohnert (MySQL / procmine) ───────────────────────────────────────────
+    "pm_bohnert_finance": {
+        "Rechnung erstellt":              "Standardrechnung angelegt (75% der Fälle)",
+        "Abschlagsrechnung gestellt":     "Abschlags-/A-Kontorechnung (20%)",
+        "Schlussrechnung gestellt":       "Abschlussrechnung nach Projektende (3,6%)",
+        "Gutschrift erstellt":            "Korrektur oder Rückerstattung (1,6%)",
+        "Teilrechnung gestellt":          "Teilrechnung (Sonderform, < 1%)",
+        "Intervallvorlage erstellt":      "wiederkehrende Rechnungsvorlage (< 1%)",
+        "Zahlung eingegangen":            "Zahlung erhalten — Ø 16 Tage nach Rechnung; 90% werden bezahlt",
+        "Rechnung offen":                 "synthetisch: keine Zahlung erfasst — 49 Rechnungen (9,8%)",
+    },
+    "pm_bohnert_project_lifecycle": {
+        "Projekt angelegt":               "Projekt im System erstellt (100%)",
+        "Angebot erstellt":               "erstes Angebotsdatum erfasst (69% der Projekte)",
+        "Arbeit begonnen":                "erste Arbeitsbuchung (54%; Ø 383 Tage von Anlage bis letzter Buchung)",
+        "Arbeit abgeschlossen":           "letzte Arbeitsbuchung — nur bei mehrtägigen Projekten",
+        "Abschlagsrechnung gestellt":     "erste Teilrechnung im Projektverlauf",
+        "Rechnung gestellt":              "erste Schluss- oder Standardrechnung (42%; Ø 223 Tage nach Projektanlage)",
+        "Zahlung eingegangen":            "erste Zahlung eingegangen (39%; Ø 16 Tage nach Rechnung)",
+        "Angebot nicht abgerechnet":      "synthetisch: Angebot vorhanden, aber keine Rechnung — 218 gestoppte Projekte (41%)",
+    },
+
+    # ── K&S (Postgres) ───────────────────────────────────────────────────────
+    "pm_quote_to_order": {
+        "Angebot erstellt":                          "Angebotsdokument angelegt (100% der Fälle)",
+        "Angebot versandt":                          "Druckdatum gesetzt — nur 16% der Angebote; meist am Erstellungstag",
+        "Ausführung geplant":                        "geplantes Ausführungsdatum (77% der Angebote; Ø 2 Tage nach Erstellung)",
+        "Auftrag gewonnen — Rechnung gestellt":      "erste Rechnung für dieses Kunden-Objekt-Paar gefunden — Angebot gewonnen (61,3%)",
+        "Angebot nicht konvertiert":                 "synthetisch: keine Rechnung gefunden — Ø 3,5 Jahre alt; kein echtes Ablehndatum",
+    },
+    "pm_project_delivery": {
+        "Dokument erstellt":         "Projektdokument angelegt (100% der Objekte)",
+        "Dokument gedruckt":         "ausgedruckt — bei 98% gleicher Tag wie Erstellung (kein eigener Schritt)",
+        "Ausführungsdatum gesetzt":  "geplantes Ausführungsdatum eingetragen (81% der Docs; Ø 11 Tage nach Erstellung)",
+        "Baubeginn":                 "erster Arbeitstag auf der Baustelle — nur 8,7% der Objekte (Ø 174 Tage nach Dokument)",
+        "Bauende":                   "letzter Arbeitstag — meist gleicher Tag wie Baubeginn (Datumsfeld, kein Zeitstempel)",
+        "Rechnung gestellt":         "Ausgangsrechnung erzeugt (54% der Objekte; Ø 86 Tage nach Dokument)",
+        "Rechnung bezahlt":          "Zahlung eingegangen (99,7% bezahlt; Ø 7 Tage nach Rechnungsstellung)",
+    },
+    "pm_supplier_payment": {
+        "Lieferantenrechnung eingegangen": "Eingangsrechnung erfasst — 86% mit Zahlungsziel am selben Tag",
+        "Zahlung fällig":                  "Zahlungsziel — bei 86% identisch mit Eingangsdatum (Zahlung auf Sicht)",
+        "Rechnung bezahlt":                "Zahlung ausgeführt — 85% am Eingangstag, 0% Zahlungsverzug",
+        "Rechnung noch offen":             "synthetisch: kein zahldatum gesetzt — 170 offene Rechnungen (4%)",
+    },
+    "pm_ar_invoice": {
+        "Rechnung erstellt":          "Rechnungsdokument angelegt (100% der Fälle)",
+        "Rechnung gebucht":           "ins Hauptbuch gebucht (Ø 12 Tage nach Erstellung)",
+        "An FIBU übergeben":          "Export in ext. Finanzbuchhaltung — gleicher Zeitstempel wie 'Rechnung gebucht' (68%)",
+        "Zahlung fällig":             "Zahlungsziel (Ø 11 Tage nach Erstellung)",
+        "Zahlung eingegangen":        "Zahlung erhalten — Ø 7 Tage nach Erstellung, meist vor Fälligkeit (80% pünktlich)",
+    },
 }
 
 # Expected happy-path sequence per perspective.
@@ -541,6 +809,63 @@ _HAPPY_PATHS: Dict[str, List[str]] = {
         "Lieferschein erstellt",
         "Rechnungsdatum gesetzt",
         "Auftrag archiviert",
+    ],
+
+    # ── Bohnert (MySQL / procmine) ───────────────────────────────────────────
+    # Finance: each case is one invoice — no instalment chain at this level.
+    # Terminal = "Zahlung eingegangen"; missing it = "Rechnung offen" = Abbruch.
+    "pm_bohnert_finance": [
+        "Rechnung erstellt",
+        "Zahlung eingegangen",
+    ],
+    # Project lifecycle: Abschlagsrechnung is optional (minority of projects).
+    # Terminal = last 2 steps: "Rechnung gestellt" + "Zahlung eingegangen".
+    # Projects ending in "Angebot nicht abgerechnet" → Abbruch.
+    "pm_bohnert_project_lifecycle": [
+        "Projekt angelegt",
+        "Angebot erstellt",
+        "Arbeit begonnen",
+        "Arbeit abgeschlossen",
+        "Rechnung gestellt",
+        "Zahlung eingegangen",
+    ],
+
+    # ── K&S (Postgres) ───────────────────────────────────────────────────────
+    # "Angebot versandt" only in 16% — its absence is Abkürzung, not Abbruch.
+    # Terminal = last 2 steps: "Ausführung geplant" + "Auftrag gewonnen".
+    # Lost quotes hit "Angebot nicht konvertiert" instead — classified as Abbruch.
+    "pm_quote_to_order": [
+        "Angebot erstellt",
+        "Angebot versandt",
+        "Ausführung geplant",
+        "Auftrag gewonnen — Rechnung gestellt",
+    ],
+    # "Dokument gedruckt" shares timestamp with "Dokument erstellt" (98%) — kept
+    # in path as a nominal step but the classifier will see it as overlapping.
+    # "Baubeginn"/"Bauende" only present for 8.7% of objects; their absence
+    # is flagged as Abkürzung, not Abbruch — many projects skip on-site labor logging.
+    "pm_project_delivery": [
+        "Dokument erstellt",
+        "Ausführungsdatum gesetzt",
+        "Baubeginn",
+        "Bauende",
+        "Rechnung gestellt",
+        "Rechnung bezahlt",
+    ],
+    # "Zahlung fällig" shares timestamp with "Lieferantenrechnung eingegangen"
+    # for 86% of cases — both are still listed as distinct nominal steps.
+    "pm_supplier_payment": [
+        "Lieferantenrechnung eingegangen",
+        "Zahlung fällig",
+        "Rechnung bezahlt",
+    ],
+    # "An FIBU übergeben" shares timestamp with "Rechnung gebucht" — not a
+    # discrete step in the sequence; happy path uses the four real milestones.
+    "pm_ar_invoice": [
+        "Rechnung erstellt",
+        "Rechnung gebucht",
+        "Zahlung fällig",
+        "Zahlung eingegangen",
     ],
 }
 
