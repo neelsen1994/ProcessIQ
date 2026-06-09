@@ -21,6 +21,15 @@ logger = logging.getLogger(__name__)
 
 _PERSPECTIVES_FILE = "perspectives.json"
 
+# Perspectives excluded from the frontend dropdown.
+# The builders and registries are untouched — data is still accessible via API,
+# but these IDs are stripped from the listing endpoint so they don't appear in the UI.
+_HIDDEN_PERSPECTIVES: frozenset = frozenset({
+    "pm_workforce",       # K&S workforce time-tracking
+    "pm_gb_workforce",    # Ahrenfeld workforce time-tracking
+    "pm_procurement",     # K&S procurement / goods receipt
+})
+
 
 # ─── Artifact access ─────────────────────────────────────────────────────────
 
@@ -125,7 +134,7 @@ def list_perspectives_summary() -> List[Dict[str, Any]]:
         partner_name = _artifacts.partner_from_slug(slug)
         for p in data:
             pid = p.get("perspective_id")
-            if pid in seen_ids:
+            if pid in seen_ids or pid in _HIDDEN_PERSPECTIVES:
                 continue
             seen_ids.add(pid)
             out.append(_summarize(p, partner_name))
@@ -138,7 +147,7 @@ def list_perspectives_summary() -> List[Dict[str, Any]]:
         )
         for p in flat_data:
             pid = p.get("perspective_id")
-            if pid in seen_ids:
+            if pid in seen_ids or pid in _HIDDEN_PERSPECTIVES:
                 continue
             seen_ids.add(pid)
             out.append(_summarize(p, flat_partner))
@@ -150,7 +159,7 @@ def list_perspectives_summary() -> List[Dict[str, Any]]:
         from app.pm import pm_handcrafted_Ahrenfeld as _gb
         for p in _gb.as_perspective_json(partner="Ahrenfeld"):
             pid = p.get("perspective_id")
-            if pid in seen_ids:
+            if pid in seen_ids or pid in _HIDDEN_PERSPECTIVES:
                 continue
             seen_ids.add(pid)
             out.append(_summarize(p, "Ahrenfeld"))
@@ -162,7 +171,7 @@ def list_perspectives_summary() -> List[Dict[str, Any]]:
         from app.pm import pm_handcrafted_Falkner as _bn
         for p in _bn.as_perspective_json(partner="Falkner"):
             pid = p.get("perspective_id")
-            if pid in seen_ids:
+            if pid in seen_ids or pid in _HIDDEN_PERSPECTIVES:
                 continue
             seen_ids.add(pid)
             out.append(_summarize(p, "Falkner"))
