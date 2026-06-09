@@ -178,6 +178,19 @@ def list_perspectives_summary() -> List[Dict[str, Any]]:
     except Exception as exc:  # noqa: BLE001
         logger.debug("Skipping Falkner handcrafted merge: %s", exc)
 
+    # Merge in K&S code-defined perspectives not yet written to perspectives.json
+    # (e.g. pm_project_execution added after the initial onboarding run).
+    try:
+        from app.pm import pm_handcrafted as _ks
+        for p in _ks.as_perspective_json():
+            pid = p.get("perspective_id")
+            if pid in seen_ids or pid in _HIDDEN_PERSPECTIVES:
+                continue
+            seen_ids.add(pid)
+            out.append(_summarize(p, "Reiter & Vogt Bau"))
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Skipping K&S handcrafted merge: %s", exc)
+
     return out
 
 

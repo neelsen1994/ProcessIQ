@@ -205,6 +205,57 @@ def _build_project_delivery(conn) -> pd.DataFrame:
     return pd.DataFrame(events)
 
 
+# ── Builder 2b — On-site Execution Phase (starts at Baubeginn) ───────────────
+# Per business manager: "Projekt startet erst auf der Baustelle."
+# Pre-site work (document creation, planning) is excluded.
+# Only objects that have at least one Baubeginn entry are included as cases.
+
+def _build_project_execution(conn) -> pd.DataFrame:
+    events: List[Dict] = []
+
+    labor = _qry(conn, """
+        SELECT objektnr,
+               MIN(baustart) AS baustart,
+               MAX(bauende)  AS bauende
+        FROM t_lohnvorgang
+        WHERE objektnr IS NOT NULL AND objektnr != ''
+          AND baustart IS NOT NULL
+          AND datum > '2020-01-01' AND datum < '2027-01-01'
+        GROUP BY objektnr
+    """)
+
+    on_site_ids: set = set()
+    for r in labor:
+        cid = str(r["objektnr"])
+        on_site_ids.add(cid)
+        for col, lbl in [
+            ("baustart", "Baubeginn"),
+            ("bauende",  "Bauende"),
+        ]:
+            e = _ev(cid, lbl, r.get(col))
+            if e:
+                events.append(e)
+
+    for r in _qry(conn, """
+        SELECT objektnr, datum, lastpaydate
+        FROM t_rechnung
+        WHERE objektnr IS NOT NULL AND objektnr != ''
+          AND datum > '2020-01-01' AND datum < '2027-01-01'
+    """):
+        cid = str(r["objektnr"])
+        if cid not in on_site_ids:
+            continue
+        for col, lbl in [
+            ("datum",       "Rechnung gestellt"),
+            ("lastpaydate", "Rechnung bezahlt"),
+        ]:
+            e = _ev(cid, lbl, r.get(col))
+            if e:
+                events.append(e)
+
+    return pd.DataFrame(events)
+
+
 # ── Builder 3 — Quote-to-Order Conversion ─────────────────────────────────────
 
 def _build_quote_to_order(conn) -> pd.DataFrame:
@@ -447,6 +498,21 @@ _REGISTRY: Dict[str, Dict[str, Any]] = {
         "anchor_table":         "public.t_dokumente",
         "activity_table_count": 3,
     },
+    "pm_project_execution": {
+        "label":                "Baustellenausführung (ab Baubeginn)",
+        "builder":              _build_project_execution,
+        "process_type":         "Operations",
+        "description":          (
+            "On-site execution phase per Objektnummer: starts at the first "
+            "recorded labor day (Baubeginn), ends at last labor day (Bauende), "
+            "then invoicing and payment. Pre-site work is excluded — duration "
+            "is measured from Baubeginn per business requirement."
+        ),
+        "dependency_threshold": 0.4,
+        "case_id_column":       "objektnr",
+        "anchor_table":         "public.t_lohnvorgang",
+        "activity_table_count": 2,
+    },
     "pm_quote_to_order": {
         "label":                "Angebots-Auftrags-Konvertierung",
         "builder":              _build_quote_to_order,
@@ -508,6 +574,7 @@ _REGISTRY: Dict[str, Dict[str, Any]] = {
 _CASE_ID_LABELS: Dict[str, str] = {
     "pm_ar_invoice":        "Rechnungsnummer",
     "pm_project_delivery":  "Objektnummer",
+    "pm_project_execution": "Objektnummer",
     "pm_quote_to_order":    "Dokumentnummer",
     "pm_supplier_payment":  "Eingangsrechnungsnr.",
     "pm_workforce":         "Mitarbeiter",

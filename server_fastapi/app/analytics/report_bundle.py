@@ -45,6 +45,22 @@ def _find_perspective(perspective_id: str) -> Optional[Dict[str, Any]]:
                 return p
     except Exception as exc:  # noqa: BLE001
         logger.debug("Ahrenfeld handcrafted lookup failed: %s", exc)
+    # Code-defined Falkner handcrafted registry (MySQL / procmine).
+    try:
+        from app.pm import pm_handcrafted_Falkner as _bn
+        for p in _bn.as_perspective_json(partner="Falkner"):
+            if p.get("perspective_id") == perspective_id:
+                return p
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Falkner handcrafted lookup failed: %s", exc)
+    # Code-defined K&S handcrafted registry (perspectives not yet in artifact).
+    try:
+        from app.pm import pm_handcrafted as _ks
+        for p in _ks.as_perspective_json():
+            if p.get("perspective_id") == perspective_id:
+                return p
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("K&S handcrafted lookup failed: %s", exc)
     return None
 
 

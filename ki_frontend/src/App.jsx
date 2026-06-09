@@ -32,8 +32,10 @@ import {
   AccordionSummary,
   AccordionDetails,
   Slider,
+  Popover,
 } from "@mui/material";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
+import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
 import markdownToHtml from "./utils/markdownToHtml";
 import MenuIcon from "@mui/icons-material/Menu";
 import HomeIcon from "@mui/icons-material/Home";
@@ -97,9 +99,11 @@ const ProcessMiningDashboard = () => {
   const [parameterCards, setParameterCards] = useState([
     { key: "totalCases", value: "--" },
     { key: "avgDuration", value: "--" },
-    { key: "bottlenecks", value: "--" },
+    { key: "completionRate", value: "--" },
     { key: "filteredPaths", value: "--" },
   ]);
+  const [kpiPopoverAnchor, setKpiPopoverAnchor] = useState(null);
+  const [kpiPopoverKey, setKpiPopoverKey] = useState(null);
   const [sidebarLeftOpen, setSidebarLeftOpen] = useState(false);
   const [sidebarRightOpen, setSidebarRightOpen] = useState(false);
   const [filters, setFilters] = useState({
@@ -422,17 +426,17 @@ const ProcessMiningDashboard = () => {
       //setGraphUrl(imageUrl);                                        here changed
       const totalCases = analyticsData?.performance_metrics?.total_cases || 0;
       const averageDuration = analyticsData?.performance_metrics?.average_case_duration || 0;
-      const bottlenecksCount = analyticsData?.bottlenecks?.length || 0;
+      const completionRate = analyticsData?.completion_rate ?? null;
       const loopCount = analyticsData?.loops?.length || 0;
       setParameterCards([
         { key: "totalCases", value: totalCases.toString() },
         { key: "avgDuration", value: `${Math.round(averageDuration)} ${t("daysUnit")}` },
-        { key: "bottlenecks", value: bottlenecksCount.toString() },
+        { key: "completionRate", value: completionRate !== null ? `${completionRate}%` : "--" },
         { key: "filteredPaths", value: loopCount.toString() },
       ]);
       const newPrompt = language === "en"
-        ? `Analyze the process model from the Heuristics Miner results with the following metrics:\n\n- Total cases: ${totalCases}\n- Average case duration: ${Math.round(averageDuration)} days\n- Number of bottlenecks: ${bottlenecksCount}\n- Repetitions (Loops): ${loopCount}\n\nExplain in simple English words how well the activities work together, whether there are bottlenecks, and how the process can be improved.`
-        : `Analysiere Prozessmodell aus Ergebnissen des Heuristics Miners mit folgenden Metriken:\n\n- Gesamtanzahl der Fälle: ${totalCases}\n- Durchschnittliche Falldauer: ${Math.round(averageDuration)} Tage\n- Anzahl der Engpässe: ${bottlenecksCount}\n- Wiederholungen (Loops): ${loopCount}\n\nErkläre auf Deutsch in einfachen Worten, wie gut die Aktivitäten zusammenarbeiten, ob es Engpässe gibt und wie der Prozess verbessert werden kann.`;
+        ? `Analyze the process model from the Heuristics Miner results with the following metrics:\n\n- Total cases: ${totalCases}\n- Average case duration: ${Math.round(averageDuration)} days\n- Completion rate (Abschlussquote): ${completionRate !== null ? completionRate + "%" : "n/a"}\n- Repetitions (Loops): ${loopCount}\n\nExplain in simple English words how well the activities work together, what share of cases follow the expected process, and how the process can be improved.`
+        : `Analysiere Prozessmodell aus Ergebnissen des Heuristics Miners mit folgenden Metriken:\n\n- Gesamtanzahl der Fälle: ${totalCases}\n- Durchschnittliche Falldauer: ${Math.round(averageDuration)} Tage\n- Abschlussquote: ${completionRate !== null ? completionRate + "%" : "k. A."}\n- Wiederholungen (Loops): ${loopCount}\n\nErkläre auf Deutsch in einfachen Worten, wie gut die Aktivitäten zusammenarbeiten, wie hoch der Anteil der Fälle ist, die dem erwarteten Prozess folgen, und wie der Prozess verbessert werden kann.`;
       //const newPrompt = `Analyze the process model from the Heuristics Miner results with the following metrics:\n\n- Total number of cases: ${totalCases}\n- Average case duration: ${Math.round(averageDuration)} Tage\n- Number of bottlenecks: ${bottlenecksCount}\n- Repetitions (Loops): ${loopCount}\n\nExplain in simple words, how well the activities work together, whether there are bottlenecks, and how the process can be improved.`;
       console.log("New-prompt local var for LLM:", newPrompt);
       //setPrompt(`Analysiere Prozessmodell aus Ergebnissen des Heuristics Miners mit folgenden Metriken:\n\n- Gesamtanzahl der Fälle: ${totalCases}\n- Durchschnittliche Falldauer: ${Math.round(averageDuration)} Tage\n- Anzahl der Engpässe: ${bottlenecksCount}\n- Wiederholungen (Loops): ${loopCount}\n\nErkläre auf Deutsch in einfachen Worten, wie gut die Aktivitäten zusammenarbeiten, ob es Engpässe gibt und wie der Prozess verbessert werden kann.`);
@@ -928,7 +932,12 @@ const ProcessMiningDashboard = () => {
                   <Grid container spacing={1} sx={{ mb: 1, flex: "0 0 auto" }}>
                     {parameterCards.map((card) => (
                       <Grid key={card.key} size={{ xs: 6, sm: 6, md: 3 }}>
-                        <Card variant="outlined" sx={{ height: 60, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                        <Card
+                          variant="outlined"
+                          onClick={(e) => { setKpiPopoverAnchor(e.currentTarget); setKpiPopoverKey(card.key); }}
+                          sx={{ height: 60, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", position: "relative", "&:hover": { borderColor: "primary.main" } }}
+                        >
+                          <InfoOutlinedIcon sx={{ position: "absolute", top: 4, right: 4, fontSize: 13, color: "text.disabled" }} />
                           <CardContent sx={{ p: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", "&:last-child": { pb: 1 } }}>
                             <Typography color="textSecondary">{t(card.key)}</Typography>
                             <Typography textAlign="center" variant="h6">{card.value}</Typography>
@@ -937,6 +946,23 @@ const ProcessMiningDashboard = () => {
                       </Grid>
                     ))}
                   </Grid>
+                  <Popover
+                    open={Boolean(kpiPopoverAnchor)}
+                    anchorEl={kpiPopoverAnchor}
+                    onClose={() => { setKpiPopoverAnchor(null); setKpiPopoverKey(null); }}
+                    anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
+                    transformOrigin={{ vertical: "top", horizontal: "center" }}
+                    slotProps={{ paper: { sx: { maxWidth: 340, p: 0 } } }}
+                  >
+                    <Box sx={{ p: 2 }}>
+                      <Typography variant="subtitle2" fontWeight={600} gutterBottom>
+                        {kpiPopoverKey ? t(kpiPopoverKey) : ""}
+                      </Typography>
+                      <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: "pre-line" }}>
+                        {kpiPopoverKey ? t(`${kpiPopoverKey}_desc`) : ""}
+                      </Typography>
+                    </Box>
+                  </Popover>
                   {selectedCaseId && caseEvents.length > 0 ? (
                     <CaseTimeline events={caseEvents} />
                   ) : graphSvg ? (
