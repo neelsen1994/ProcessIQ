@@ -2269,10 +2269,30 @@ async def process_mining_db(request: RequestModel):
         bt_df = pd.DataFrame(bottleneck_dict)
         bt_df.to_csv("waiting_time_activity.csv", index=False)
 
+        # Compute Abschlussquote: share of cases that follow the happy path
+        # (Normalablauf or Abkürzung) for the requested perspective.
+        try:
+            from app.analytics.business_context import happy_path_for
+            from app.analytics.prompt_template import _classify_variant as _clf
+            _happy = happy_path_for(request.perspective_id) if request.perspective_id else []
+            if _happy:
+                _classes = [
+                    _clf([ev["concept:name"] for ev in case], _happy)
+                    for case in log
+                ]
+                _total = len(_classes)
+                _complete = sum(1 for c in _classes if c in ("Normalablauf", "Abkürzung"))
+                _completion_rate = round(100.0 * _complete / _total) if _total else None
+            else:
+                _completion_rate = None
+        except Exception:
+            _completion_rate = None
+
         insights = {
             "bottlenecks": find_bottlenecks(perf_df["waiting_time_df"]),
             "connections": analyze_connections(heu_net),
             "loops": find_loops(heu_net),
+            "completion_rate": _completion_rate,
             # set the perf_df in performance_metrics with all the keys and values except for 'waiting_time_df'
             "performance_metrics": {
                 key: value for key, value in perf_df.items() if key != "waiting_time_df"

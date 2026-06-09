@@ -27,11 +27,17 @@ export const translations = {
     createReport: "KI-Einblicke",
 
     // Cards
-    totalCases: "Aufträge",
-    avgDuration: "Ø Auftragsdauer",
-    bottlenecks: "Schwachstellen",
+    totalCases: "Vorgänge",
+    avgDuration: "Ø Vorgangsdauer",
+    completionRate: "Abschlussquote",
     filteredPaths: "Wiederholungen",
     daysUnit: "Tage",
+
+    // Card descriptions (shown in popover on click)
+    totalCases_desc: "Anzahl der analysierten Vorgänge in dieser Perspektive — z. B. Rechnungen, Projekte oder Bestellungen.",
+    avgDuration_desc: "Durchschnittliche Zeit zwischen der ersten und letzten erfassten Aktivität eines Vorgangs. Ausreißer (z. B. sehr alte Datensätze) können diesen Wert stark beeinflussen.",
+    completionRate_desc: "Anteil der Vorgänge, die den erwarteten Prozess vollständig durchlaufen haben.\n\nGezählt werden:\n• Normalablauf — alle Schritte wurden in der richtigen Reihenfolge durchgeführt\n• Abkürzung — einige Zwischenschritte wurden übersprungen, das Ziel aber erreicht\n\nNicht gezählt werden:\n• Abbruch — der Vorgang endete, bevor der letzte Schritt erreicht wurde\n• Rückläufer — eine Aktivität wurde rückwärts wiederholt (z. B. Rechnung nach Zahlung neu erstellt)",
+    filteredPaths_desc: "Anzahl der erkannten Aktivitätsschleifen im Prozessmodell. Eine Schleife bedeutet, dass ein Schritt in einem Vorgang wiederholt wurde — z. B. eine Rechnung mehrfach erstellt oder ein Auftrag mehrfach bearbeitet wurde.",
 
     // Panels
     aiInsights: "KI-gestützte Erkenntnisse",
@@ -342,11 +348,17 @@ Dieses Histogramm zeigt die Verteilung der Gesamtdauer aller Fälle – wie lang
     applyFilter: "Refresh",
     createReport: "AI Insights",
 
-    totalCases: "Jobs",
-    avgDuration: "Avg. job time",
-    bottlenecks: "Trouble spots",
+    totalCases: "Processes",
+    avgDuration: "Avg. process time",
+    completionRate: "Completion rate",
     filteredPaths: "Reworks",
     daysUnit: "days",
+
+    // Card descriptions (shown in popover on click)
+    totalCases_desc: "Number of individual cases analyzed in this perspective — e.g. orders, invoices, or projects.",
+    avgDuration_desc: "Average time between the first and last recorded activity per case. Outliers (e.g. very old records) can significantly skew this value.",
+    completionRate_desc: "Share of cases that completed the expected process.\n\nCounted as complete:\n• Normalablauf — all steps followed in the correct order\n• Abkürzung — some middle steps skipped, but the end was still reached\n\nNot counted:\n• Abbruch — the case stopped before reaching the final step(s)\n• Rückläufer — an activity was repeated in reverse order (e.g. invoice recreated after payment)",
+    filteredPaths_desc: "Number of activity loops detected in the process model. A loop means a step was repeated within a case — e.g. an invoice created more than once or an order reworked multiple times.",
 
     aiInsights: "AI-powered insights",
     simpleMode: "Simple",

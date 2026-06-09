@@ -45,6 +45,15 @@ _BUSINESS_CONTEXTS: Dict[str, str] = {
         "Aktivität X im Schnitt N Tage offen bleibt'; 'Prüfen Sie, ob für "
         "Übergabeschritt Y eine Checkliste fehlt'."
     ),
+    "pm_project_execution": (
+        "Diese Auswertung zeigt ausschließlich die Baustellenausführung — "
+        "vom ersten Arbeitstag auf der Baustelle bis zum Zahlungseingang. "
+        "Vorbereitende Schritte (Dokumentanlage, Planung) sind bewusst "
+        "ausgeblendet, da sie laut Betriebsleitung nicht zur Ausführungsdauer "
+        "gehören. Empfehlungen z.B.: 'Wie viele Tage liegen zwischen Bauende "
+        "und Rechnungsstellung?'; 'Gibt es Projekte, bei denen trotz Baubeginn "
+        "keine Rechnung folgt?'."
+    ),
     "pm_quote_to_order": (
         "Diese Auswertung betrifft Ihre Vertriebsleistung — wie viele "
         "Angebote zu Aufträgen werden und wie schnell. Lange Wartepunkte "
@@ -532,6 +541,32 @@ _ACTIVITY_GLOSSARIES: Dict[str, str] = {
         "46% der Objekte haben keine Rechnung — entweder noch in Arbeit oder "
         "nicht abrechenbar."
     ),
+    "pm_project_execution": (
+        "**Was dieser Graph zeigt:** Die reine Baustellenphase — vom ersten "
+        "erfassten Arbeitstag (Baubeginn) bis zur Zahlung. Alles davor zählt "
+        "laut Betriebsleitung nicht zur Ausführungsdauer. "
+        "Jeder Fall (Case) = eine Objektnummer mit mindestens einem Arbeitszeitstempel.\n"
+        "\n"
+        "**Strukturelle Datenbefunde:**\n"
+        "- Nur Objekte mit Arbeitszeiterfassung (t_lohnvorgang) sind enthalten — "
+        "ca. 8,7% aller Objekte (≈ 164 von 1.877)\n"
+        "- Baubeginn und Bauende sind Datumswerte (kein Zeitstempel) — "
+        "bei vielen Objekten liegen beide am gleichen Kalendertag\n"
+        "- Mehrere Arbeitszeiteinträge je Objekt werden auf ersten Baubeginn / "
+        "letztes Bauende aggregiert\n"
+        "\n"
+        "**Aktivitäten im Graphen:**\n"
+        "- **Baubeginn** — frühester Arbeitstag auf der Baustelle (MIN baustart je Objektnummer)\n"
+        "- **Bauende** — letzter Arbeitstag (MAX bauende je Objektnummer); "
+        "oft identisch mit Baubeginn bei Eintages-Projekten\n"
+        "- **Rechnung gestellt** — Ausgangsrechnung erzeugt (t_rechnung.datum); "
+        "nur für Objekte mit Arbeitszeiteinträgen\n"
+        "- **Rechnung bezahlt** — Zahlung eingegangen (t_rechnung.lastpaydate)\n"
+        "\n"
+        "**Kernbotschaft:** Die Ausführungsdauer (Baubeginn → Bauende) ist der "
+        "betrieblich relevante Zeithorizont. Wartezeiten Bauende → Rechnungsstellung "
+        "zeigen, wie schnell nach Abschluss fakturiert wird."
+    ),
     "pm_supplier_payment": (
         "**Was dieser Graph zeigt:** Den Lebenszyklus einer Eingangsrechnung — "
         "von der Rechnungsankunft über das Zahlungsziel bis zur Zahlung. "
@@ -747,6 +782,12 @@ _ACTIVITY_MEANINGS: Dict[str, Dict[str, str]] = {
         "Rechnung gestellt":         "Ausgangsrechnung erzeugt (54% der Objekte; Ø 86 Tage nach Dokument)",
         "Rechnung bezahlt":          "Zahlung eingegangen (99,7% bezahlt; Ø 7 Tage nach Rechnungsstellung)",
     },
+    "pm_project_execution": {
+        "Baubeginn":         "erster erfasster Arbeitstag auf der Baustelle (frühestes baustart je Objektnummer)",
+        "Bauende":           "letzter erfasster Arbeitstag (spätestes bauende je Objektnummer); oft gleicher Tag wie Baubeginn",
+        "Rechnung gestellt": "Ausgangsrechnung erzeugt nach Abschluss der Bauarbeiten",
+        "Rechnung bezahlt":  "Zahlung vom Kunden eingegangen",
+    },
     "pm_supplier_payment": {
         "Lieferantenrechnung eingegangen": "Eingangsrechnung erfasst — 86% mit Zahlungsziel am selben Tag",
         "Zahlung fällig":                  "Zahlungsziel — bei 86% identisch mit Eingangsdatum (Zahlung auf Sicht)",
@@ -771,6 +812,21 @@ _HAPPY_PATHS: Dict[str, List[str]] = {
         "Lieferung auf Bestellung erfasst",
         "Lieferantenrechnung eingegangen",
         "Lieferant bezahlt",
+    ],
+    # Type-change view: the key transition is Angebot → Auftrag (quote-to-order
+    # conversion). Bookended by creation and archiving.
+    "pm_gb_order_type": [
+        "Auftrag erstellt",
+        "Typ: Angebot → Auftrag",
+        "Auftrag archiviert",
+    ],
+    # Supplier-invoice lifecycle: received → booked → due → paid.
+    # Skonto windows (CD1/CD2/CD3) are optional — absence is Abkürzung, not Abbruch.
+    "pm_gb_ap_invoice": [
+        "Lieferantenrechnung eingegangen",
+        "Rechnung gebucht",
+        "Zahlung fällig",
+        "Zahlung freigegeben",
     ],
     "pm_gb_ar_invoice": [
         "Rechnung entworfen",
@@ -847,6 +903,15 @@ _HAPPY_PATHS: Dict[str, List[str]] = {
     "pm_project_delivery": [
         "Dokument erstellt",
         "Ausführungsdatum gesetzt",
+        "Baubeginn",
+        "Bauende",
+        "Rechnung gestellt",
+        "Rechnung bezahlt",
+    ],
+    # Execution-only view: all cases start at Baubeginn by construction.
+    # Abbruch = reached site but never invoiced; Abkürzung = Bauende missing
+    # (single-day project where start == end so Bauende is dropped as duplicate).
+    "pm_project_execution": [
         "Baubeginn",
         "Bauende",
         "Rechnung gestellt",
