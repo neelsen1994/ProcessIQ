@@ -1,0 +1,23 @@
+services:
+  nginx:
+    image: nginx:alpine
+    container_name: kinchi_edge_nginx
+    # Host network so nginx can reach the frontend (5173) and backend (7000)
+    # on localhost; it binds 127.0.0.1:8080 only (see nginx.conf).
+    network_mode: host
+    volumes:
+      # Directory mount (not single files): single-file bind mounts go stale
+      # when an editor rewrites the file with a new inode.
+      - ./conf:/etc/nginx/conf.d:ro
+    restart: unless-stopped
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: kinchi_edge_tunnel
+    network_mode: host
+    # Quick tunnel: prints a random https://<words>.trycloudflare.com URL to
+    # the container logs on startup. The URL changes on every restart.
+    command: tunnel --no-autoupdate --url http://127.0.0.1:8080
+    restart: unless-stopped
+    depends_on:
+      - nginx
