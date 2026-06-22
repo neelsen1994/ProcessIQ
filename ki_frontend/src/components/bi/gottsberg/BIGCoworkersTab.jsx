@@ -141,8 +141,8 @@ const BIGCoworkersTab = ({ filters, onOptionsReady }) => {
       layout: {
         ...LAYOUT_BASE,
         title: { text: "Team Size per Planning Week", font: { size: 13 } },
-        xaxis: { tickangle: -45 },
-        yaxis: { title: "Team Size" },
+        xaxis: { title: { text: "Monat", standoff: 12 }, tickangle: -45, automargin: true },
+        yaxis: { title: { text: "Teamgröße", standoff: 8 } },
       },
     };
 
@@ -170,9 +170,9 @@ const BIGCoworkersTab = ({ filters, onOptionsReady }) => {
       layout: {
         ...LAYOUT_BASE,
         title: { text: "Planned vs Capacity (with Utilization %)", font: { size: 13 } },
-        xaxis: { tickangle: -45 },
-        yaxis:  { title: "Hours" },
-        yaxis2: { title: "Utilization %", overlaying: "y", side: "right", range: [0, 150] },
+        xaxis: { title: { text: "Monat", standoff: 12 }, tickangle: -45, automargin: true },
+        yaxis:  { title: { text: "Stunden", standoff: 8 } },
+        yaxis2: { title: { text: "Auslastung (%)", standoff: 8 }, overlaying: "y", side: "right", range: [0, 150] },
         legend: { orientation: "h", y: -0.25 },
       },
     };
@@ -193,8 +193,8 @@ const BIGCoworkersTab = ({ filters, onOptionsReady }) => {
       layout: {
         ...LAYOUT_BASE,
         title: { text: "Monthly Labour Cost (Time Records)", font: { size: 13 } },
-        xaxis: { tickangle: -45 },
-        yaxis: { title: "€" },
+        xaxis: { title: { text: "Monat", standoff: 12 }, tickangle: -45, automargin: true },
+        yaxis: { title: { text: "€", standoff: 8 } },
       },
     };
     const empMonthly = {
@@ -204,8 +204,8 @@ const BIGCoworkersTab = ({ filters, onOptionsReady }) => {
       layout: {
         ...LAYOUT_BASE,
         title: { text: "Monthly Employee Time Record Entries", font: { size: 13 } },
-        xaxis: { tickangle: -45 },
-        yaxis: { title: "Entries" },
+        xaxis: { title: { text: "Monat", standoff: 12 }, tickangle: -45, automargin: true },
+        yaxis: { title: { text: "Einträge", standoff: 8 } },
       },
     };
 
@@ -230,7 +230,7 @@ const BIGCoworkersTab = ({ filters, onOptionsReady }) => {
         ...LAYOUT_BASE,
         title: { text: "Top 15 Cost Centers by Labour Cost", font: { size: 13 } },
         margin: { l: 110, r: 30, t: 40, b: 40 },
-        xaxis: { title: "Labour Cost (€)" },
+        xaxis: { title: { text: "Lohnkosten (€)" } },
       },
     };
 
@@ -246,12 +246,12 @@ const BIGCoworkersTab = ({ filters, onOptionsReady }) => {
     const heatmap = {
       data: ccTotals.length > 0 && hmPeriods.length > 0
         ? [{ type: "heatmap", x: hmPeriods, y: ccTotals, z, colorscale: "Viridis",
-             colorbar: { title: "€" } }]
+             colorbar: { title: { text: "€" } } }]
         : [{ type: "bar", x: ["—"], y: [0] }],
       layout: {
         ...LAYOUT_BASE,
         title: { text: "Labour Cost Heatmap (top 20 cost centers)", font: { size: 13 } },
-        xaxis: { tickangle: -45 },
+        xaxis: { title: { text: "Monat", standoff: 12 }, tickangle: -45, automargin: true },
         margin: { l: 110, r: 30, t: 40, b: 60 },
       },
     };

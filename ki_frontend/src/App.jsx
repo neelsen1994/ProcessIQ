@@ -66,6 +66,23 @@ import { SIZE_ORDER, CUR_YEAR } from "./components/bi/biUtils";
 const LEGACY_BOHNERT_ID = "legacy_bohnert";
 const DEFAULT_PARTNER = "konz and schaefer";
 
+// Basic-auth username (forwarded by the edge nginx via /whoami) → the partner
+// that demo account is locked to. Logins not listed here (e.g. the admin
+// account) keep the unrestricted dropdown.
+const PARTNER_BY_LOGIN = {
+  ks: "konz and schaefer",
+  kotyza: "kotyza",
+  bohnert: "bohnert",
+  gottsberg: "gottsberg",
+};
+
+const PARTNER_OPTIONS = [
+  { value: "konz and schaefer", label: "Konz & Schaefer" },
+  { value: "kotyza", label: "Kotyza" },
+  { value: "bohnert", label: "Bohnert" },
+  { value: "gottsberg", label: "Gottsberg" },
+];
+
 const partnerOf = (p) =>
   p?.software_partner ||
   (p?.perspective_id === LEGACY_BOHNERT_ID ? "bohnert" : DEFAULT_PARTNER);
@@ -142,22 +159,46 @@ const ProcessMiningDashboard = () => {
   useEffect(() => {
     setBiSubTab(0);
   }, [filters.partnerType]);
+
+  // Demo accounts are locked to their own company. The edge nginx exposes the
+  // basic-auth username at /whoami; outside the tunnel (VPN access on :5173)
+  // the route returns the SPA fallback instead of JSON and nothing is locked.
+  const [lockedPartner, setLockedPartner] = useState(null);
+  useEffect(() => {
+    fetch("/whoami")
+      .then((res) =>
+        res.ok && res.headers.get("content-type")?.includes("json")
+          ? res.json()
+          : null
+      )
+      .then((data) => {
+        const partner = PARTNER_BY_LOGIN[data?.user];
+        if (partner) {
+          setLockedPartner(partner);
+          setFilters((prev) => ({ ...prev, partnerType: partner }));
+        }
+      })
+      .catch(() => {});
+  }, []);
   const DEFAULT_BI_FILTERS = {
     finance:   { yearRange: [2010, CUR_YEAR], quarters: [1,2,3,4], statuses: [], costCenters: [], ccSources: ["Salaries", "Liabilities"] },
     clients:   { yearRange: [2010, CUR_YEAR], countries: [], custType: "all", sizes: [...SIZE_ORDER], minProjects: 1, minValue: 0 },
-    coworkers: { yearRange: [2010, CUR_YEAR], teamNames: [], months: [], statuses: [] },
-    material:  { yearRange: [2010, CUR_YEAR], minMaterial: 0, topNProjects: 20, topNSuppliers: 15, procAgg: "Monthly" },
-    sales:     { yearRange: [2010, CUR_YEAR], countries: [], custType: "all", minRevenue: 0, minProjects: 1, topN: 10 },
+    coworkers: { yearRange: [2010, CUR_YEAR], teamNames: [], months: [], statuses: [], prodChartType: "Linie", heatmapMetric: "performance", compMetric: "performance", compAgg: "Mittel" },
+    material:  { yearRange: [2010, CUR_YEAR], minMaterial: 0, topNProjects: 20, topNSuppliers: 15, procAgg: "By invoice month", matChartMode: "Gestapelt", matSortBy: "Materialkosten", scatterYAxis: "material_pct", procMetric: "Gesamtbetrag", procShowRolling: true, supplierSortBy: "Gesamtrechnung", supplierChartType: "Gestapelt" },
+    sales:     { yearRange: [2010, CUR_YEAR], countries: [], custType: "all", minRevenue: 0, minProjects: 1, topN: 10, sortMetric: "Total Paid (€)", trendAgg: "Summe", trendChartType: "Linie", countryMetric: "paid" },
     // Gottsberg tabs (Firebird-backed service on :8005)
     gFinance:   { yearRange: [2010, CUR_YEAR], quarters: [1,2,3,4], statuses: [], showCumulative: false },
     gClients:   { yearRange: [2010, CUR_YEAR], countries: [], orderStatuses: [], projectStatuses: [], topN: 20 },
     gCoworkers: { yearRange: [2010, CUR_YEAR], costCenters: [] },
     gMaterials: { yearRange: [2010, CUR_YEAR], materialTypes: [], topN: 20 },
+    // Bohnert tabs (CSV-backed service on :8007)
+    bBFinance:  { yearRange: [2010, CUR_YEAR], quarters: [1,2,3,4], statuses: [], showCumulative: false },
   };
   const [biFilters, setBiFilters] = useState(DEFAULT_BI_FILTERS);
   const [biOptions, setBiOptions] = useState({
     finance: {}, clients: {}, coworkers: {}, material: {}, sales: {},
     gFinance: {}, gClients: {}, gCoworkers: {}, gMaterials: {},
+    bBFinance: {},
   });
   const updateBiFilter = (tabKey, patch) =>
     setBiFilters((prev) => ({ ...prev, [tabKey]: { ...prev[tabKey], ...patch } }));
@@ -168,8 +209,13 @@ const ProcessMiningDashboard = () => {
       const tab = prev[tabKey];
       const patches = {};
       if (tabKey === "finance") {
-        if (tab.statuses.length === 0 && opts.statuses?.length)     patches.statuses     = opts.statuses;
-        if (tab.costCenters.length === 0 && opts.costCenters?.length) patches.costCenters = opts.costCenters;
+        if (tab.statuses.length === 0 && opts.statuses?.length)       patches.statuses     = opts.statuses;
+        if (tab.costCenters.length === 0 && opts.costCenters?.length) patches.costCenters  = opts.costCenters;
+        // Default to last 4 years (matches Streamlit frontend behaviour — avoids including
+        // ancient unpaid invoices with 3000+ overdue days in the default view)
+        if (opts.yearMax != null && tab.yearRange[0] === 2010) {
+          patches.yearRange = [Math.max(opts.yearMin ?? 2010, opts.yearMax - 4), opts.yearMax];
+        }
       }
       if (tabKey === "clients" || tabKey === "sales") {
         if (tab.countries.length === 0 && opts.countries?.length) patches.countries = opts.countries;
@@ -193,6 +239,9 @@ const ProcessMiningDashboard = () => {
       }
       if (tabKey === "gMaterials") {
         if (tab.materialTypes.length === 0 && opts.materialTypes?.length) patches.materialTypes = opts.materialTypes;
+      }
+      if (tabKey === "bBFinance") {
+        if (tab.statuses.length === 0 && opts.statuses?.length) patches.statuses = opts.statuses;
       }
       return Object.keys(patches).length
         ? { ...prev, [tabKey]: { ...tab, ...patches } }
@@ -665,13 +714,18 @@ const ProcessMiningDashboard = () => {
           onChange={(e) => setFilters({ ...filters, partnerType: e.target.value })}
           size="small"
           select
+          disabled={!!lockedPartner}
           sx={{ mb: 2 }}
         >
-          <MenuItem value="All">{t("all")}</MenuItem>
-          <MenuItem value="konz and schaefer">Konz & Schaefer</MenuItem>
-          <MenuItem value="kotyza">Kotyza</MenuItem>
-          <MenuItem value="bohnert">Bohnert</MenuItem>
-          <MenuItem value="gottsberg">Gottsberg</MenuItem>
+          {!lockedPartner && <MenuItem value="All">{t("all")}</MenuItem>}
+          {(lockedPartner
+            ? PARTNER_OPTIONS.filter((o) => o.value === lockedPartner)
+            : PARTNER_OPTIONS
+          ).map((o) => (
+            <MenuItem key={o.value} value={o.value}>
+              {o.label}
+            </MenuItem>
+          ))}
         </TextField>
 
         {/* PM filters — only on the Workflow tab. */}

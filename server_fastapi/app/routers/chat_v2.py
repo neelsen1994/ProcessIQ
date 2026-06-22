@@ -37,7 +37,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.db.artifacts import latest_artifact
-from app.db.query import execute_sql_safe, execute_sql_safe_firebird, execute_sql_safe_mysql
+from app.db.query import execute_sql_safe, execute_sql_safe_firebird, execute_sql_safe_mysql, execute_sql_safe_bohnert_csv
 from app.analytics import report_bundle as _report_bundle
 from app.pm import pm_handcrafted as _pm_handcrafted
 
@@ -105,13 +105,13 @@ class StructuredResponse(BaseModel):
 def _build_tools(partner: Optional[str]) -> list:
     """Return the tool list, adapting the description for the active partner's DB."""
     is_fb = _is_gottsberg(partner)
-    is_my = _is_bohnert(partner)
+    is_bohnert = _is_bohnert(partner)
     if is_fb:
         db_label = "Firebird"
         sql_label = "Firebird SELECT statement (use SELECT FIRST N instead of LIMIT N)"
-    elif is_my:
-        db_label = "MySQL"
-        sql_label = "A valid MySQL SELECT statement (use LIMIT N, standard MySQL syntax)."
+    elif is_bohnert:
+        db_label = "SQLite (Bohnert RECHNUNG table)"
+        sql_label = "A valid SQLite SELECT statement against the 'rechnung' table. Use LIMIT N, strftime() for dates."
     else:
         db_label = "PostgreSQL"
         sql_label = "A valid PostgreSQL SELECT statement."
@@ -174,115 +174,135 @@ Always write SELECT FIRST N at the start, not at the end.
 """.strip()
 
 
-# ─── Bohnert (MySQL procmine) schema context ─────────────────────────────────
+# ─── Bohnert RECHNUNG (SQLite) schema context ────────────────────────────────
 
 _BOHNERT_SQL_CONTEXT = """
-## MySQL Schema — Bohnert (database: procmine)
+## Bohnert — Zwei Datenquellen (Two separate backends)
 
-This is a MySQL database. Use standard MySQL syntax: LIMIT N (not SELECT FIRST N),
-NOW() for current timestamp, CONCAT() for string concatenation, no :: casts.
+ROUTING RULE (strictly followed automatically):
+  - Queries referencing the `rechnung` table → SQLite backend (RECHNUNG CSV)
+  - Queries referencing MySQL tables          → MySQL procmine backend
+  NEVER join rechnung with MySQL tables in the same query — they are in different databases.
 
-### Tables
+─────────────────────────────────────────────────────────────────────
+### Backend 1 — SQLite (table: rechnung, ~453 rows)
+Use standard SQLite syntax: LIMIT N, strftime() for dates, no :: casts.
+FOR: customer (KUNDENNR) questions, invoice analysis, revenue per customer, payment delays.
+─────────────────────────────────────────────────────────────────────
+
+  rechnung columns:
+  RNUMMER         TEXT    — Invoice number (Rechnungsnummer)
+  project_id      INTEGER — Project ID (multiple invoices per project are normal)
+  KUNDENNR        INTEGER — Customer number — USE THIS for all customer lookups
+  invoice_date    TEXT    — Invoice date (YYYY-MM-DD)
+  project_date    TEXT    — Project date (YYYY-MM-DD)
+  BUCHUNGSDA      TEXT    — Booking/accounting date (YYYY-MM-DD)
+  BETRAG          REAL    — Gross invoice amount (EUR — NOT cents)
+  paid_amount     REAL    — Amount paid (EUR)
+  netto           REAL    — Net amount excl. VAT (EUR)
+  typ             TEXT    — 'Rechnung', 'A-Kontorechnung', 'Schlussrechnung', 'Gutschrift', etc.
+  projektbez1     TEXT    — Project description text
+  difference_FAELLIG_LASTPAYDATE REAL — Days: positive = paid early, negative = paid late
+  status          TEXT    — 'PAID' or 'OPEN'
+  year, month, quarter INTEGER — Derived from invoice_date
+
+IMPORTANT — "Wie viele Projekte hat Kunde X?" means invoice count per customer (COUNT(*)),
+because the BI chart counts invoice rows as "Projekte". Each invoice is counted separately
+even if multiple invoices share the same project_id.
+
+-- Wie viele Projekte hat Kunde 7364?  → Answer: 11 (invoice count)
+SELECT COUNT(*) AS anzahl_projekte
+FROM rechnung
+WHERE KUNDENNR = 7364;
+
+-- Projekte/Rechnungen pro Kunde (sorted by count desc)
+SELECT KUNDENNR, COUNT(*) AS anzahl_projekte, ROUND(SUM(BETRAG), 2) AS umsatz_eur
+FROM rechnung
+WHERE KUNDENNR IS NOT NULL
+GROUP BY KUNDENNR
+ORDER BY anzahl_projekte DESC;
+
+-- Revenue per customer
+SELECT KUNDENNR, ROUND(SUM(BETRAG), 2) AS umsatz_eur, COUNT(*) AS rechnungen
+FROM rechnung
+GROUP BY KUNDENNR
+ORDER BY umsatz_eur DESC;
+
+-- Payment status summary
+SELECT status, COUNT(*) AS anzahl, ROUND(SUM(BETRAG), 2) AS betrag_eur
+FROM rechnung GROUP BY status;
+
+-- Total invoiced vs paid vs outstanding
+SELECT ROUND(SUM(BETRAG), 2) AS total_brutto_eur,
+       ROUND(SUM(paid_amount), 2) AS total_bezahlt_eur,
+       ROUND(SUM(BETRAG) - SUM(paid_amount), 2) AS total_offen_eur
+FROM rechnung;
+
+-- Late payments (paid after due date)
+SELECT RNUMMER, KUNDENNR, BETRAG, difference_FAELLIG_LASTPAYDATE AS tage_zu_spaet
+FROM rechnung WHERE difference_FAELLIG_LASTPAYDATE < 0
+ORDER BY difference_FAELLIG_LASTPAYDATE ASC LIMIT 20;
+
+─────────────────────────────────────────────────────────────────────
+### Backend 2 — MySQL procmine
+Use MySQL syntax: LIMIT N, DATE_FORMAT(), STR_TO_DATE(), CONCAT(), no :: casts.
+FOR: project details, employee/Mitarbeiter labor bookings, offers/Angebote, invoice lifecycle.
+─────────────────────────────────────────────────────────────────────
 
 modul_project_important (761 rows)
   pk: project_id (int)
-  key cols: project_name1 varchar, project_date varchar (format 'YYYY-MM-DD'),
+  key cols: project_name1 varchar, project_date varchar (YYYY-MM-DD),
             pstatus1/pstatus2/pstatus3 varchar ('f'=false/'t'=true),
-            erfasst varchar (created timestamp), geaendert varchar (last modified),
-            erfasstuser varchar, sollstd int (planned hours ×100),
-            kosten int (planned cost)
-  purpose: Master project table — one row per project/job
+            erfasst varchar (created), geaendert varchar (last modified),
+            sollstd int (planned hours ×100), kosten int (planned cost)
 
 modul_offer_important (689 rows)
   pk: offer_id (int)
   fk: project_id → modul_project_important.project_id
-  key cols: offer_date varchar (format 'YYYY-MM-DD'), typ varchar (always 'Angebot'),
-            amount int (netto, cents), amount_brutto int (brutto, cents),
-            status1/status2/status3 varchar
-  purpose: Quotes/Angebote sent to customers before a project is confirmed
+  key cols: offer_date varchar (YYYY-MM-DD), typ varchar ('Angebot'),
+            amount int (CENTS), amount_brutto int (CENTS)
 
 modul_invoice_important (502 rows)
   pk: invoice_id (int)
   fk: project_id → modul_project_important.project_id
-  key cols: invoice_date varchar (format 'YYYY-MM-DD'),
-            amount int (total invoice amount, cents),
-            paid_amount int (amount already paid, cents),
-            typ varchar ('1. Abschlagsrechnung', '2. Abschlagsrechnung',
-                         'Schlussrechnung', 'Rechnung', 'Teilrechnung',
-                         'Gutschrift', 'Abschlagsrechnung', 'A-Kontorechnung',
-                         'Intervallvorlage'),
-            status1/status2/status3 varchar,
-            payment_terms varchar, remind_date varchar, paid_at varchar
-  purpose: Invoices issued to customers — partial (Abschlags-) and final (Schluss-)
+  key cols: invoice_date varchar (YYYY-MM-DD),
+            amount int (CENTS), paid_amount int (CENTS),
+            typ varchar, payment_terms varchar, paid_at varchar
 
 modul_invoice_paid_important (463 rows)
-  pk: invoice_id (int) — same ID as modul_invoice_important
-  key cols: paid_id int, paid_date varchar (format 'YYYY-MM-DD'),
-            paid_amount int (cents), bank varchar, description varchar
-  purpose: Individual payment transactions against an invoice
-  join: JOIN modul_invoice_important i ON i.invoice_id = p.invoice_id
+  pk: invoice_id (int), fk: invoice_id → modul_invoice_important
+  key cols: paid_date varchar (YYYY-MM-DD), paid_amount int (CENTS), bank varchar
 
-modul_kostenkontrolle_buchungen_important (15267 rows)
+modul_kostenkontrolle_buchungen_important (15267 rows)  ← FOR MITARBEITER QUESTIONS
   pk: buchungsid (int)
   fk: projectid → modul_project_important.project_id
-  key cols: datum varchar (format 'YYYY-MM-DD'), mitarbeiter varchar (employee name),
-            buchungstyp varchar (always 'Einzelbuchung auf LST'),
-            soll int (planned cost, cents), ist int (actual cost, cents),
+  key cols: datum varchar (YYYY-MM-DD), mitarbeiter varchar (employee name),
+            soll int (planned cost CENTS), ist int (actual cost CENTS),
             sollstd int (planned hours ×100), iststd int (actual hours ×100),
-            kostenstelle int, leistungsid int, lohnstundensatz int (hourly rate, cents)
-  purpose: Labor/time bookings per project — one row per employee work session
+            lohnstundensatz int (hourly rate CENTS)
 
-### Key joins
-  invoice → payment:  JOIN modul_invoice_paid_important p ON p.invoice_id = i.invoice_id
-  project → invoice:  JOIN modul_invoice_important i ON i.project_id = p.project_id
-  project → offer:    JOIN modul_offer_important o ON o.project_id = p.project_id
-  project → bookings: JOIN modul_kostenkontrolle_buchungen_important b ON b.projectid = p.project_id
+IMPORTANT — MySQL amounts are stored in CENTS: divide by 100 for EUR.
+IMPORTANT — MySQL hours (iststd, sollstd) are stored ×100: divide by 100 for real hours.
 
-### Important: amounts and hours are stored scaled
-  - Monetary amounts (amount, paid_amount, soll, ist): stored in CENTS → divide by 100 for EUR
-  - Hours (iststd, sollstd): stored ×100 → divide by 100 for actual hours
-
-### Canonical queries
-
--- Total invoiced vs paid (EUR)
-SELECT ROUND(SUM(amount)/100.0, 2) AS total_invoiced_eur,
-       ROUND(SUM(paid_amount)/100.0, 2) AS total_paid_eur,
-       ROUND((SUM(amount) - SUM(paid_amount))/100.0, 2) AS outstanding_eur
-FROM modul_invoice_important;
-
--- Invoice payment status breakdown
-SELECT
-  SUM(CASE WHEN paid_amount >= amount THEN 1 ELSE 0 END) AS fully_paid,
-  SUM(CASE WHEN paid_amount > 0 AND paid_amount < amount THEN 1 ELSE 0 END) AS partial,
-  SUM(CASE WHEN paid_amount = 0 THEN 1 ELSE 0 END) AS unpaid
-FROM modul_invoice_important;
-
--- Top 10 employees by actual hours
+-- Top employees by actual hours
 SELECT mitarbeiter,
-       ROUND(SUM(iststd)/100.0, 1) AS actual_hours,
-       ROUND(SUM(ist)/100.0, 2) AS actual_cost_eur
+       ROUND(SUM(iststd)/100.0, 1) AS ist_stunden,
+       ROUND(SUM(ist)/100.0, 2) AS ist_kosten_eur
 FROM modul_kostenkontrolle_buchungen_important
-GROUP BY mitarbeiter
-ORDER BY actual_hours DESC
-LIMIT 10;
-
--- Monthly invoice throughput
-SELECT DATE_FORMAT(STR_TO_DATE(invoice_date, '%Y-%m-%d'), '%Y-%m') AS month,
-       COUNT(*) AS invoice_count,
-       ROUND(SUM(amount)/100.0, 2) AS total_eur
-FROM modul_invoice_important
-WHERE invoice_date IS NOT NULL AND invoice_date > '2019-01-01'
-GROUP BY month
-ORDER BY month;
+GROUP BY mitarbeiter ORDER BY ist_stunden DESC LIMIT 10;
 
 -- Projects with most labor hours
 SELECT p.project_id, p.project_name1,
-       ROUND(SUM(b.iststd)/100.0, 1) AS hours
+       ROUND(SUM(b.iststd)/100.0, 1) AS stunden
 FROM modul_project_important p
 JOIN modul_kostenkontrolle_buchungen_important b ON b.projectid = p.project_id
 GROUP BY p.project_id, p.project_name1
-ORDER BY hours DESC
-LIMIT 10;
+ORDER BY stunden DESC LIMIT 10;
+
+-- Total invoiced vs paid (MySQL invoices, EUR)
+SELECT ROUND(SUM(amount)/100.0, 2) AS total_eur,
+       ROUND(SUM(paid_amount)/100.0, 2) AS bezahlt_eur
+FROM modul_invoice_important;
 """.strip()
 
 
@@ -292,44 +312,31 @@ def _bohnert_full_context() -> str:
 ## Bohnert — Business Context
 
 Bohnert is a German craftsmen company (Schreiner/Tischler = joinery/carpentry).
-The database (MySQL, `procmine`) covers their operational data from 2019 to mid-2024.
 
-### Business process (Quote → Project → Work → Invoice → Payment)
-1. **Angebot** (Quote) — offer created in `modul_offer_important`, linked to a project
-2. **Projekt** — master record in `modul_project_important`; contains technical fields for heating,
-   solar, and pump installations (many projects are installation/maintenance jobs)
-3. **Buchungen** (Labor bookings) — daily employee time entries in
-   `modul_kostenkontrolle_buchungen_important`; `iststd` = actual hours × 100
-4. **Rechnung** (Invoice) — partial invoices (Abschlagsrechnungen) and final invoices
-   (Schlussrechnung) in `modul_invoice_important`
-5. **Zahlung** (Payment) — individual payment receipts in `modul_invoice_paid_important`
+### Two data sources — use the right one per question type:
 
-### Key German field vocabulary
-- **Angebot** = Quote/Offer
-- **Abschlagsrechnung** = Partial/instalment invoice (1., 2., ...)
-- **Schlussrechnung** = Final/closing invoice
-- **Gutschrift** = Credit note
-- **Ist / Soll** = Actual / Planned
-- **iststd / sollstd** = Actual hours / Planned hours (stored ×100)
-- **Mitarbeiter** = Employee
-- **Kostenstelle** = Cost centre
-- **Buchung** = Booking/entry
-- **erfasst** = Created (timestamp)
-- **geaendert** = Last modified
-- **pstatus1/2/3** = Project status flags ('f'=false, 't'=true)
+**1. rechnung (SQLite)** — for CUSTOMER questions (KUNDENNR, invoice analysis, revenue)
+  - 453 invoice rows | 229 customers (KUNDENNR) | 296 internal project_ids
+  - Total gross: ~5.15M EUR (amounts in EUR — NOT cents)
+  - "Wie viele Projekte hat Kunde X?" → COUNT(*) per KUNDENNR (chart counts invoice rows)
+    Example: KUNDENNR 7364 has 11 Rechnungen (all project_id 40502)
 
-### Team (19 employees)
-Georg Bohnert, Luis Bohnert, Kletus Sackmann, Christian Wolter, Dominik Sackmann,
-Helmut Doll, Kevin Glassmann, Mirco Straub, Nicolas Schneider, Roberto Sean Kuhs,
-Simon Glauner, Thomas Schmiederer, Thomas Schneider, Thorsten Maurer, Tobias Zerr,
-Tsvetomir Mirchev, Feline Schirmer, Aushilfe Lehrling, Buchhaltung
+**2. MySQL procmine** — for EMPLOYEE/PROJECT/OFFER questions
+  - modul_kostenkontrolle_buchungen_important (15267 rows) — Mitarbeiter labor bookings
+  - modul_project_important (761 rows) — project master data
+  - modul_offer_important (689 rows) — quotes/Angebote
+  - modul_invoice_important (502 rows) — invoice lifecycle
+  - Amounts in CENTS (divide by 100 for EUR); hours ×100 (divide by 100)
 
-### Summary KPIs (as of mid-2024)
-- 761 projects, 689 quotes, 502 invoices
-- Total invoiced: ~55,777 EUR (note: amounts in DB are in cents ÷ 100)
-- Total paid: ~38,116 EUR | Outstanding: ~17,766 EUR
-- 418 fully paid, 50 partial, 39 unpaid invoices
-- 15,267 labor booking entries across 407 projects
+### Key German vocabulary
+- KUNDENNR = Customer number (in rechnung SQLite table)
+- Mitarbeiter = Employee (in modul_kostenkontrolle_buchungen_important)
+- Buchung = Labor booking/entry
+- iststd = Actual hours (×100 in MySQL)
+- Angebot = Quote/offer
+- Abschlagsrechnung / A-Kontorechnung = Partial invoice
+- Schlussrechnung = Final/closing invoice
+- difference_FAELLIG_LASTPAYDATE = days from due date to payment (negative = late)
 """.strip()
 
 
@@ -788,88 +795,71 @@ Base filter: t_lagervorgang.datum > '2020-01-01'
 """.strip(),
 
     "pm_bohnert_finance": """
-## SQL Grounding — Invoice & Payment Lifecycle (pm_bohnert_finance) — MySQL
+## SQL Grounding — Invoice & Payment Lifecycle (pm_bohnert_finance)
 
-Event log — activities per case (case_id = invoice_id):
-  'Abschlagsrechnung gestellt' → modul_invoice_important.invoice_date  (typ contains Abschlags/A-Konto)
-  'Rechnung erstellt'          → modul_invoice_important.invoice_date  (typ = 'Rechnung')
-  'Schlussrechnung gestellt'   → modul_invoice_important.invoice_date  (typ = 'Schlussrechnung')
-  'Gutschrift erstellt'        → modul_invoice_important.invoice_date  (typ = 'Gutschrift')
-  'Zahlung eingegangen'        → modul_invoice_paid_important.paid_date
-  'Rechnung offen'             → invoice_date + 1 day (sentinel for unpaid invoices)
+Uses rechnung SQLite table for customer/invoice data.
+Uses MySQL modul_invoice_important for lifecycle detail.
+NEVER join the two in one query.
 
-Key columns:
-  modul_invoice_important:  invoice_id (PK), invoice_date, typ, amount (cents), paid_amount (cents)
-  modul_invoice_paid_important: invoice_id (FK), paid_date, paid_amount (cents)
+### rechnung (SQLite) — amounts in EUR, use LIMIT N
+Case ID: RNUMMER
 
-IMPORTANT — amounts stored in CENTS: divide by 100.0 for EUR.
-Average payment time: 16.5 days. Outliers up to 358 days.
-Total invoiced: ~55,777 EUR | paid: ~38,116 EUR | outstanding: ~17,661 EUR
+-- Invoice type breakdown with payment status
+SELECT typ, status, COUNT(*) AS anzahl, ROUND(SUM(BETRAG), 2) AS betrag_eur
+FROM rechnung GROUP BY typ, status ORDER BY typ, status;
 
--- Open invoices (no payment record at all)
-SELECT i.invoice_id, i.invoice_date, i.typ,
-       ROUND(i.amount/100.0, 2) AS amount_eur
-FROM modul_invoice_important i
-LEFT JOIN modul_invoice_paid_important p ON p.invoice_id = i.invoice_id
-WHERE p.invoice_id IS NULL AND i.amount > 0
-ORDER BY STR_TO_DATE(i.invoice_date,'%Y-%m-%d') DESC
-LIMIT 20;
+-- Open invoices
+SELECT RNUMMER, KUNDENNR, BETRAG, invoice_date
+FROM rechnung WHERE status = 'OPEN' ORDER BY invoice_date DESC LIMIT 20;
 
--- Average days from invoice to payment by invoice type
-SELECT i.typ,
-       COUNT(*) AS n,
-       ROUND(AVG(DATEDIFF(p.paid_date, i.invoice_date)), 1) AS avg_days_to_pay,
-       MAX(DATEDIFF(p.paid_date, i.invoice_date)) AS max_days
+-- Late payments (paid after due date)
+SELECT RNUMMER, KUNDENNR, BETRAG, difference_FAELLIG_LASTPAYDATE AS tage_zu_spaet
+FROM rechnung WHERE difference_FAELLIG_LASTPAYDATE < 0
+ORDER BY difference_FAELLIG_LASTPAYDATE ASC LIMIT 20;
+
+-- Total invoiced vs paid vs outstanding
+SELECT ROUND(SUM(BETRAG), 2) AS total_brutto_eur,
+       ROUND(SUM(paid_amount), 2) AS total_bezahlt_eur,
+       ROUND(SUM(BETRAG) - SUM(paid_amount), 2) AS total_offen_eur
+FROM rechnung;
+
+### modul_invoice_important (MySQL) — amounts in CENTS, divide by 100
+-- Average days invoice → payment by type
+SELECT typ, COUNT(*) AS n,
+       ROUND(AVG(DATEDIFF(p.paid_date, i.invoice_date)), 1) AS avg_tage
 FROM modul_invoice_important i
 JOIN modul_invoice_paid_important p ON p.invoice_id = i.invoice_id
-WHERE i.invoice_date NOT LIKE '%1111%' AND p.paid_date NOT LIKE '%1111%'
-GROUP BY i.typ ORDER BY avg_days_to_pay DESC;
+WHERE i.invoice_date IS NOT NULL AND p.paid_date IS NOT NULL
+GROUP BY i.typ ORDER BY avg_tage DESC;
 """.strip(),
 
     "pm_bohnert_project_lifecycle": """
-## SQL Grounding — Project Lifecycle (pm_bohnert_project_lifecycle) — MySQL
+## SQL Grounding — Project Lifecycle (pm_bohnert_project_lifecycle)
 
-Event log — activities per case (case_id = project_id):
-  'Angebot erstellt'              → modul_offer_important.offer_date (first offer per project)
-  'Projekt angelegt'              → modul_project_important.project_date
-  'Arbeit begonnen'               → MIN(modul_kostenkontrolle_buchungen_important.datum)
-  'Arbeit abgeschlossen'          → MAX(datum) per project (only if multi-day)
-  'Abschlagsrechnung gestellt'    → first invoice where typ contains Abschlags/A-Konto
-  'Rechnung gestellt'             → first Rechnung/Schlussrechnung per project
-  'Zahlung eingegangen'           → first payment per project
-  'Angebot nicht abgerechnet'     → sentinel: offer exists but no invoice ever raised
+Uses rechnung (SQLite) for customer/revenue. Uses MySQL for project/labor detail.
+NEVER join the two in one query.
 
-Key numbers: 761 projects, 297 with full cycle (offer→booking→invoice→payment),
-  243 projects with offer but NO invoice — these show as dead-end paths.
-  Avg days offer→first invoice: 134 days. Avg days booking→invoice: 155 days.
+### rechnung (SQLite) — "Wie viele Projekte hat Kunde X?" means COUNT(*) per KUNDENNR
+-- KUNDENNR 7364 has 11 Rechnungen (all one project_id = 40502 but 11 invoice rows)
+SELECT COUNT(*) AS anzahl_projekte FROM rechnung WHERE KUNDENNR = 7364;
 
-IMPORTANT — amounts stored in CENTS: divide by 100.0 for EUR.
+-- Invoices/projects per customer
+SELECT KUNDENNR, COUNT(*) AS anzahl_projekte, ROUND(SUM(BETRAG), 2) AS umsatz_eur
+FROM rechnung WHERE KUNDENNR IS NOT NULL
+GROUP BY KUNDENNR ORDER BY anzahl_projekte DESC;
 
--- Projects with offer but no invoice (stalled pipeline)
-SELECT p.project_id, p.project_name1, MIN(o.offer_date) AS offer_date
+### MySQL — project + labor detail (amounts in CENTS ÷100, hours ×100 ÷100)
+-- Projects with most labor hours
+SELECT p.project_id, p.project_name1,
+       ROUND(SUM(b.iststd)/100.0, 1) AS ist_stunden
 FROM modul_project_important p
-JOIN modul_offer_important o ON o.project_id = p.project_id
-LEFT JOIN modul_invoice_important i ON i.project_id = p.project_id
-WHERE i.invoice_id IS NULL
-GROUP BY p.project_id, p.project_name1
-ORDER BY offer_date DESC LIMIT 20;
+JOIN modul_kostenkontrolle_buchungen_important b ON b.projectid = p.project_id
+GROUP BY p.project_id, p.project_name1 ORDER BY ist_stunden DESC LIMIT 10;
 
--- Average project duration (first booking to last payment)
-SELECT
-  ROUND(AVG(DATEDIFF(p.paid_date, b.first_booking)), 1) AS avg_project_days,
-  COUNT(*) AS n
-FROM (
-  SELECT projectid, MIN(datum) AS first_booking
-  FROM modul_kostenkontrolle_buchungen_important GROUP BY projectid
-) b
-JOIN (
-  SELECT i.project_id, MAX(p.paid_date) AS paid_date
-  FROM modul_invoice_important i
-  JOIN modul_invoice_paid_important p ON p.invoice_id = i.invoice_id
-  GROUP BY i.project_id
-) p ON p.project_id = b.projectid
-WHERE b.first_booking NOT LIKE '%1111%' AND p.paid_date NOT LIKE '%1111%'
-  AND DATEDIFF(p.paid_date, b.first_booking) BETWEEN 0 AND 1500;
+-- Top employees by hours worked
+SELECT mitarbeiter, ROUND(SUM(iststd)/100.0, 1) AS stunden
+FROM modul_kostenkontrolle_buchungen_important
+GROUP BY mitarbeiter ORDER BY stunden DESC LIMIT 10;
 """.strip(),
 }
 
@@ -1081,6 +1071,13 @@ FINANCIAL ANALYSIS (Order-level P&L and Cost Centers)
                       TIMERECORDS.TIR_ORC_ID → ORDERCALCULATIONS.ORC_ID (link hours to order)
                       WORK-EFFORT PER ORDER + CUSTOMER: JOIN TIMERECORDS tir ON tir.TIR_ORC_ID = orc.ORC_ID,
                         then JOIN ADDRESSDATA ada ON ada.ADA_ID = orc.ORC_ADA_ID
+                      !! DOUBLE-ROW WARNING !!
+                      Each order has TWO ORC rows per calc run: one where ORC_SUM_CUSTOMERINVOICE_GROSS
+                      is filled and one where it is NULL. ORC_POST_PROFITMARGINSUM is set to the SAME
+                      value in BOTH rows. Summing without a filter doubles every profit figure.
+                      ALWAYS add WHERE ORC_SUM_CUSTOMERINVOICE_GROSS IS NOT NULL when aggregating
+                      ORC_POST_PROFITMARGINSUM, ORC_POST_LABOURCOSTS, ORC_POST_MATERIALCOSTS,
+                      or ORC_POST_OWNCOSTS to avoid double-counting.
 
   PROFITANALYSIS    — Pre-computed P&L snapshots (~120,400 rows, multiple runs per order)
                       PRA_ID=analysis_id, PRA_PRR_ID→PROFITANALYSISRUN.PRR_ID (run/period)
@@ -1722,7 +1719,10 @@ _GB_GROUNDING_KEYWORDS: List[tuple] = [
                                  "auftragsbestätigung", "zahlungseingang",
                                  "delivery billing", "geliefert", "lieferung"]),
     ("pm_gb_ar_invoice",       ["kundenrechnung", "debitoren", "mahnung",
-                                 "zahlungsverzug", "forderung", "kundenforderung"]),
+                                 "zahlungsverzug", "forderung", "kundenforderung",
+                                 "rechnungen", "offene rechnung", "rechnung offen",
+                                 "ausstehende rechnung", "unbezahlte rechnung",
+                                 "noch offen"]),
     ("pm_gb_order_lifecycle",  ["statusübergang", "statuswechsel", "auftragsworkflow",
                                  "auftragsstatus", "offen ohne statuswechsel"]),
     ("bi_gb_clients",          ["kunde", "projekt", "kundenprojekt", "auftragsverteilung",
@@ -1792,6 +1792,16 @@ def _pm_perspective_context(perspective_id: str) -> str:
     return "\n".join(lines)
 
 
+def _bohnert_dispatch(sql: str, max_rows: int = 500) -> Dict[str, Any]:
+    """Route Bohnert SQL to the right backend:
+    - 'rechnung' table → Bohnert FastAPI SQLite (RECHNUNG CSV with KUNDENNR)
+    - Everything else  → MySQL procmine (projects, Mitarbeiter, buchungen, offers)
+    """
+    if re.search(r'\brechnung\b', sql, re.IGNORECASE):
+        return execute_sql_safe_bohnert_csv(sql, max_rows=max_rows)
+    return execute_sql_safe_mysql(sql, max_rows=max_rows)
+
+
 def _dispatch_tool(name: str, args: Dict[str, Any], partner: Optional[str] = None) -> Dict[str, Any]:
     if name == "execute_sql_safe":
         sql      = args.get("sql", "")
@@ -1799,7 +1809,7 @@ def _dispatch_tool(name: str, args: Dict[str, Any], partner: Optional[str] = Non
         if _is_gottsberg(partner):
             return execute_sql_safe_firebird(sql, max_rows=max_rows)
         if _is_bohnert(partner):
-            return execute_sql_safe_mysql(sql, max_rows=max_rows)
+            return _bohnert_dispatch(sql, max_rows=max_rows)
         return execute_sql_safe(sql, max_rows=max_rows)
     return {"error": f"Unknown tool '{name}'"}
 
@@ -3124,7 +3134,7 @@ async def chat_v2(req: ChatV2Request):
             if _is_gottsberg(active_partner):
                 _sql_exec = execute_sql_safe_firebird
             elif _is_bohnert(active_partner):
-                _sql_exec = execute_sql_safe_mysql
+                _sql_exec = _bohnert_dispatch
             else:
                 _sql_exec = execute_sql_safe
 

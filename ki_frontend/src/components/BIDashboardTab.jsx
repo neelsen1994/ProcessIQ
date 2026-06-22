@@ -13,6 +13,8 @@ const BIGClientsTab   = lazy(() => import("./bi/gottsberg/BIGClientsTab"));
 const BIGCoworkersTab = lazy(() => import("./bi/gottsberg/BIGCoworkersTab"));
 const BIGMaterialsTab = lazy(() => import("./bi/gottsberg/BIGMaterialsTab"));
 
+const BIBFinanceTab = lazy(() => import("./bi/bohnert/BIBFinanceTab"));
+
 const KS_TAB_LABELS = [
   "Finance & Liquidity",
   "Clients & Projects",
@@ -26,6 +28,10 @@ const GOTTSBERG_TAB_LABELS = [
   "Clients & Projects",
   "Coworkers & Resources",
   "Materials",
+];
+
+const BOHNERT_TAB_LABELS = [
+  "Daten Visualisierung",
 ];
 
 const Loader = () => (
@@ -45,7 +51,10 @@ const ComingSoon = ({ label }) => (
 const BIDashboardTab = ({ biSubTab, setBiSubTab, biFilters, updateBiFilter, onOptionsReady, partnerType }) => {
   const { t } = useLanguage();
   const isGottsberg = partnerType === "gottsberg";
-  const tabLabels = isGottsberg ? GOTTSBERG_TAB_LABELS : KS_TAB_LABELS;
+  const isBohnert   = partnerType === "bohnert";
+  const tabLabels = isGottsberg ? GOTTSBERG_TAB_LABELS
+    : isBohnert ? BOHNERT_TAB_LABELS
+    : KS_TAB_LABELS;
 
   const passProps = (tabKey) => ({
     filters:        biFilters[tabKey],
@@ -71,6 +80,12 @@ const BIDashboardTab = ({ biSubTab, setBiSubTab, biFilters, updateBiFilter, onOp
     </>
   );
 
+  const renderBohnert = () => (
+    <>
+      {biSubTab === 0 && <BIBFinanceTab {...passProps("bBFinance")} />}
+    </>
+  );
+
   return (
     <Box sx={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
       <Tabs
@@ -87,7 +102,9 @@ const BIDashboardTab = ({ biSubTab, setBiSubTab, biFilters, updateBiFilter, onOp
 
       <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
         <Suspense fallback={<Loader />}>
-          {isGottsberg ? renderGottsberg() : renderKonz()}
+          {isGottsberg ? renderGottsberg()
+            : isBohnert ? renderBohnert()
+            : renderKonz()}
         </Suspense>
       </Box>
     </Box>

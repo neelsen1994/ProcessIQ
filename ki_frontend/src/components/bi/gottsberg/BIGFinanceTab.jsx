@@ -132,10 +132,10 @@ const BIGFinanceTab = ({ filters, onOptionsReady }) => {
         ...LAYOUT_BASE,
         title: { text: "Invoice Aging by Month & Status", font: { size: 13 } },
         barmode: invChart === "group" ? "group" : "stack",
-        xaxis: { tickangle: -45 },
-        yaxis: { title: invMetric === "invoice_count" ? "Count" : "€" },
+        xaxis: { title: { text: "Monat", standoff: 12 }, tickangle: -45, automargin: true },
+        yaxis: { title: { text: invMetric === "invoice_count" ? "Anzahl" : "€", standoff: 8 } },
         ...(showCumulative && invChart !== "line"
-          ? { yaxis2: { title: "Cum. Outstanding (€)", overlaying: "y", side: "right" } }
+          ? { yaxis2: { title: { text: "Kum. Ausstehend (€)", standoff: 8 }, overlaying: "y", side: "right" } }
           : {}),
         legend: { orientation: "h", y: -0.2 },
       },
@@ -194,9 +194,9 @@ const BIGFinanceTab = ({ filters, onOptionsReady }) => {
       layout: {
         ...LAYOUT_BASE,
         title: { text: "Avg Days Overdue Trend", font: { size: 13 } },
-        xaxis: { tickangle: -45 },
-        yaxis:  { title: "Avg Days" },
-        yaxis2: { title: "Gross (€)", overlaying: "y", side: "right" },
+        xaxis: { title: { text: "Monat", standoff: 12 }, tickangle: -45, automargin: true },
+        yaxis:  { title: { text: "Ø Tage", standoff: 8 } },
+        yaxis2: { title: { text: "Brutto (€)", standoff: 8 }, overlaying: "y", side: "right" },
         legend: { orientation: "h", y: -0.2 },
       },
     };
@@ -223,7 +223,8 @@ const BIGFinanceTab = ({ filters, onOptionsReady }) => {
       layout: {
         ...LAYOUT_BASE,
         title: { text: "Monthly Labour Cost (CCR)", font: { size: 13 } },
-        xaxis: { tickangle: -45 },
+        xaxis: { title: { text: "Monat", standoff: 12 }, tickangle: -45, automargin: true },
+        yaxis: { title: { text: "€", standoff: 8 } },
         legend: { orientation: "h", y: -0.2 },
       },
     };
@@ -239,7 +240,8 @@ const BIGFinanceTab = ({ filters, onOptionsReady }) => {
       layout: {
         ...LAYOUT_BASE,
         title: { text: "Monthly Booked Hours", font: { size: 13 } },
-        xaxis: { tickangle: -45 },
+        xaxis: { title: { text: "Monat", standoff: 12 }, tickangle: -45, automargin: true },
+        yaxis: { title: { text: "Stunden", standoff: 8 } },
         legend: { orientation: "h", y: -0.2 },
       },
     };
@@ -254,8 +256,8 @@ const BIGFinanceTab = ({ filters, onOptionsReady }) => {
       layout: {
         ...LAYOUT_BASE,
         title: { text: "Labour Cost per Hour", font: { size: 13 } },
-        xaxis: { tickangle: -45 },
-        yaxis: { title: "€ / hour" },
+        xaxis: { title: { text: "Monat", standoff: 12 }, tickangle: -45, automargin: true },
+        yaxis: { title: { text: "€ / Stunde", standoff: 8 } },
       },
     };
 
@@ -285,7 +287,8 @@ const BIGFinanceTab = ({ filters, onOptionsReady }) => {
         ...LAYOUT_BASE,
         title: { text: "Supplier Invoices by Month", font: { size: 13 } },
         barmode: "overlay",
-        xaxis: { tickangle: -45 },
+        xaxis: { title: { text: "Monat", standoff: 12 }, tickangle: -45, automargin: true },
+        yaxis: { title: { text: "€", standoff: 8 } },
         legend: { orientation: "h", y: -0.2 },
       },
     };
@@ -319,7 +322,7 @@ const BIGFinanceTab = ({ filters, onOptionsReady }) => {
             marker: {
               color: ccOut,
               colorscale: [[0, "#1a9850"], [0.5, "#ffffbf"], [1, "#d73027"]],
-              colorbar: { title: "Outstanding (€)" },
+              colorbar: { title: { text: "Ausstehend (€)" } },
             },
             hovertemplate: "%{y}<br>Gross: %{x:,.0f} €<extra></extra>",
           }]
@@ -328,7 +331,7 @@ const BIGFinanceTab = ({ filters, onOptionsReady }) => {
         ...LAYOUT_BASE,
         title: { text: "Top 15 Cost Centers — Supplier Liabilities", font: { size: 13 } },
         margin: { l: 90, r: 30, t: 40, b: 40 },
-        xaxis: { title: "Total Gross (€)" },
+        xaxis: { title: { text: "Bruttogesamt (€)" } },
       },
     };
 
@@ -359,8 +362,8 @@ const BIGFinanceTab = ({ filters, onOptionsReady }) => {
         ...LAYOUT_BASE,
         title: { text: "Revenue vs Cost (Monthly)", font: { size: 13 } },
         barmode: "group",
-        xaxis: { tickangle: -45 },
-        yaxis: { title: "€" },
+        xaxis: { title: { text: "Monat", standoff: 12 }, tickangle: -45, automargin: true },
+        yaxis: { title: { text: "€", standoff: 8 } },
         legend: { orientation: "h", y: -0.2 },
       },
     };

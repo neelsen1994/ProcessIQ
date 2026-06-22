@@ -165,8 +165,8 @@ const BIGMaterialsTab = ({ filters, onOptionsReady }) => {
           font: { size: 13 },
         },
         barmode: monChart === "bar" ? "stack" : undefined,
-        xaxis: { tickangle: -45 },
-        yaxis: { title: monMetric === "total_cost" ? "€" : "Count/Qty" },
+        xaxis: { title: { text: "Monat", standoff: 12 }, tickangle: -45, automargin: true },
+        yaxis: { title: { text: monMetric === "total_cost" ? "€" : "Anzahl/Menge", standoff: 8 } },
         legend: { orientation: "h", y: -0.25 },
       },
     };
@@ -225,7 +225,7 @@ const BIGMaterialsTab = ({ filters, onOptionsReady }) => {
         title: { text: `Top ${topN || 20} Materials by ${topMetric === "total_cost" ? "Total Cost" : topMetric === "usage_count" ? "Usage Count" : "Quantity"}`, font: { size: 13 } },
         barmode: "stack",
         margin: { l: 230, r: 30, t: 40, b: 40 },
-        xaxis: { title: topMetric === "total_cost" ? "€" : "Count/Qty" },
+        xaxis: { title: { text: topMetric === "total_cost" ? "€" : "Anzahl/Menge", standoff: 8 }, automargin: true },
         legend: { orientation: "h", y: -0.2 },
       },
     };
@@ -274,7 +274,7 @@ const BIGMaterialsTab = ({ filters, onOptionsReady }) => {
         title: { text: "Top 20 In-stock Items", font: { size: 13 } },
         barmode: "stack",
         margin: { l: 220, r: 30, t: 40, b: 40 },
-        xaxis: { title: "Quantity" },
+        xaxis: { title: { text: "Menge" } },
         legend: { orientation: "h", y: -0.2 },
       },
     };

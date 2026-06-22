@@ -173,7 +173,12 @@ const BIFinanceTab = ({ filters, onOptionsReady }) => {
         y: buckets,
         marker: { color: BUCKET_COLORS },
       }],
-      layout: { ...LAYOUT_BASE, title: { text: t("finOverdueByAge"), font: { size: 13 } } },
+      layout: {
+        ...LAYOUT_BASE,
+        title: { text: t("finOverdueByAge"), font: { size: 13 } },
+        xaxis: { title: { text: "Überfälligkeit (Tage)" } },
+        yaxis: { title: { text: "Anzahl Rechnungen", standoff: 8 } },
+      },
     };
 
     // 3. Cost center treemap — respects ccSources filter
@@ -233,7 +238,8 @@ const BIFinanceTab = ({ filters, onOptionsReady }) => {
       layout: {
         ...LAYOUT_BASE,
         title: { text: t("finQuarterlyHeatmap"), font: { size: 13 } },
-        xaxis: { tickangle: -45 },
+        xaxis: { title: { text: "Quartal", standoff: 12 }, tickangle: -45 , automargin: true },
+        yaxis: { title: { text: "Kostenstelle", standoff: 8 } },
       },
     };
 
@@ -255,8 +261,8 @@ const BIFinanceTab = ({ filters, onOptionsReady }) => {
       layout: {
         ...LAYOUT_BASE,
         title: { text: t("finMonthlyTrend"), font: { size: 13 } },
-        xaxis: { tickangle: -45 },
-        yaxis: { title: "€" },
+        xaxis: { title: { text: "Monat", standoff: 12 }, tickangle: -45 , automargin: true },
+        yaxis: { title: { text: "€", standoff: 8 } },
       },
     };
 

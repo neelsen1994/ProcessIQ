@@ -1,7 +1,11 @@
 import React, { useEffect, useState, useMemo } from "react";
 import {
-  Alert, Box, Card, CardContent, CircularProgress, Grid, Paper, Typography,
+  Accordion, AccordionDetails, AccordionSummary,
+  Alert, Box, Card, CardContent, CircularProgress, Grid, Paper,
+  Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
+  Typography,
 } from "@mui/material";
+import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import { Plot } from "../../plot";
 import { biServiceApi } from "../../api";
 import { useLanguage } from "../../i18n/LanguageContext";
@@ -46,7 +50,9 @@ const BICoworkersTab = ({ filters, onOptionsReady }) => {
       .finally(() => setLoading(false));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const { yearRange, teamNames: fTeams, months: fMonths, statuses: fStat } = filters;
+  const { yearRange, teamNames: fTeams, months: fMonths, statuses: fStat,
+          prodChartType = "Linie", heatmapMetric = "performance",
+          compMetric = "performance", compAgg = "Mittel" } = filters;
 
   const filtered = useMemo(
     () =>
@@ -95,7 +101,7 @@ const BICoworkersTab = ({ filters, onOptionsReady }) => {
       return { productivity: empty, prodPie: empty, npTrend: empty, heatmap: empty, absence: empty, comparison: empty };
     }
 
-    // 1. Productivity line: performance % per period per team
+    // 1. Productivity line/area/bar: performance % per period per team
     const periodMap = {};
     filtered.forEach((r) => {
       const period = `${r.year}-${String(r.month).padStart(2, "0")}`;
@@ -106,9 +112,11 @@ const BICoworkersTab = ({ filters, onOptionsReady }) => {
       periodMap[team][period].cnt += 1;
     });
     const allPeriods = [...new Set(filtered.map((r) => `${r.year}-${String(r.month).padStart(2, "0")}`))].sort();
+    const pType = prodChartType === "Balken" ? "bar" : "scatter";
+    const pMode = prodChartType === "Linie" ? "lines+markers" : prodChartType === "Fläche" ? "lines" : undefined;
+    const pFill = prodChartType === "Fläche" ? "tozeroy" : undefined;
     const prodTraces = Object.keys(periodMap).map((team) => ({
-      type: "scatter",
-      mode: "lines+markers",
+      type: pType, mode: pMode, fill: pFill,
       name: team,
       x: allPeriods,
       y: allPeriods.map((p) => {
@@ -122,8 +130,8 @@ const BICoworkersTab = ({ filters, onOptionsReady }) => {
       layout: {
         ...LAYOUT_BASE,
         title: { text: t("cowProductivity"), font: { size: 13 } },
-        xaxis: { tickangle: -45 },
-        yaxis: { title: "%" },
+        xaxis: { title: { text: "Monat", standoff: 12 }, tickangle: -45 , automargin: true },
+        yaxis: { title: { text: "Leistung (%)", standoff: 8 } },
         legend: { orientation: "v", yanchor: "top", y: 1, xanchor: "left", x: 1.02, bgcolor: "rgba(255,255,255,0.8)", bordercolor: "#e0e0e0", borderwidth: 1 },
         margin: { ...LAYOUT_BASE.margin, r: 150 },
       },
@@ -166,13 +174,13 @@ const BICoworkersTab = ({ filters, onOptionsReady }) => {
       layout: {
         ...LAYOUT_BASE,
         title: { text: t("cowNpTrend"), font: { size: 13 } },
-        xaxis: { tickangle: -45 },
-        yaxis: { title: "%", range: [0, 100] },
+        xaxis: { title: { text: "Monat", standoff: 12 }, tickangle: -45 , automargin: true },
+        yaxis: { title: { text: "Unproduktiv (%)", standoff: 8 }, range: [0, 100] },
         showlegend: false,
       },
     };
 
-    // 3. Heatmap: team × period (performance %)
+    // 3. Heatmap: team × period (configurable metric)
     const teamNames  = [...new Set(filtered.map((r) => r.team_name || "Unknown"))].sort();
     const hmPeriods  = [...new Set(filtered.map((r) => `${r.year}-${String(r.month).padStart(2, "0")}`))].sort();
     const hmAgg = {};
@@ -181,13 +189,17 @@ const BICoworkersTab = ({ filters, onOptionsReady }) => {
       const per = `${r.year}-${String(r.month).padStart(2, "0")}`;
       const key = `${t2}||${per}`;
       if (!hmAgg[key]) hmAgg[key] = { sum: 0, cnt: 0 };
-      hmAgg[key].sum += r.performance;
+      const raw = r[heatmapMetric] ?? 0;
+      hmAgg[key].sum += raw;
       hmAgg[key].cnt += 1;
     });
+    const isPerf = heatmapMetric === "performance";
     const hmZ = teamNames.map((tn) =>
       hmPeriods.map((p) => {
         const d = hmAgg[`${tn}||${p}`];
-        return d ? +((d.sum / d.cnt) * 100).toFixed(1) : 0;
+        if (!d) return 0;
+        const v = d.sum / d.cnt;
+        return +( isPerf ? (v * 100) : v ).toFixed(1);
       })
     );
     const heatmap = {
@@ -195,7 +207,8 @@ const BICoworkersTab = ({ filters, onOptionsReady }) => {
       layout: {
         ...LAYOUT_BASE,
         title: { text: t("cowHeatmap"), font: { size: 13 } },
-        xaxis: { tickangle: -45 },
+        xaxis: { title: { text: "Monat", standoff: 12 }, tickangle: -45 , automargin: true },
+        yaxis: { title: { text: "Team", standoff: 8 } },
       },
     };
 
@@ -225,45 +238,59 @@ const BICoworkersTab = ({ filters, onOptionsReady }) => {
       layout: {
         ...LAYOUT_BASE,
         title: { text: t("cowAbsence"), font: { size: 13 } },
-        xaxis: { tickangle: -45 },
-        yaxis: { title: "%" },
+        xaxis: { title: { text: "Monat", standoff: 12 }, tickangle: -45 , automargin: true },
+        yaxis: { title: { text: "Abwesenheit (%)", standoff: 8 } },
         legend: { orientation: "v", yanchor: "top", y: 1, xanchor: "left", x: 1.02, bgcolor: "rgba(255,255,255,0.8)", bordercolor: "#e0e0e0", borderwidth: 1 },
         margin: { ...LAYOUT_BASE.margin, r: 150 },
       },
     };
 
-    // 5. Team comparison bar (avg performance)
+    // 5. Team comparison bar (configurable metric + aggregation)
+    const aggFnLabel = { "Mittel": "mean", "Summe": "sum", "Max": "max", "Min": "min" };
+    const cAgg = aggFnLabel[compAgg] || "mean";
     const compMap = {};
     filtered.forEach((r) => {
       const team = r.team_name || "Unknown";
-      if (!compMap[team]) compMap[team] = { sum: 0, cnt: 0 };
-      compMap[team].sum += r.performance;
-      compMap[team].cnt += 1;
+      const val  = r[compMetric] ?? 0;
+      if (!compMap[team]) compMap[team] = { vals: [] };
+      compMap[team].vals.push(val);
     });
-    const compTeams = Object.keys(compMap).sort((a, b) => {
-      const avgA = compMap[a].sum / compMap[a].cnt;
-      const avgB = compMap[b].sum / compMap[b].cnt;
-      return avgB - avgA;
+    const aggValue = (vals) => {
+      if (cAgg === "sum")  return vals.reduce((s, v) => s + v, 0);
+      if (cAgg === "max")  return Math.max(...vals);
+      if (cAgg === "min")  return Math.min(...vals);
+      return vals.reduce((s, v) => s + v, 0) / vals.length;
+    };
+    const isCompPerf = compMetric === "performance";
+    const compTeams = Object.keys(compMap).sort((a, b) =>
+      aggValue(compMap[b].vals) - aggValue(compMap[a].vals)
+    );
+    const compValues = compTeams.map((tn) => {
+      const v = aggValue(compMap[tn].vals);
+      return +(isCompPerf ? v * 100 : v).toFixed(1);
     });
-    const compValues = compTeams.map((tn) => +((compMap[tn].sum / compMap[tn].cnt) * 100).toFixed(1));
+    const compYLabel = {
+      performance: "Ø Leistung (%)", abscence: "Abwesenheit",
+      sum_credit: "Gutschrift (€)", sum_used_realtime: "Echtzeit genutzt",
+      members_count: "Teamgröße",
+    }[compMetric] || compMetric;
     const comparison = {
       data: [{
-        type: "bar",
-        x: compTeams,
-        y: compValues,
+        type: "bar", x: compTeams, y: compValues,
         marker: { color: compValues, colorscale: "Turbo", showscale: false },
       }],
       layout: {
         ...LAYOUT_BASE,
         title: { text: t("cowComparison"), font: { size: 13 } },
-        xaxis: { tickangle: -30 },
-        yaxis: { title: "%" },
+        xaxis: { title: { text: "Team", standoff: 12 }, tickangle: -30, automargin: true },
+        yaxis: { title: { text: compYLabel, standoff: 8 } },
         showlegend: false,
+        margin: { ...LAYOUT_BASE.margin, b: 80 },
       },
     };
 
     return { productivity, prodPie, npTrend, heatmap, absence, comparison };
-  }, [filtered, t]);
+  }, [filtered, prodChartType, heatmapMetric, compMetric, compAgg, t]);
 
   if (loading) return (
     <Box sx={{ display: "flex", justifyContent: "center", p: 4 }}>
@@ -326,6 +353,43 @@ const BICoworkersTab = ({ filters, onOptionsReady }) => {
           </Paper>
         </Grid>
       </Grid>
+
+      <Accordion disableGutters elevation={0} sx={{ mt: 2, border: "1px solid", borderColor: "divider", borderRadius: 1 }}>
+        <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+          <Typography variant="subtitle2">📋 Teamdaten-Tabelle</Typography>
+        </AccordionSummary>
+        <AccordionDetails sx={{ p: 0 }}>
+          <TableContainer sx={{ maxHeight: 400 }}>
+            <Table size="small" stickyHeader>
+              <TableHead>
+                <TableRow>
+                  {["Team", "Jahr", "Monat", "Teamgröße", "Leistung (%)", "Abwesenheit", "Gutschrift", "Echtzeit", "Status"].map((h) => (
+                    <TableCell key={h} sx={{ fontWeight: 700, whiteSpace: "nowrap" }}>{h}</TableCell>
+                  ))}
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {filtered.slice(0, 500).map((r, i) => (
+                  <TableRow key={i} hover>
+                    <TableCell>{r.team_name}</TableCell>
+                    <TableCell>{r.year}</TableCell>
+                    <TableCell>{r.month}</TableCell>
+                    <TableCell>{r.members_count}</TableCell>
+                    <TableCell>{(r.performance * 100).toFixed(1)}</TableCell>
+                    <TableCell>{r.abscence}</TableCell>
+                    <TableCell>{r.sum_credit?.toFixed(0)}</TableCell>
+                    <TableCell>{r.sum_used_realtime?.toFixed(0)}</TableCell>
+                    <TableCell>{r.status}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </TableContainer>
+          <Typography variant="caption" sx={{ p: 1, display: "block", color: "text.secondary" }}>
+            {filtered.length.toLocaleString()} Datensätze{filtered.length > 500 ? " (erste 500 angezeigt)" : ""}
+          </Typography>
+        </AccordionDetails>
+      </Accordion>
     </Box>
   );
 };
