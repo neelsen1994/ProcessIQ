@@ -1,7 +1,11 @@
 import React, { useEffect, useState, useMemo } from "react";
 import {
-  Alert, Box, Card, CardContent, CircularProgress, Grid, Paper, Typography,
+  Accordion, AccordionDetails, AccordionSummary,
+  Alert, Box, Card, CardContent, CircularProgress, Grid, Paper,
+  Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
+  TextField, Typography,
 } from "@mui/material";
+import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import { Plot } from "../../plot";
 import { biServiceApi } from "../../api";
 import { useLanguage } from "../../i18n/LanguageContext";
@@ -12,6 +16,7 @@ const BISalesTab = ({ filters, onOptionsReady }) => {
   const [clients, setClients] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError]     = useState("");
+  const [tableSearch, setTableSearch] = useState("");
 
   useEffect(() => {
     setLoading(true);
@@ -52,7 +57,9 @@ const BISalesTab = ({ filters, onOptionsReady }) => {
       .finally(() => setLoading(false));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const { yearRange, countries: fCountries, custType, minRevenue, minProjects, topN } = filters;
+  const { yearRange, countries: fCountries, custType, minRevenue, minProjects, topN,
+          sortMetric = "Total Paid (€)", trendAgg = "Summe", trendChartType = "Linie",
+          countryMetric = "paid" } = filters;
 
   const filtered = useMemo(() => {
     return clients
@@ -80,10 +87,10 @@ const BISalesTab = ({ filters, onOptionsReady }) => {
     const recCount   = filtered.filter((c) => c._recurring).length;
 
     return [
-      { label: t("biTotalRevenue"),  value: fmtEur(totalRev) },
-      { label: t("biOutstanding"),   value: fmtEur(outstanding) },
-      { label: t("biRecurringClients"), value: String(recCount) },
-      { label: t("biCustNew"),       value: String(newCount) },
+      { label: t("biTotalRevenue"),       value: fmtEur(totalRev) },
+      { label: "Gesamt abgerechnet",      value: fmtEur(totalBill) },
+      { label: t("biOutstanding"),        value: fmtEur(outstanding) },
+      { label: "Neu / Wiederkehrend",     value: `${newCount} / ${recCount}` },
     ];
   }, [filtered, t]);
 
@@ -94,12 +101,16 @@ const BISalesTab = ({ filters, onOptionsReady }) => {
       return { topClients: empty, flopClients: empty, trend: empty, byCountry: empty, revPie: empty, collRate: empty };
     }
 
-    // Sort clients for top/flop
-    const sorted = [...filtered].sort((a, b) => b._paid - a._paid);
+    // Sort clients for top/flop by configurable sortMetric
+    const smColMap = { "Total Paid (€)": "_paid", "Total Billed (€)": "_billed", "Outstanding (€)": "_outstanding", "# Projects": "_numProj" };
+    const smYFnMap = { "Total Paid (€)": (c) => c._paid, "Total Billed (€)": (c) => c._billed, "Outstanding (€)": (c) => c._outstanding, "# Projects": (c) => c._numProj };
+    const smCol  = smColMap[sortMetric] || "_paid";
+    const smYFn  = smYFnMap[sortMetric] || ((c) => c._paid);
+    const smLabel = { "Total Paid (€)": "Umsatz (€)", "Total Billed (€)": "Abgerechnet (€)", "Outstanding (€)": "Ausstehend (€)", "# Projects": "Anzahl Projekte" }[sortMetric] || "Umsatz (€)";
+    const sorted = [...filtered].sort((a, b) => b[smCol] - a[smCol]);
     const topN_  = sorted.slice(0, topN);
     const flopN_ = [...sorted].reverse().slice(0, topN);
 
-    // Split array into two Plotly traces by customer type, preserving x-axis order via categoryarray
     const typeTraces = (arr, yFn) => {
       const names = arr.map((c) => c.name || c.customer_id || "?");
       const rec = arr.filter((c) => c._recurring);
@@ -114,90 +125,96 @@ const BISalesTab = ({ filters, onOptionsReady }) => {
     };
 
     // 1. Top N clients bar
-    const { traces: topTraces, categoryarray: topOrder } = typeTraces(topN_, (c) => c._paid);
+    const { traces: topTraces, categoryarray: topOrder } = typeTraces(topN_, smYFn);
     const topClients = {
       data: topTraces,
       layout: {
         ...LAYOUT_BASE,
         title: { text: t("salTopClients"), font: { size: 13 } },
-        xaxis: { tickangle: -30, categoryorder: "array", categoryarray: topOrder },
-        yaxis: { title: "€" },
-        showlegend: true,
-        legend: { orientation: "h", y: -0.35 },
+        xaxis: { title: { text: "Kunde", standoff: 12 }, tickangle: -30, categoryorder: "array", categoryarray: topOrder, automargin: true },
+        yaxis: { title: { text: smLabel, standoff: 8 } },
+        showlegend: true, legend: { orientation: "h", y: -0.35 },
         margin: { ...LAYOUT_BASE.margin, b: 110 },
       },
     };
 
     // 2. Flop N clients bar
-    const { traces: flopTraces, categoryarray: flopOrder } = typeTraces(flopN_, (c) => c._paid);
+    const { traces: flopTraces, categoryarray: flopOrder } = typeTraces(flopN_, smYFn);
     const flopClients = {
       data: flopTraces,
       layout: {
         ...LAYOUT_BASE,
         title: { text: `Bottom ${topN} — ${t("salTopClients")}`, font: { size: 13 } },
-        xaxis: { tickangle: -30, categoryorder: "array", categoryarray: flopOrder },
-        yaxis: { title: "€" },
-        showlegend: true,
-        legend: { orientation: "h", y: -0.35 },
+        xaxis: { title: { text: "Kunde", standoff: 12 }, tickangle: -30, categoryorder: "array", categoryarray: flopOrder, automargin: true },
+        yaxis: { title: { text: smLabel, standoff: 8 } },
+        showlegend: true, legend: { orientation: "h", y: -0.35 },
         margin: { ...LAYOUT_BASE.margin, b: 110 },
       },
     };
 
-    // 3. Revenue trend by year
-    const yearMap = {};
-    filtered.forEach((c) => {
-      c._fProjects.forEach((p) => {
-        if (!p._year) return;
-        if (!yearMap[p._year]) yearMap[p._year] = { paid: 0, billed: 0 };
-        yearMap[p._year].paid   += p._paid;
-        yearMap[p._year].billed += p._billed;
-      });
+    // 3. Revenue trend by year — configurable aggregation + chart type
+    const trendRows = [];
+    filtered.forEach((c) => c._fProjects.forEach((p) => {
+      if (p._year) trendRows.push({ year: p._year, paid: p._paid || 0, billed: p._billed || 0 });
+    }));
+    const trendYearMap = {};
+    trendRows.forEach((r) => {
+      if (!trendYearMap[r.year]) trendYearMap[r.year] = { vals_paid: [], vals_billed: [] };
+      trendYearMap[r.year].vals_paid.push(r.paid);
+      trendYearMap[r.year].vals_billed.push(r.billed);
     });
-    const sortedYears = Object.keys(yearMap).map(Number).sort();
+    const aggFn = (vals) => {
+      if (trendAgg === "Mittel") return vals.length ? vals.reduce((s, v) => s + v, 0) / vals.length : 0;
+      if (trendAgg === "Anzahl") return vals.length;
+      return vals.reduce((s, v) => s + v, 0);
+    };
+    const sortedYears = Object.keys(trendYearMap).map(Number).sort();
+    const tType = trendChartType === "Balken" ? "bar" : "scatter";
+    const tMode = trendChartType === "Linie" ? "lines+markers" : trendChartType === "Fläche" ? "lines" : undefined;
+    const tFill = trendChartType === "Fläche" ? "tozeroy" : undefined;
     const trend = sortedYears.length > 0
       ? {
           data: [
-            {
-              type: "scatter", mode: "lines+markers", name: "Revenue (€)",
-              x: sortedYears, y: sortedYears.map((yr) => yearMap[yr].paid),
-              line: { color: "#4caf50" },
-            },
-            {
-              type: "scatter", mode: "lines+markers", name: "Billed (€)",
-              x: sortedYears, y: sortedYears.map((yr) => yearMap[yr].billed),
-              line: { color: "#1976d2" },
-            },
+            { type: tType, mode: tMode, fill: tFill, name: "Umsatz (€)",
+              x: sortedYears, y: sortedYears.map((yr) => aggFn(trendYearMap[yr].vals_paid)),
+              marker: { color: "#4caf50" }, line: { color: "#4caf50" } },
+            { type: tType, mode: tMode, fill: tFill, name: "Abgerechnet (€)",
+              x: sortedYears, y: sortedYears.map((yr) => aggFn(trendYearMap[yr].vals_billed)),
+              marker: { color: "#1976d2" }, line: { color: "#1976d2" } },
           ],
           layout: {
             ...LAYOUT_BASE,
             title: { text: t("salRevenueTrend"), font: { size: 13 } },
-            yaxis: { title: "€" },
+            xaxis: { title: { text: "Jahr", standoff: 8 }, automargin: true },
+            yaxis: { title: { text: "€", standoff: 8 } },
             legend: { orientation: "h", y: -0.2 },
+            barmode: trendChartType === "Balken" ? "group" : undefined,
           },
         }
       : empty;
 
-    // 4. Revenue by country bar
+    // 4. Revenue by country bar — configurable metric
     const ctryMap = {};
     filtered.forEach((c) => {
       const ctry = c.country || "Unknown";
-      if (!ctryMap[ctry]) ctryMap[ctry] = 0;
-      ctryMap[ctry] += c._paid;
+      if (!ctryMap[ctry]) ctryMap[ctry] = { paid: 0, billed: 0, clients: 0 };
+      ctryMap[ctry].paid    += c._paid;
+      ctryMap[ctry].billed  += c._billed;
+      ctryMap[ctry].clients += 1;
     });
-    const ctryKeys = Object.keys(ctryMap).sort((a, b) => ctryMap[b] - ctryMap[a]);
+    const ctryMetricLabel = { paid: "Umsatz (€)", billed: "Abgerechnet (€)", clients: "Anzahl Kunden" }[countryMetric] || "Umsatz (€)";
+    const ctryKeys = Object.keys(ctryMap).sort((a, b) => ctryMap[b][countryMetric] - ctryMap[a][countryMetric]);
     const byCountry = ctryKeys.length > 0
       ? {
           data: [{
-            type: "bar",
-            x: ctryKeys,
-            y: ctryKeys.map((k) => ctryMap[k]),
+            type: "bar", x: ctryKeys, y: ctryKeys.map((k) => ctryMap[k][countryMetric]),
             marker: { color: "#457B9D" },
           }],
           layout: {
             ...LAYOUT_BASE,
             title: { text: t("salByCountry"), font: { size: 13 } },
-            yaxis: { title: "€" },
-            xaxis: { tickangle: -30 },
+            xaxis: { title: { text: "Land", standoff: 12 }, tickangle: -30, automargin: true },
+            yaxis: { title: { text: ctryMetricLabel, standoff: 8 } },
           },
         }
       : empty;
@@ -233,8 +250,8 @@ const BISalesTab = ({ filters, onOptionsReady }) => {
           layout: {
             ...LAYOUT_BASE,
             title: { text: t("salCollRate") + (medColl != null ? ` (Median: ${medColl.toFixed(1)}%)` : ""), font: { size: 13 } },
-            xaxis: { title: "Collection Rate (%)" },
-            yaxis: { title: "Clients" },
+            xaxis: { title: { text: "Zahlungsquote (%)" } },
+            yaxis: { title: { text: "Kunden", standoff: 8 } },
             barmode: "overlay",
             showlegend: true,
             legend: { orientation: "h", y: -0.3 },
@@ -247,7 +264,7 @@ const BISalesTab = ({ filters, onOptionsReady }) => {
       : empty;
 
     return { topClients, flopClients, trend, byCountry, revPie, collRate };
-  }, [filtered, topN, t]);
+  }, [filtered, topN, sortMetric, trendAgg, trendChartType, countryMetric, t]);
 
   if (loading) return (
     <Box sx={{ display: "flex", justifyContent: "center", p: 4 }}>
@@ -310,6 +327,50 @@ const BISalesTab = ({ filters, onOptionsReady }) => {
           </Paper>
         </Grid>
       </Grid>
+
+      <Accordion disableGutters elevation={0} sx={{ mt: 2, border: "1px solid", borderColor: "divider", borderRadius: 1 }}>
+        <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+          <Typography variant="subtitle2">📋 Alle Kunden</Typography>
+        </AccordionSummary>
+        <AccordionDetails sx={{ p: 1 }}>
+          <TextField
+            size="small" label="Kundennamen suchen" variant="outlined" fullWidth sx={{ mb: 1 }}
+            value={tableSearch} onChange={(e) => setTableSearch(e.target.value)}
+          />
+          <TableContainer sx={{ maxHeight: 400 }}>
+            <Table size="small" stickyHeader>
+              <TableHead>
+                <TableRow>
+                  {["Kunde", "Land", "Stadt", "Projekte", "Abgerechnet (€)", "Bezahlt (€)", "Ausstehend (€)", "Typ", "Zahlungsquote (%)"].map((h) => (
+                    <TableCell key={h} sx={{ fontWeight: 700, whiteSpace: "nowrap" }}>{h}</TableCell>
+                  ))}
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {filtered
+                  .filter((c) => !tableSearch || (c.name || "").toLowerCase().includes(tableSearch.toLowerCase()))
+                  .sort((a, b) => b._paid - a._paid)
+                  .map((c, i) => (
+                    <TableRow key={i} hover>
+                      <TableCell>{c.name || c.customer_id}</TableCell>
+                      <TableCell>{c.country}</TableCell>
+                      <TableCell>{c.city}</TableCell>
+                      <TableCell>{c._numProj}</TableCell>
+                      <TableCell>{fmtEur(c._billed)}</TableCell>
+                      <TableCell>{fmtEur(c._paid)}</TableCell>
+                      <TableCell>{fmtEur(c._outstanding)}</TableCell>
+                      <TableCell>{c._recurring ? "Wiederkehrend" : "Neu"}</TableCell>
+                      <TableCell>{c._billed > 0 ? ((c._paid / c._billed) * 100).toFixed(1) : "—"}%</TableCell>
+                    </TableRow>
+                  ))}
+              </TableBody>
+            </Table>
+          </TableContainer>
+          <Typography variant="caption" sx={{ mt: 0.5, display: "block", color: "text.secondary" }}>
+            {filtered.length.toLocaleString()} Kunden angezeigt
+          </Typography>
+        </AccordionDetails>
+      </Accordion>
     </Box>
   );
 };

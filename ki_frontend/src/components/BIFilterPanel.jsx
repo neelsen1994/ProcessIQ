@@ -236,6 +236,43 @@ const CoworkersFilters = ({ filters, update, options }) => {
           />
         </>
       )}
+
+      <SectionLabel text="📊 Diagrammoptionen" />
+      <SectionLabel text="Diagrammtyp (Produktivität)" />
+      <TextField select size="small" fullWidth value={filters.prodChartType || "Linie"}
+        onChange={(e) => update({ prodChartType: e.target.value })}>
+        <MenuItem value="Linie">Linie</MenuItem>
+        <MenuItem value="Fläche">Fläche</MenuItem>
+        <MenuItem value="Balken">Balken</MenuItem>
+      </TextField>
+
+      <SectionLabel text="Heatmap-Kennzahl" />
+      <TextField select size="small" fullWidth value={filters.heatmapMetric || "performance"}
+        onChange={(e) => update({ heatmapMetric: e.target.value })}>
+        <MenuItem value="performance">Leistung (%)</MenuItem>
+        <MenuItem value="abscence">Abwesenheit</MenuItem>
+        <MenuItem value="sum_credit">Gutschrift</MenuItem>
+        <MenuItem value="members_count">Teamgröße</MenuItem>
+      </TextField>
+
+      <SectionLabel text="Vergleichskennzahl" />
+      <TextField select size="small" fullWidth value={filters.compMetric || "performance"}
+        onChange={(e) => update({ compMetric: e.target.value })}>
+        <MenuItem value="performance">Leistung</MenuItem>
+        <MenuItem value="abscence">Abwesenheit</MenuItem>
+        <MenuItem value="sum_credit">Gutschrift</MenuItem>
+        <MenuItem value="sum_used_realtime">Echtzeit genutzt</MenuItem>
+        <MenuItem value="members_count">Teamgröße</MenuItem>
+      </TextField>
+
+      <SectionLabel text="Aggregation (Vergleich)" />
+      <TextField select size="small" fullWidth value={filters.compAgg || "Mittel"}
+        onChange={(e) => update({ compAgg: e.target.value })}>
+        <MenuItem value="Mittel">Mittel</MenuItem>
+        <MenuItem value="Summe">Summe</MenuItem>
+        <MenuItem value="Max">Max</MenuItem>
+        <MenuItem value="Min">Min</MenuItem>
+      </TextField>
     </>
   );
 };
@@ -275,14 +312,63 @@ const MaterialFilters = ({ filters, update, options }) => {
       />
 
       <SectionLabel text={t("biProcAgg")} />
-      <TextField
-        select size="small" fullWidth
-        value={filters.procAgg}
-        onChange={(e) => update({ procAgg: e.target.value })}
-      >
-        <MenuItem value="Monthly">{t("biProcMonthly") || "Monthly"}</MenuItem>
-        <MenuItem value="Quarterly">{t("biProcQuarterly") || "Quarterly"}</MenuItem>
-        <MenuItem value="Yearly">{t("biProcYearly") || "Yearly"}</MenuItem>
+      <TextField select size="small" fullWidth value={filters.procAgg}
+        onChange={(e) => update({ procAgg: e.target.value })}>
+        <MenuItem value="By invoice month">Nach Rechnungsmonat</MenuItem>
+        <MenuItem value="By invoice quarter">Nach Rechnungsquartal</MenuItem>
+        <MenuItem value="By invoice year">Nach Rechnungsjahr</MenuItem>
+      </TextField>
+
+      <SectionLabel text="📊 Diagrammoptionen" />
+      <SectionLabel text="Diagrammmodus (Projekte)" />
+      <TextField select size="small" fullWidth value={filters.matChartMode || "Gestapelt"}
+        onChange={(e) => update({ matChartMode: e.target.value })}>
+        <MenuItem value="Gestapelt">Gestapelt (Material + Arbeit)</MenuItem>
+        <MenuItem value="Nur Material">Nur Material</MenuItem>
+      </TextField>
+
+      <SectionLabel text="Sortierung (Projekte)" />
+      <TextField select size="small" fullWidth value={filters.matSortBy || "Materialkosten"}
+        onChange={(e) => update({ matSortBy: e.target.value })}>
+        <MenuItem value="Materialkosten">Materialkosten</MenuItem>
+        <MenuItem value="Umsatz">Umsatz</MenuItem>
+        <MenuItem value="Materialanteil">Materialanteil (%)</MenuItem>
+      </TextField>
+
+      <SectionLabel text="Streudiagramm Y-Achse" />
+      <TextField select size="small" fullWidth value={filters.scatterYAxis || "material_pct"}
+        onChange={(e) => update({ scatterYAxis: e.target.value })}>
+        <MenuItem value="material_pct">Materialanteil (%)</MenuItem>
+        <MenuItem value="estimated_labor">Arbeitskosten (€)</MenuItem>
+        <MenuItem value="total_revenue">Gesamtumsatz (€)</MenuItem>
+      </TextField>
+
+      <SectionLabel text="Beschaffungsmetrik" />
+      <TextField select size="small" fullWidth value={filters.procMetric || "Gesamtbetrag"}
+        onChange={(e) => update({ procMetric: e.target.value })}>
+        <MenuItem value="Gesamtbetrag">Gesamtbetrag (€)</MenuItem>
+        <MenuItem value="Anzahl Rechnungen">Anzahl Rechnungen</MenuItem>
+      </TextField>
+
+      <FormControlLabel sx={{ mt: 0.5 }}
+        control={<Checkbox size="small" checked={filters.procShowRolling !== false}
+          onChange={(e) => update({ procShowRolling: e.target.checked })} />}
+        label={<Typography variant="caption">3-Perioden-Ø anzeigen</Typography>}
+      />
+
+      <SectionLabel text="Lieferantensortierung" />
+      <TextField select size="small" fullWidth value={filters.supplierSortBy || "Gesamtrechnung"}
+        onChange={(e) => update({ supplierSortBy: e.target.value })}>
+        <MenuItem value="Gesamtrechnung">Gesamtrechnung</MenuItem>
+        <MenuItem value="Anzahl Rechnungen">Anzahl Rechnungen</MenuItem>
+        <MenuItem value="Ausstehend">Ausstehend</MenuItem>
+      </TextField>
+
+      <SectionLabel text="Lieferantendiagramm" />
+      <TextField select size="small" fullWidth value={filters.supplierChartType || "Gestapelt"}
+        onChange={(e) => update({ supplierChartType: e.target.value })}>
+        <MenuItem value="Gestapelt">Gestapeltes Balkendiagramm</MenuItem>
+        <MenuItem value="Treemap">Treemap</MenuItem>
       </TextField>
     </>
   );
@@ -344,11 +430,42 @@ const SalesFilters = ({ filters, update, options }) => {
       />
 
       <SectionLabel text={t("biTopNClients")} />
-      <Slider
-        value={filters.topN}
-        onChange={(_, v) => update({ topN: v })}
-        min={5} max={30} marks valueLabelDisplay="auto" size="small" sx={{ mt: 1 }}
-      />
+      <Slider value={filters.topN} onChange={(_, v) => update({ topN: v })}
+        min={5} max={30} marks valueLabelDisplay="auto" size="small" sx={{ mt: 1 }} />
+
+      <SectionLabel text="📊 Diagrammoptionen" />
+      <SectionLabel text="Sortierung Kunden" />
+      <TextField select size="small" fullWidth value={filters.sortMetric || "Total Paid (€)"}
+        onChange={(e) => update({ sortMetric: e.target.value })}>
+        <MenuItem value="Total Paid (€)">Bezahlt (€)</MenuItem>
+        <MenuItem value="Total Billed (€)">Abgerechnet (€)</MenuItem>
+        <MenuItem value="Outstanding (€)">Ausstehend (€)</MenuItem>
+        <MenuItem value="# Projects">Anzahl Projekte</MenuItem>
+      </TextField>
+
+      <SectionLabel text="Trendaggregation" />
+      <TextField select size="small" fullWidth value={filters.trendAgg || "Summe"}
+        onChange={(e) => update({ trendAgg: e.target.value })}>
+        <MenuItem value="Summe">Summe</MenuItem>
+        <MenuItem value="Mittel">Mittel</MenuItem>
+        <MenuItem value="Anzahl">Anzahl</MenuItem>
+      </TextField>
+
+      <SectionLabel text="Trenddiagrammtyp" />
+      <TextField select size="small" fullWidth value={filters.trendChartType || "Linie"}
+        onChange={(e) => update({ trendChartType: e.target.value })}>
+        <MenuItem value="Linie">Linie</MenuItem>
+        <MenuItem value="Balken">Balken</MenuItem>
+        <MenuItem value="Fläche">Fläche</MenuItem>
+      </TextField>
+
+      <SectionLabel text="Länderkennzahl" />
+      <TextField select size="small" fullWidth value={filters.countryMetric || "paid"}
+        onChange={(e) => update({ countryMetric: e.target.value })}>
+        <MenuItem value="paid">Umsatz (€)</MenuItem>
+        <MenuItem value="billed">Abgerechnet (€)</MenuItem>
+        <MenuItem value="clients">Anzahl Kunden</MenuItem>
+      </TextField>
     </>
   );
 };
@@ -546,11 +663,15 @@ const GMaterialsFilters = ({ filters, update, options }) => {
 // ── Main Panel ─────────────────────────────────────────────────────────────────
 const KS_TAB_KEYS        = ["finance", "clients", "coworkers", "material", "sales"];
 const Ahrenfeld_TAB_KEYS = ["gFinance", "gClients", "gCoworkers", "gMaterials"];
+const Falkner_TAB_KEYS   = ["bBFinance"];
 
 const BIFilterPanel = ({ biSubTab, biFilters, updateBiFilter, biOptions, partnerType }) => {
   const { t } = useLanguage();
   const isAhrenfeld = partnerType === "Ahrenfeld";
-  const tabKeys = isAhrenfeld ? Ahrenfeld_TAB_KEYS : KS_TAB_KEYS;
+  const isFalkner   = partnerType === "Falkner";
+  const tabKeys = isAhrenfeld ? Ahrenfeld_TAB_KEYS
+    : isFalkner ? Falkner_TAB_KEYS
+    : KS_TAB_KEYS;
 
   const tabKey  = tabKeys[biSubTab] || tabKeys[0];
   const update  = (patch) => updateBiFilter(tabKey, patch);
@@ -564,16 +685,18 @@ const BIFilterPanel = ({ biSubTab, biFilters, updateBiFilter, biOptions, partner
       </AccordionSummary>
       <AccordionDetails sx={{ px: 0, pt: 0 }}>
         <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
-          {!isAhrenfeld && biSubTab === 0 && <FinanceFilters   filters={filters} update={update} options={options} />}
-          {!isAhrenfeld && biSubTab === 1 && <ClientsFilters   filters={filters} update={update} options={options} />}
-          {!isAhrenfeld && biSubTab === 2 && <CoworkersFilters filters={filters} update={update} options={options} />}
-          {!isAhrenfeld && biSubTab === 3 && <MaterialFilters  filters={filters} update={update} options={options} />}
-          {!isAhrenfeld && biSubTab === 4 && <SalesFilters     filters={filters} update={update} options={options} />}
+          {!isAhrenfeld && !isFalkner && biSubTab === 0 && <FinanceFilters   filters={filters} update={update} options={options} />}
+          {!isAhrenfeld && !isFalkner && biSubTab === 1 && <ClientsFilters   filters={filters} update={update} options={options} />}
+          {!isAhrenfeld && !isFalkner && biSubTab === 2 && <CoworkersFilters filters={filters} update={update} options={options} />}
+          {!isAhrenfeld && !isFalkner && biSubTab === 3 && <MaterialFilters  filters={filters} update={update} options={options} />}
+          {!isAhrenfeld && !isFalkner && biSubTab === 4 && <SalesFilters     filters={filters} update={update} options={options} />}
 
           {isAhrenfeld && biSubTab === 0 && <GFinanceFilters   filters={filters} update={update} options={options} />}
           {isAhrenfeld && biSubTab === 1 && <GClientsFilters   filters={filters} update={update} options={options} />}
           {isAhrenfeld && biSubTab === 2 && <GCoworkersFilters filters={filters} update={update} options={options} />}
           {isAhrenfeld && biSubTab === 3 && <GMaterialsFilters filters={filters} update={update} options={options} />}
+
+          {isFalkner && biSubTab === 0 && <GFinanceFilters filters={filters} update={update} options={options} />}
         </Box>
       </AccordionDetails>
     </Accordion>

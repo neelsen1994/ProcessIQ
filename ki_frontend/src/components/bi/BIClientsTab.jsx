@@ -158,7 +158,8 @@ const BIClientsTab = ({ filters, onOptionsReady }) => {
         ...LAYOUT_BASE,
         title: { text: t("cliNewVsRecurring"), font: { size: 13 } },
         barmode: "group",
-        yaxis: { title: "%" },
+        xaxis: { title: { text: "Projektgröße" } },
+        yaxis: { title: { text: "%", standoff: 8 } },
         legend: { orientation: "h", y: -0.2 },
       },
     };
@@ -182,7 +183,7 @@ const BIClientsTab = ({ filters, onOptionsReady }) => {
             z: mapRows.map((r) => r.count),
             text: mapRows.map((r) => r.iso3),
             colorscale: "Plasma",
-            colorbar: { title: "Clients" },
+            colorbar: { title: { text: "Kunden" } },
           }]
         : [{ type: "bar", x: ["—"], y: [0] }],
       layout: {
@@ -215,8 +216,8 @@ const BIClientsTab = ({ filters, onOptionsReady }) => {
       layout: {
         ...LAYOUT_BASE,
         title: { text: t("cliProjectValueTime"), font: { size: 13 } },
-        xaxis: { title: "Year" },
-        yaxis: { title: "€" },
+        xaxis: { title: { text: "Jahr" } },
+        yaxis: { title: { text: "€", standoff: 8 } },
       },
     };
 

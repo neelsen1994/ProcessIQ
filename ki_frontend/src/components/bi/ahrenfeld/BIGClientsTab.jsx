@@ -169,9 +169,9 @@ const BIGClientsTab = ({ filters, onOptionsReady }) => {
   // ── Customers sub-tab charts ──────────────────────────────────────────────
   const customersCharts = useMemo(() => {
     const metricLabel = {
-      total_invoiced_gross: "Invoiced Gross (€)",
-      total_invoiced_net:   "Invoiced Net (€)",
-      total_cost:           "Total Cost (€)",
+      total_invoiced_gross: "Bruttobetrag (€)",
+      total_invoiced_net:   "Nettobetrag (€)",
+      total_cost:           "Gesamtkosten (€)",
     }[cliMetric];
 
     const sorted = [...fCli].sort((a, b) => (b[cliMetric] || 0) - (a[cliMetric] || 0)).slice(0, topN || 20);
@@ -190,7 +190,7 @@ const BIGClientsTab = ({ filters, onOptionsReady }) => {
         ...LAYOUT_BASE,
         title: { text: `Top ${topN || 20} Customers by ${metricLabel}`, font: { size: 13 } },
         margin: { l: 220, r: 30, t: 40, b: 40 },
-        xaxis: { title: metricLabel },
+        xaxis: { title: { text: metricLabel, standoff: 8 }, automargin: true },
       },
     };
 
@@ -257,7 +257,8 @@ const BIGClientsTab = ({ filters, onOptionsReady }) => {
           text: ordMetric === "count" ? "Orders per Month — Count" : "Orders per Month — Invoiced Gross (€)",
           font: { size: 13 },
         },
-        xaxis: { tickangle: -45 },
+        xaxis: { title: { text: "Monat", standoff: 12 }, tickangle: -45, automargin: true },
+        yaxis: { title: { text: ordMetric === "count" ? "Anzahl" : "Bruttobetrag (€)", standoff: 8 } },
         legend: { orientation: "h", y: -0.25 },
       },
     };
@@ -317,8 +318,8 @@ const BIGClientsTab = ({ filters, onOptionsReady }) => {
       layout: {
         ...LAYOUT_BASE,
         title: { text: "Order Gross Margin vs Revenue", font: { size: 13 } },
-        xaxis: { title: "Invoiced Gross (€)" },
-        yaxis: { title: "Gross Margin (€)", zeroline: true, zerolinecolor: "#f44336", zerolinewidth: 1 },
+        xaxis: { title: { text: "Bruttobetrag (€)" } },
+        yaxis: { title: { text: "Bruttomarge (€)", standoff: 8 }, zeroline: true, zerolinecolor: "#f44336", zerolinewidth: 1 },
         legend: { orientation: "h", y: -0.2 },
       },
     };
@@ -357,8 +358,8 @@ const BIGClientsTab = ({ filters, onOptionsReady }) => {
         ...LAYOUT_BASE,
         barmode: "stack",
         title: { text: "Projects Created per Year (by status)", font: { size: 13 } },
-        xaxis: { title: "Year" },
-        yaxis: { title: "Project Count" },
+        xaxis: { title: { text: "Jahr" } },
+        yaxis: { title: { text: "Anzahl Projekte", standoff: 8 } },
         legend: { orientation: "h", y: -0.25 },
       },
     };
@@ -414,7 +415,7 @@ const BIGClientsTab = ({ filters, onOptionsReady }) => {
         ...LAYOUT_BASE,
         title: { text: "Top 20 Customers by Project Count", font: { size: 13 } },
         margin: { l: 200, r: 30, t: 40, b: 40 },
-        xaxis: { title: "Projects" },
+        xaxis: { title: { text: "Projekte" } },
       },
     };
 

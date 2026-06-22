@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<style>
+  @page { size: A4; margin: 2.5cm 2.8cm; }
+  body { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; font-size: 11pt; color: #1a1a1a; line-height: 1.65; }
+  h1 { font-size: 20pt; font-weight: 700; color: #111; margin: 0 0 4px 0; }
+  .subtitle { font-size: 10pt; color: #555; margin-bottom: 28px; }
+  h2 { font-size: 12pt; font-weight: 700; color: #111; margin: 28px 0 8px; border-bottom: 1.5px solid #e0e0e0; padding-bottom: 4px; }
+  p { margin: 0 0 10px; }
+  code { font-family: "Courier New", Courier, monospace; font-size: 9.5pt; background: #f4f4f4; border: 1px solid #ddd; border-radius: 3px; padding: 1px 5px; }
+  pre { background: #f4f4f4; border: 1px solid #ddd; border-radius: 4px; padding: 12px 14px; font-family: "Courier New", Courier, monospace; font-size: 9pt; line-height: 1.6; margin: 8px 0 14px; white-space: pre-wrap; }
+  table { width: 100%; border-collapse: collapse; margin: 10px 0 16px; font-size: 10pt; }
+  th { background: #f0f0f0; text-align: left; padding: 7px 10px; border: 1px solid #ccc; font-weight: 600; }
+  td { padding: 6px 10px; border: 1px solid #ccc; }
+  .note { background: #fff8e1; border-left: 4px solid #f5a623; padding: 9px 12px; margin: 14px 0; font-size: 10pt; border-radius: 2px; }
+  .warning { background: #fdecea; border-left: 4px solid #e53935; padding: 9px 12px; margin: 14px 0; font-size: 10pt; border-radius: 2px; }
+  .step { display: flex; align-items: flex-start; margin: 10px 0; gap: 12px; }
+  .step-num { background: #1a1a1a; color: white; border-radius: 50%; width: 22px; height: 22px; min-width: 22px; display: flex; align-items: center; justify-content: center; font-size: 9pt; font-weight: 700; margin-top: 1px; }
+  .step-body { flex: 1; }
+  footer { margin-top: 40px; font-size: 8.5pt; color: #888; border-top: 1px solid #e0e0e0; padding-top: 8px; }
+</style>
+</head>
+<body>
+
+<h1>KINCHI – Cloudflare Tunnel Quick Guide</h1>
+<div class="subtitle">How to start, share, and stop the public demo link &nbsp;·&nbsp; Server: 141.79.232.130</div>
+
+<h2>Overview</h2>
+<p>The KINCHI app runs inside Docker on a university server that blocks inbound internet traffic.
+A <strong>Cloudflare tunnel</strong> (container <code>kinchi_edge_tunnel</code>) punches an outbound connection
+to Cloudflare's edge, making the app reachable from any browser — no VPN needed. The tunnel is stopped
+by default; start it only when sharing with guests.</p>
+
+<h2>First-time setup — get the edge configuration</h2>
+<p>The <code>edge/</code> folder (nginx config + Docker Compose file) lives in the KINCHI git repository.
+You only need to do this once on a new machine.</p>
+
+<div class="step">
+  <div class="step-num">1</div>
+  <div class="step-body">
+    <strong>Clone the repository</strong> (if you have not done so already)<br>
+    <pre>git clone https://github.com/neelsen1994/kinchi_pm_dbexplore.git
+cd kinchi_pm_dbexplore</pre>
+    Or, if the repo is already cloned, just pull the latest changes:<br>
+    <pre>cd ~/projects/kinchi_pm_dbexplore
+git pull</pre>
+  </div>
+</div>
+
+<div class="step">
+  <div class="step-num">2</div>
+  <div class="step-body">
+    <strong>Create the credentials file</strong> (not stored in git for security)<br>
+    <pre>cd edge/conf
+touch .htpasswd</pre>
+    Ask the KINCHI admin for the <code>.htpasswd</code> content and paste it into this file.
+    The file must contain one line per user in the format <code>username:hashed-password</code>.
+  </div>
+</div>
+
+<h2>Starting the tunnel</h2>
+
+<div class="step">
+  <div class="step-num">1</div>
+  <div class="step-body">
+    <strong>SSH into the server</strong><br>
+    <code>ssh debayansen@141.79.232.130</code>
+  </div>
+</div>
+
+<div class="step">
+  <div class="step-num">2</div>
+  <div class="step-body">
+    <strong>Pull the latest edge config</strong> (good habit before each session)<br>
+    <pre>cd ~/projects/kinchi_pm_dbexplore
+git pull</pre>
+  </div>
+</div>
+
+<div class="step">
+  <div class="step-num">3</div>
+  <div class="step-body">
+    <strong>Navigate to the edge folder and start both containers</strong><br>
+    <pre>cd edge
+docker compose up -d</pre>
+    This starts <code>kinchi_edge_nginx</code> (reverse proxy) and <code>kinchi_edge_tunnel</code> (Cloudflare tunnel) if they are not already running.
+  </div>
+</div>
+
+<div class="step">
+  <div class="step-num">4</div>
+  <div class="step-body">
+    <strong>Get the public URL</strong><br>
+    <pre>docker logs kinchi_edge_tunnel 2>&amp;1 | grep -o "https://[a-z-]*\.trycloudflare\.com" | tail -1</pre>
+    Example output: <code>https://afterwards-cos-marvel-hitting.trycloudflare.com</code><br>
+    <em>The URL is random and changes every time the tunnel is restarted.</em>
+  </div>
+</div>
+
+<div class="step">
+  <div class="step-num">5</div>
+  <div class="step-body">
+    <strong>Share the URL and credentials</strong> with your guests (see table below).<br>
+    Send the URL and password separately (e.g. URL via email, password via phone).
+  </div>
+</div>
+
+<h2>Login credentials</h2>
+<p>Each company has its own account and can only see its own data in the app.</p>
+<table>
+  <tr><th>Company</th><th>Username</th><th>Password</th><th>Sees</th></tr>
+  <tr><td>ReiterVogt &amp; Vogt</td><td><code>ks</code></td><td><code>NUlMVw4uTK9p</code></td><td>K&amp;S data only</td></tr>
+  <tr><td>Falkner</td><td><code>Falkner</code></td><td><code>K1CiWd+/bCxu</code></td><td>Falkner data only</td></tr>
+  <tr><td>Ahrenfeld</td><td><code>Ahrenfeld</code></td><td><code>99BSPZ7LXl66</code></td><td>Ahrenfeld data only</td></tr>
+  <tr><td><em>Admin (KINCHI team)</em></td><td><code>kinchi</code></td><td><code>KOHIyYEXC6C9hRN3GPHx</code></td><td>All companies</td></tr>
+</table>
+
+<div class="note">
+  <strong>Note:</strong> After the first login, browsers cache credentials in memory for the session — guests will not be asked again unless they restart their browser. This is normal browser behaviour.
+  To switch accounts use a private/incognito window.
+</div>
+
+<h2>Stopping the tunnel</h2>
+<p>Stop the tunnel when the demo is over to remove public access:</p>
+<pre>docker stop kinchi_edge_tunnel</pre>
+<p>The nginx proxy can stay running — it only listens on <code>127.0.0.1:8080</code> and is not reachable from outside.</p>
+
+<h2>Changing a company password</h2>
+<pre>cd ~/projects/kinchi_pm_dbexplore/edge
+# Generate a new hash
+openssl passwd -apr1 "new-password-here"
+# Edit conf/.htpasswd — replace the hash after the username:colon
+nano conf/.htpasswd</pre>
+<p>No restart needed — nginx reads the file on every request.</p>
+
+<h2>If the Ollama model is slow or the chat hangs</h2>
+<p>The AI assistant runs on a GPU inside the <code>ollama_sen</code> container.
+Occasionally the container loses GPU access after a server maintenance event and falls back to CPU — making responses appear to hang. Fix:</p>
+<pre>docker restart ollama_sen</pre>
+<p>Confirm the GPU is back with: <code>docker exec ollama_sen ollama ps</code><br>
+The <code>PROCESSOR</code> column should show <code>100% GPU</code>, not <code>100% CPU</code>.</p>
+
+<div class="warning">
+  <strong>Security reminder:</strong> The public URL gives access to real company data — share credentials only with trusted people and over separate channels. Stop the tunnel when it is not in active use.
+</div>
+
+<footer>KINCHI Business Cockpit &nbsp;·&nbsp; hs-offenburg &nbsp;·&nbsp; Internal operations document</footer>
+
+</body>
+</html>

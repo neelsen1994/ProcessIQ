@@ -13,6 +13,8 @@ const BIGClientsTab   = lazy(() => import("./bi/Ahrenfeld/BIGClientsTab"));
 const BIGCoworkersTab = lazy(() => import("./bi/Ahrenfeld/BIGCoworkersTab"));
 const BIGMaterialsTab = lazy(() => import("./bi/Ahrenfeld/BIGMaterialsTab"));
 
+const BIBFinanceTab = lazy(() => import("./bi/Falkner/BIBFinanceTab"));
+
 const KS_TAB_LABELS = [
   "Finance & Liquidity",
   "Clients & Projects",
@@ -26,6 +28,10 @@ const Ahrenfeld_TAB_LABELS = [
   "Clients & Projects",
   "Coworkers & Resources",
   "Materials",
+];
+
+const Falkner_TAB_LABELS = [
+  "Daten Visualisierung",
 ];
 
 const Loader = () => (
@@ -45,7 +51,10 @@ const ComingSoon = ({ label }) => (
 const BIDashboardTab = ({ biSubTab, setBiSubTab, biFilters, updateBiFilter, onOptionsReady, partnerType }) => {
   const { t } = useLanguage();
   const isAhrenfeld = partnerType === "Ahrenfeld";
-  const tabLabels = isAhrenfeld ? Ahrenfeld_TAB_LABELS : KS_TAB_LABELS;
+  const isFalkner   = partnerType === "Falkner";
+  const tabLabels = isAhrenfeld ? Ahrenfeld_TAB_LABELS
+    : isFalkner ? Falkner_TAB_LABELS
+    : KS_TAB_LABELS;
 
   const passProps = (tabKey) => ({
     filters:        biFilters[tabKey],
@@ -71,6 +80,12 @@ const BIDashboardTab = ({ biSubTab, setBiSubTab, biFilters, updateBiFilter, onOp
     </>
   );
 
+  const renderFalkner = () => (
+    <>
+      {biSubTab === 0 && <BIBFinanceTab {...passProps("bBFinance")} />}
+    </>
+  );
+
   return (
     <Box sx={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
       <Tabs
@@ -87,7 +102,9 @@ const BIDashboardTab = ({ biSubTab, setBiSubTab, biFilters, updateBiFilter, onOp
 
       <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
         <Suspense fallback={<Loader />}>
-          {isAhrenfeld ? renderAhrenfeld() : renderReiterVogt()}
+          {isAhrenfeld ? renderAhrenfeld()
+            : isFalkner ? renderFalkner()
+            : renderReiterVogt()}
         </Suspense>
       </Box>
     </Box>
