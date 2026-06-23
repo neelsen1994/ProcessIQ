@@ -12,7 +12,8 @@ Notes
 reitervogt_komplett_report_20.md
 *.gz
 *artifacts/
-docs
+docs/*
+!docs/Medien1.mp4
 MEMORY.md
 Ahrenfeld_CONNECT.md
 BI_Service
