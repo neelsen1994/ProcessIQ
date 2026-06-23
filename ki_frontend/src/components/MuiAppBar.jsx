@@ -172,15 +172,6 @@ export default function PrimarySearchAppBar({ sidebarLeftOpen, setSidebarLeftOpe
           >
             <MenuIcon />
           </IconButton>
-          <Box
-            component="img"
-            src="src/assets/kinchi_logo.png" // replace with actual path - previous color - 256e9d
-            alt="KINCHI Logo"
-            sx={{
-              height: 40,
-              display: { xs: 'none', sm: 'block' },
-            }}
-          />
           <Search>
             <SearchIconWrapper>
               <SearchIcon />
