@@ -12,7 +12,8 @@ Notes
 konz_schafer_komplett_report_20.md
 *.gz
 *artifacts/
-docs
+docs/*
+!docs/Medien1.mp4
 MEMORY.md
 Gottsberg_CONNECT.md
 BI_Service

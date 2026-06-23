@@ -23,6 +23,10 @@ ERP Database  →  Schema Discovery  →  Process Mining  →  BI Dashboards  �
  Firebird)         diagram gen)         BPMN, trees)     timelines)        streaming)
 ```
 
+## Demo
+
+<video src="docs/Medien1.mp4" controls width="100%"></video>
+
 ---
 
 ## Key Features
