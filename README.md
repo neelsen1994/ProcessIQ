@@ -25,7 +25,7 @@ ERP Database  →  Schema Discovery  →  Process Mining  →  BI Dashboards  �
 
 ## Demo
 
-<video src="docs/Medien1.mp4" controls width="100%"></video>
+![ProcessIQ Demo](docs/demo.gif)
 
 ---
 
