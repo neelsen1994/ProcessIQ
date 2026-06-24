@@ -16,6 +16,7 @@ docs/*
 !docs/Medien1.mp4
 !docs/demo.gif
 MEMORY.md
+edge/
 Ahrenfeld_CONNECT.md
 BI_Service
 BI_Service_Ahrenfeld

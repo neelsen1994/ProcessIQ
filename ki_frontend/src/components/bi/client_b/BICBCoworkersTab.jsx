@@ -7,7 +7,7 @@ import {
 } from "@mui/material";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import { Plot } from "../../../plot";
-import { biAhrenfeldApi } from "../../../api";
+import { biClient BApi } from "../../../api";
 import {
   PLOT_CONFIG, LAYOUT_BASE, fmtEur, KPI_CARD_SX, KPI_CONTENT_SX,
 } from "../biUtils";
@@ -19,7 +19,7 @@ const CACHE = {
 const cacheGet = (k) => { try { return JSON.parse(sessionStorage.getItem(k) || "null"); } catch { return null; } };
 const cacheSet = (k, v) => { try { sessionStorage.setItem(k, JSON.stringify(v)); } catch {} };
 
-const BIGCoworkersTab = ({ filters, onOptionsReady }) => {
+const BICBCoworkersTab = ({ filters, onOptionsReady }) => {
   const [planning, setPlanning] = useState([]);
   const [timeAgg,  setTimeAgg]  = useState([]);
   const [load,     setLoad]     = useState({ planning: true, time: true });
@@ -58,7 +58,7 @@ const BIGCoworkersTab = ({ filters, onOptionsReady }) => {
     pushOpts(cachedPlan, cachedTime);
 
     if (!cachedPlan) {
-      biAhrenfeldApi.get("/coworkers/planning")
+      biClient BApi.get("/coworkers/planning")
         .then((r) => {
           const data = r.data || [];
           setPlanning(data);
@@ -69,7 +69,7 @@ const BIGCoworkersTab = ({ filters, onOptionsReady }) => {
         .finally(() => setLoad((s) => ({ ...s, planning: false })));
     }
     if (!cachedTime) {
-      biAhrenfeldApi.get("/coworkers/time")
+      biClient BApi.get("/coworkers/time")
         .then((r) => {
           const data = r.data || [];
           setTimeAgg(data);
@@ -400,4 +400,4 @@ const BIGCoworkersTab = ({ filters, onOptionsReady }) => {
   );
 };
 
-export default BIGCoworkersTab;
+export default BICBCoworkersTab;

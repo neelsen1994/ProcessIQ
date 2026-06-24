@@ -80,7 +80,7 @@ gviz = hn_visualizer.apply(net)
 #hn_visualizer.view(gviz)
 
 # Save as PNG
-output_path = "heuristics_net_ReiterVogt.png"
+output_path = "heuristics_net_client_a.png"
 hn_visualizer.save(gviz, output_path)
 
 print("✅ Process mining complete! Check the visualized heuristic net.")

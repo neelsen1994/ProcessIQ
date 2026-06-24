@@ -2,8 +2,8 @@
 Safe read-only SQL execution.  Four implementations:
   - execute_sql_safe              → PostgreSQL (psycopg2 / pg8000)
   - execute_sql_safe_firebird     → Firebird via docker exec isql
-  - execute_sql_safe_mysql        → MySQL (mysql.connector) — Falkner/procmine
-  - execute_sql_safe_Falkner_csv  → SQLite via Falkner FastAPI /finance/sql — RECHNUNG CSV
+  - execute_sql_safe_mysql        → MySQL (mysql.connector) — Client C/procmine
+  - execute_sql_safe_client_c_csv  → SQLite via Client C FastAPI /finance/sql — RECHNUNG CSV
 
 All return the same dict shape: {columns, row_count, rows} or {error, sql}.
 Shared by /chat/v2 and the MCP server tools.
@@ -16,7 +16,7 @@ from typing import Any, Dict
 
 from app.db.connection import get_connection, _get_firebird_params
 
-Falkner_BI_URL = os.getenv("Falkner_BI_URL", "http://141.79.232.130:8007")
+CLIENT_C_BI_URL = os.getenv("CLIENT_C_BI_URL", "http://localhost:8007")
 
 
 def _get_mysql_connection():
@@ -117,8 +117,8 @@ def execute_sql_safe_firebird(sql: str, max_rows: int = 500) -> Dict[str, Any]:
         return {"error": str(exc), "sql": sql}
 
 
-def execute_sql_safe_Falkner_csv(sql: str, max_rows: int = 500) -> Dict[str, Any]:
-    """Execute read-only SQL against the Falkner RECHNUNG CSV via the Falkner
+def execute_sql_safe_client_c_csv(sql: str, max_rows: int = 500) -> Dict[str, Any]:
+    """Execute read-only SQL against the Client C RECHNUNG CSV via the Client C
     FastAPI SQLite endpoint at /finance/sql. The RECHNUNG table has columns:
     RNUMMER, project_id, KUNDENNR, invoice_date, BETRAG, paid_amount, netto,
     BUCHUNGSDA, typ, difference_FAELLIG_LASTPAYDATE, status, year, month, quarter.
@@ -132,19 +132,19 @@ def execute_sql_safe_Falkner_csv(sql: str, max_rows: int = 500) -> Dict[str, Any
 
     try:
         resp = httpx.post(
-            f"{Falkner_BI_URL}/finance/sql",
+            f"{CLIENT_C_BI_URL}/finance/sql",
             json={"sql": cleaned, "max_rows": min(max_rows, 1000)},
             timeout=30.0,
         )
         resp.raise_for_status()
         return resp.json()
     except Exception as exc:
-        return {"error": f"Falkner CSV service unreachable: {exc}", "sql": sql}
+        return {"error": f"Client C CSV service unreachable: {exc}", "sql": sql}
 
 
 def execute_sql_safe_mysql(sql: str, max_rows: int = 500) -> Dict[str, Any]:
     """
-    Execute a read-only SELECT query against the Falkner MySQL (procmine) database.
+    Execute a read-only SELECT query against the Client C MySQL (procmine) database.
     """
     cleaned = sql.strip().lstrip(";").strip()
 

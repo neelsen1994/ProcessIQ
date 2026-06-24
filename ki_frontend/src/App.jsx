@@ -60,32 +60,32 @@ import { AnalyticsTables } from "./components/AnalyticsTable";
 import { useLanguage } from "./i18n/LanguageContext";
 import { SIZE_ORDER, CUR_YEAR } from "./components/bi/biUtils";
 
-// Falkner is the only legacy MySQL dataset; the sentinel perspective_id
-// `legacy_Falkner` selects the hard-coded MySQL pipeline. All Postgres-
-// onboarded perspectives currently belong to Reiter & Vogt Bau.
-const LEGACY_Falkner_ID = "legacy_Falkner";
-const DEFAULT_PARTNER = "Reiter & Vogt Bau";
+// Client C is the only legacy MySQL dataset; the sentinel perspective_id
+// `legacy_client_c` selects the hard-coded MySQL pipeline. All Postgres-
+// onboarded perspectives currently belong to Client A.
+const LEGACY_CLIENT_C_ID = "legacy_client_c";
+const DEFAULT_PARTNER = "client_a";
 
 // Basic-auth username (forwarded by the edge nginx via /whoami) → the partner
 // that demo account is locked to. Logins not listed here (e.g. the admin
 // account) keep the unrestricted dropdown.
 const PARTNER_BY_LOGIN = {
-  ks: "Reiter & Vogt Bau",
-  kotyza: "kotyza",
-  Falkner: "Falkner",
-  Ahrenfeld: "Ahrenfeld",
+  ks: "client_a",
+  client_d: "client_d",
+  client_c: "client_c",
+  client_b: "client_b",
 };
 
 const PARTNER_OPTIONS = [
-  { value: "Reiter & Vogt Bau", label: "Reiter & Vogt Bau" },
-  { value: "kotyza", label: "Kotyza" },
-  { value: "Falkner", label: "Falkner" },
-  { value: "Ahrenfeld", label: "Ahrenfeld" },
+  { value: "client_a", label: "Client A" },
+  { value: "client_d", label: "Client D" },
+  { value: "client_c", label: "Client C" },
+  { value: "client_b", label: "Client B" },
 ];
 
 const partnerOf = (p) =>
   p?.software_partner ||
-  (p?.perspective_id === LEGACY_Falkner_ID ? "Falkner" : DEFAULT_PARTNER);
+  (p?.perspective_id === LEGACY_CLIENT_C_ID ? "client_c" : DEFAULT_PARTNER);
 
 const filterPerspectivesByPartner = (perspectives, partner) =>
   partner === "All"
@@ -93,12 +93,12 @@ const filterPerspectivesByPartner = (perspectives, partner) =>
     : perspectives.filter((p) => partnerOf(p) === partner);
 
 // The Data Source dropdown only surfaces hand-curated process perspectives
-// (pm_* prefix) plus the Falkner legacy sentinel. Use this when deriving
+// (pm_* prefix) plus the Client C legacy sentinel. Use this when deriving
 // `filters.perspective` so auto-snap can never select a raw fk_* id that
 // the user has no way to see in the UI.
 const isUserFacingPerspective = (p) =>
   p?.perspective_id?.startsWith("pm_") ||
-  p?.perspective_id === "legacy_Falkner";
+  p?.perspective_id === "legacy_client_c";
 
 const ProcessMiningDashboard = () => {
   const { language, t } = useLanguage();
@@ -131,7 +131,7 @@ const ProcessMiningDashboard = () => {
     outputFormat: "png",
     visType: "hnet",
     dependencyThreshold: 0.5,
-    perspective: LEGACY_Falkner_ID,
+    perspective: LEGACY_CLIENT_C_ID,
     partnerType: DEFAULT_PARTNER,
   });
   const [perspectives, setPerspectives] = useState([]);
@@ -155,7 +155,7 @@ const ProcessMiningDashboard = () => {
   const [biSubTab, setBiSubTab] = useState(0);
 
   // Reset BI sub-tab when partner changes so the active index always points to a valid tab
-  // (Ahrenfeld has 4 tabs vs Reiter & Vogt Bau's 5).
+  // (Client B has 4 tabs vs Client A's 5).
   useEffect(() => {
     setBiSubTab(0);
   }, [filters.partnerType]);
@@ -186,12 +186,12 @@ const ProcessMiningDashboard = () => {
     coworkers: { yearRange: [2010, CUR_YEAR], teamNames: [], months: [], statuses: [], prodChartType: "Linie", heatmapMetric: "performance", compMetric: "performance", compAgg: "Mittel" },
     material:  { yearRange: [2010, CUR_YEAR], minMaterial: 0, topNProjects: 20, topNSuppliers: 15, procAgg: "By invoice month", matChartMode: "Gestapelt", matSortBy: "Materialkosten", scatterYAxis: "material_pct", procMetric: "Gesamtbetrag", procShowRolling: true, supplierSortBy: "Gesamtrechnung", supplierChartType: "Gestapelt" },
     sales:     { yearRange: [2010, CUR_YEAR], countries: [], custType: "all", minRevenue: 0, minProjects: 1, topN: 10, sortMetric: "Total Paid (€)", trendAgg: "Summe", trendChartType: "Linie", countryMetric: "paid" },
-    // Ahrenfeld tabs (Firebird-backed service on :8005)
+    // Client B tabs (Firebird-backed service on :8005)
     gFinance:   { yearRange: [2010, CUR_YEAR], quarters: [1,2,3,4], statuses: [], showCumulative: false },
     gClients:   { yearRange: [2010, CUR_YEAR], countries: [], orderStatuses: [], projectStatuses: [], topN: 20 },
     gCoworkers: { yearRange: [2010, CUR_YEAR], costCenters: [] },
     gMaterials: { yearRange: [2010, CUR_YEAR], materialTypes: [], topN: 20 },
-    // Falkner tabs (CSV-backed service on :8007)
+    // Client C tabs (CSV-backed service on :8007)
     bBFinance:  { yearRange: [2010, CUR_YEAR], quarters: [1,2,3,4], statuses: [], showCumulative: false },
   };
   const [biFilters, setBiFilters] = useState(DEFAULT_BI_FILTERS);
@@ -491,7 +491,7 @@ const ProcessMiningDashboard = () => {
       //setPrompt(`Analysiere Prozessmodell aus Ergebnissen des Heuristics Miners mit folgenden Metriken:\n\n- Gesamtanzahl der Fälle: ${totalCases}\n- Durchschnittliche Falldauer: ${Math.round(averageDuration)} Tage\n- Anzahl der Engpässe: ${bottlenecksCount}\n- Wiederholungen (Loops): ${loopCount}\n\nErkläre auf Deutsch in einfachen Worten, wie gut die Aktivitäten zusammenarbeiten, ob es Engpässe gibt und wie der Prozess verbessert werden kann.`);
       //console.log("Prompt for LLM:", prompt);
       
-      //const response_2 = await fetch("http://141.79.232.130:7000/generate", {
+      //const response_2 = await fetch("http://localhost:7000/generate", {
       //  method: "POST",
       //  headers: { "Content-Type": "application/json" },
       //  body: JSON.stringify({ prompt: newPrompt }),
@@ -513,7 +513,7 @@ const ProcessMiningDashboard = () => {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 30000); // 30s timeout
 
-      const response_2 = await fetch("http://141.79.232.130:7000/generate", {
+      const response_2 = await fetch("http://localhost:7000/generate", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -598,14 +598,14 @@ const ProcessMiningDashboard = () => {
     setReportLoading(true);
     try {
       const isBiTab     = graphTab === 1;
-      const isAhrenfeld = filters.partnerType === "Ahrenfeld";
+      const isClientB = filters.partnerType === "client_b";
 
-      // Ahrenfeld PM perspectives (pm_gb_*) flow through the standard /pm-report/
-      // endpoint — same dispatch as K&S, just hits Firebird under the hood.
-      // /Ahrenfeld-bi-report/ is reserved for the BI overview sub-tabs.
+      // Client B PM perspectives (pm_client_b_*) flow through the standard /pm-report/
+      // endpoint — same dispatch as Client A, just hits Firebird under the hood.
+      // /client-b-bi-report/ is reserved for the BI overview sub-tabs.
       let url, body;
-      if (isAhrenfeld && isBiTab) {
-        url = `${API_BASE_URL}/Ahrenfeld-bi-report/`;
+      if (isClientB && isBiTab) {
+        url = `${API_BASE_URL}/client-b-bi-report/`;
         body = JSON.stringify({
           language,
           bi_sub_tab: biSubTab,

@@ -44,13 +44,13 @@ const ERDiagramTab = ({ partnerType }) => {
 
   // Only partners with a non-Postgres source DB need a partner override on
   // the backend; everyone else uses the default PG connection.
-  const partnerParam = partnerType === "Ahrenfeld" ? "Ahrenfeld" : null;
+  const partnerParam = partnerType === "client_b" ? "client_b" : null;
   const partnerQS = partnerParam ? `&partner=${partnerParam}` : "";
 
   const iframeSrc = `${API_BASE}/er-diagram/?filter=${filter}&embed_rows=0${partnerQS}`;
 
   // Reload the iframe when the partner changes so the cached PG diagram
-  // doesn't linger while the user is now looking at Ahrenfeld (or vice versa).
+  // doesn't linger while the user is now looking at Client B (or vice versa).
   useEffect(() => {
     setIframeKey((k) => k + 1);
   }, [partnerParam]);

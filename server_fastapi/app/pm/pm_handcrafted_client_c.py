@@ -1,8 +1,8 @@
 """
-Hand-crafted process event log builders for Falkner (MySQL / procmine).
+Hand-crafted process event log builders for Client C (MySQL / procmine).
 
-Sibling module to ``pm_handcrafted`` (Reiter & Vogt Bau / Postgres) and
-``pm_handcrafted_Ahrenfeld`` (Firebird).
+Sibling module to ``pm_handcrafted`` (Client A / Postgres) and
+``pm_handcrafted_client_b`` (Firebird).
 
 Each public builder returns a DataFrame with columns:
   project_id  (str)  — case identifier (may be invoice_id, project_id, etc.)
@@ -269,7 +269,7 @@ def _build_project_lifecycle(conn) -> pd.DataFrame:
 # ── Registry ──────────────────────────────────────────────────────────────────
 
 _REGISTRY: Dict[str, Dict[str, Any]] = {
-    "pm_Falkner_finance": {
+    "pm_client_c_finance": {
         "label":                "Rechnungs- & Zahlungskreislauf",
         "builder":              _build_finance,
         "process_type":         "Financial",
@@ -283,7 +283,7 @@ _REGISTRY: Dict[str, Dict[str, Any]] = {
         "anchor_table":         "modul_invoice_important",
         "activity_table_count": 2,
     },
-    "pm_Falkner_project_lifecycle": {
+    "pm_client_c_project_lifecycle": {
         "label":                "Projektabwicklung (vollständig)",
         "builder":              _build_project_lifecycle,
         "process_type":         "Operations",
@@ -300,12 +300,12 @@ _REGISTRY: Dict[str, Dict[str, Any]] = {
 }
 
 _CASE_ID_LABELS: Dict[str, str] = {
-    "pm_Falkner_finance":            "Rechnungsnummer",
-    "pm_Falkner_project_lifecycle":  "Projektnummer",
+    "pm_client_c_finance":            "Rechnungsnummer",
+    "pm_client_c_project_lifecycle":  "Projektnummer",
 }
 
 
-# ── Public API (mirrors pm_handcrafted and pm_handcrafted_Ahrenfeld) ──────────
+# ── Public API (mirrors pm_handcrafted and pm_handcrafted_client_b) ──────────
 
 def is_handcrafted(perspective_id: str) -> bool:
     return perspective_id in _REGISTRY
@@ -321,7 +321,7 @@ def get_pm_config(perspective_id: str) -> Optional[Dict[str, Any]]:
 def build_event_log(perspective_id: str) -> pd.DataFrame:
     entry = _REGISTRY.get(perspective_id)
     if not entry:
-        raise ValueError(f"No Falkner handcrafted builder for '{perspective_id}'")
+        raise ValueError(f"No Client C handcrafted builder for '{perspective_id}'")
     builder: Callable = entry["builder"]
     conn = _get_conn()
     try:
@@ -336,13 +336,13 @@ def build_event_log(perspective_id: str) -> pd.DataFrame:
     df["project_id"] = df["project_id"].astype(str)
     df = df.dropna(subset=["timestamp"]).reset_index(drop=True)
     logger.info(
-        "Falkner handcrafted event log '%s': %d events, %d cases, %d activities",
+        "Client C handcrafted event log '%s': %d events, %d cases, %d activities",
         perspective_id, len(df), df["project_id"].nunique(), df["activity"].nunique(),
     )
     return df
 
 
-def as_perspective_json(partner: str = "Falkner") -> List[Dict[str, Any]]:
+def as_perspective_json(partner: str = "client_c") -> List[Dict[str, Any]]:
     out = []
     for pid, cfg in _REGISTRY.items():
         out.append({

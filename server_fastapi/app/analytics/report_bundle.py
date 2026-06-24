@@ -21,10 +21,10 @@ logger = logging.getLogger(__name__)
 def _find_perspective(perspective_id: str) -> Optional[Dict[str, Any]]:
     """Locate the perspective metadata across every partner artifact and the
     code-defined handcrafted registries. The legacy flat-artifact lookup
-    misses Ahrenfeld's handcrafted perspectives because they live in
-    ``pm_handcrafted_Ahrenfeld`` rather than any on-disk perspectives.json.
+    misses Client B's handcrafted perspectives because they live in
+    ``pm_handcrafted_client_b`` rather than any on-disk perspectives.json.
     """
-    # Partner-scoped artifacts (K&S, Falkner, Ahrenfeld auto-detected, …).
+    # Partner-scoped artifacts (Client A, Client C, Client B auto-detected, …).
     seen_slugs: set = set()
     for _run, slug, _path in _artifacts._iter_run_dirs(partner=None):
         if slug is None or slug in seen_slugs:
@@ -37,30 +37,30 @@ def _find_perspective(perspective_id: str) -> Optional[Dict[str, Any]]:
     for p in (_artifacts.latest_artifact("perspectives.json") or []):
         if p.get("perspective_id") == perspective_id:
             return p
-    # Code-defined Ahrenfeld handcrafted registry (no artifact file backs them).
+    # Code-defined Client B handcrafted registry (no artifact file backs them).
     try:
-        from app.pm import pm_handcrafted_Ahrenfeld as _gb
-        for p in _gb.as_perspective_json(partner="Ahrenfeld"):
+        from app.pm import pm_handcrafted_client_b as _gb
+        for p in _gb.as_perspective_json(partner="client_b"):
             if p.get("perspective_id") == perspective_id:
                 return p
     except Exception as exc:  # noqa: BLE001
-        logger.debug("Ahrenfeld handcrafted lookup failed: %s", exc)
-    # Code-defined Falkner handcrafted registry (MySQL / procmine).
+        logger.debug("Client B handcrafted lookup failed: %s", exc)
+    # Code-defined Client C handcrafted registry (MySQL / procmine).
     try:
-        from app.pm import pm_handcrafted_Falkner as _bn
-        for p in _bn.as_perspective_json(partner="Falkner"):
+        from app.pm import pm_handcrafted_client_c as _bn
+        for p in _bn.as_perspective_json(partner="client_c"):
             if p.get("perspective_id") == perspective_id:
                 return p
     except Exception as exc:  # noqa: BLE001
-        logger.debug("Falkner handcrafted lookup failed: %s", exc)
-    # Code-defined K&S handcrafted registry (perspectives not yet in artifact).
+        logger.debug("Client C handcrafted lookup failed: %s", exc)
+    # Code-defined Client A handcrafted registry (perspectives not yet in artifact).
     try:
         from app.pm import pm_handcrafted as _ks
         for p in _ks.as_perspective_json():
             if p.get("perspective_id") == perspective_id:
                 return p
     except Exception as exc:  # noqa: BLE001
-        logger.debug("K&S handcrafted lookup failed: %s", exc)
+        logger.debug("Client A handcrafted lookup failed: %s", exc)
     return None
 
 

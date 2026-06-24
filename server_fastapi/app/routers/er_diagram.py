@@ -9,20 +9,20 @@ GET /er-diagram/
       filter       — one of FILTER_SPECS keys (default: 'all')
       embed_rows   — '1' to inline top-N rows per table (default: 0, for iframe use)
       rows         — int, rows per table when embed_rows=1 (default: 100)
-      partner      — optional partner slug. When 'Ahrenfeld', the diagram is
+      partner      — optional partner slug. When 'client_b', the diagram is
                      built from cached artifacts (introspect.json /
                      relationships.json) instead of a live Postgres
-                     introspection, since Ahrenfeld lives on Firebird.
+                     introspection, since Client B lives on Firebird.
 
 GET /er-diagram/rows
     Returns JSON {columns, rows} for on-demand row sampling — used by the
     React Dialog when a node is clicked.
 
     Query params:
-      schema       — required (ignored for partner=Ahrenfeld; FB has no schema)
+      schema       — required (ignored for partner=client_b; FB has no schema)
       table        — required
       limit        — int (default: 100, capped at 500)
-      partner      — optional. When 'Ahrenfeld', samples via docker exec isql.
+      partner      — optional. When 'client_b', samples via docker exec isql.
 """
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ router = APIRouter(prefix="/er-diagram", tags=["er-diagram"])
 _FILTER_PATTERN = "^(" + "|".join(FILTER_SPECS.keys()) + ")$"
 
 # Partners whose source DB is not Postgres — served from cached artifacts.
-_ARTIFACT_BACKED_PARTNERS = {"Ahrenfeld"}
+_ARTIFACT_BACKED_PARTNERS = {"client_b"}
 
 
 def _json_safe(v: Any) -> Any:
@@ -138,7 +138,7 @@ def get_table_rows(
     if slug in _ARTIFACT_BACKED_PARTNERS:
         # Force a Firebird connection regardless of the global DB_ENGINE so
         # this works in a mixed-partner deployment (PG primary, FB for
-        # Ahrenfeld only).
+        # Client B only).
         conn = get_connection(engine="firebird")
         try:
             from app.db.firebird_schema import fetch_table_rows_firebird

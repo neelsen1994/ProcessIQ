@@ -1,5 +1,5 @@
 """
-Hand-crafted process event log builders for Reiter & Vogt Bau.
+Hand-crafted process event log builders for Client A.
 
 These 7 perspectives bypass the auto-detected `activity_tables` spec and
 execute purpose-built multi-table SQL validated during exploratory research.
@@ -27,36 +27,36 @@ def _engine() -> str:
     return (os.getenv("DB_ENGINE", "postgres") or "postgres").lower()
 
 
-def _Ahrenfeld_module():
+def _client_b_module():
     """Lazy import to avoid a circular load when Postgres-only deployments
     don't need the Firebird helpers."""
-    from app.pm import pm_handcrafted_Ahrenfeld as _gb
+    from app.pm import pm_handcrafted_client_b as _gb
     return _gb
 
 
-def _Falkner_module():
-    """Lazy import for the Falkner (MySQL) handcrafted perspectives."""
-    from app.pm import pm_handcrafted_Falkner as _bn
+def _client_c_module():
+    """Lazy import for the Client C (MySQL) handcrafted perspectives."""
+    from app.pm import pm_handcrafted_client_c as _bn
     return _bn
 
 
 def _owning_module(perspective_id: str):
     """Return the handcrafted module that owns ``perspective_id``.
 
-    Dispatches to pm_handcrafted_Ahrenfeld (Firebird) or pm_handcrafted_Falkner
+    Dispatches to pm_handcrafted_client_b (Firebird) or pm_handcrafted_client_c
     (MySQL) when appropriate; everything else stays in this module's Postgres
     registry. Returns ``None`` for unknown IDs.
     """
     if perspective_id in _REGISTRY:
-        return None  # local (Postgres / K&S) registry
+        return None  # local (Postgres / Client A) registry
     try:
-        gb = _Ahrenfeld_module()
+        gb = _client_b_module()
         if perspective_id in gb._REGISTRY:
             return gb
     except Exception:  # noqa: BLE001 — optional Firebird helpers
         pass
     try:
-        bn = _Falkner_module()
+        bn = _client_c_module()
         if perspective_id in bn._REGISTRY:
             return bn
     except Exception:  # noqa: BLE001 — optional MySQL helpers
@@ -73,19 +73,19 @@ def active_registry() -> Dict[str, Dict[str, Any]]:
     """
     merged: Dict[str, Dict[str, Any]] = dict(_REGISTRY)
     try:
-        gb = _Ahrenfeld_module()
+        gb = _client_b_module()
         for pid, cfg in gb._REGISTRY.items():
             if pid not in merged:
                 merged[pid] = cfg
     except Exception as exc:  # noqa: BLE001
-        logger.debug("Skipping Ahrenfeld registry merge: %s", exc)
+        logger.debug("Skipping Client B registry merge: %s", exc)
     try:
-        bn = _Falkner_module()
+        bn = _client_c_module()
         for pid, cfg in bn._REGISTRY.items():
             if pid not in merged:
                 merged[pid] = cfg
     except Exception as exc:  # noqa: BLE001
-        logger.debug("Skipping Falkner registry merge: %s", exc)
+        logger.debug("Skipping Client C registry merge: %s", exc)
     return merged
 
 # ── Shared helpers ────────────────────────────────────────────────────────────
@@ -612,7 +612,7 @@ def build_event_log(perspective_id: str) -> pd.DataFrame:
     """Build the event log DataFrame for a handcrafted perspective.
 
     Dispatches by perspective_id (not by env-level DB_ENGINE), so a single
-    backend instance can serve K&S (Postgres) and Ahrenfeld (Firebird) at
+    backend instance can serve Client A (Postgres) and Client B (Firebird) at
     the same time. Each module opens its own engine-specific connection.
     """
     mod = _owning_module(perspective_id)
@@ -641,11 +641,11 @@ def build_event_log(perspective_id: str) -> pd.DataFrame:
     return df
 
 
-def as_perspective_json(partner: str = "Reiter & Vogt Bau") -> List[Dict[str, Any]]:
+def as_perspective_json(partner: str = "client_a") -> List[Dict[str, Any]]:
     """Return perspective dicts in the same schema as perspectives.json.
 
-    Only this module's (Postgres / K&S) entries are returned. Use
-    ``pm_handcrafted_Ahrenfeld.as_perspective_json()`` for the Firebird side
+    Only this module's (Postgres / Client A) entries are returned. Use
+    ``pm_handcrafted_client_b.as_perspective_json()`` for the Firebird side
     and merge them in the listing endpoint.
     """
     out = []

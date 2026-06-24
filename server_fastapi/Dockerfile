@@ -7,7 +7,7 @@ WORKDIR /app
 # Copy the application code to the container
 COPY . /app
 
-# Install system dependencies for Graphviz + the docker CLI (the Ahrenfeld
+# Install system dependencies for Graphviz + the docker CLI (the Client B
 # PM perspectives shell out to `docker exec firebird_db isql` via the
 # mounted /var/run/docker.sock).
 RUN apt-get update && apt-get install -y \

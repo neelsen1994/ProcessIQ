@@ -40,7 +40,7 @@ ERP Database  →  Schema Discovery  →  Process Mining  →  BI Dashboards  �
 - A "perspective" is a JSON artifact that defines how to assemble an event log from multiple tables (e.g. one case = one construction project)
 - The same database can yield multiple perspectives: project lifecycle, customer journey, vendor timeline, employee workload — without code changes
 - Supports **Directly-Follows Graphs (DFG), Heuristics Nets, BPMN, and Process Trees** via pm4py
-- Includes handcrafted, domain-annotated process models for real client deployments (Reiter & Vogt Bau, Ahrenfeld, Falkner)
+- Includes handcrafted, domain-annotated process models for real client deployments across construction, manufacturing and legacy ERP environments
 
 ### Business Intelligence Dashboards
 - Automatic detection of BI-relevant columns: revenue metrics, time dimensions, group-by dimensions
@@ -60,10 +60,10 @@ ERP Database  →  Schema Discovery  →  Process Mining  →  BI Dashboards  �
 - Supports four real-world ERP environments tested in production:
   | Partner | Database | Domain |
   |---|---|---|
-  | Reiter & Vogt Bau | PostgreSQL | Construction / project management |
-  | Ahrenfeld | Firebird (via Docker) | Manufacturing / operations |
-  | Falkner | MySQL | Legacy craftsmen ERP |
-  | Kotyza | PostgreSQL | Research / demo |
+  | Client A | PostgreSQL | Construction / project management |
+  | Client B | Firebird (via Docker) | Manufacturing / operations |
+  | Client C | MySQL | Legacy craftsmen ERP |
+  | Client D | PostgreSQL | Research / demo |
 
 ### Production Deployment
 - Fully containerised with **Docker Compose** (backend, frontend, Ollama, ChromaDB)
@@ -141,8 +141,8 @@ processiq/
 │       │   └── artifacts.py    # Versioned artifact storage
 │       ├── pm/                 # Process mining
 │       │   ├── perspective_eventlog.py  # Event log builder
-│       │   ├── pm_handcrafted.py        # K&S domain model
-│       │   ├── pm_handcrafted_Ahrenfeld.py
+│       │   ├── pm_handcrafted.py        # Client A domain model
+│       │   ├── pm_handcrafted_client_b.py
 │       │   └── run_pipeline.py
 │       ├── analytics/          # BI & reporting
 │       │   ├── bi_metrics.py
@@ -234,7 +234,7 @@ The system itself is designed with privacy in mind: all inference runs locally (
 
 ## Context
 
-This project was developed as part of applied research at **Hochschule Offenburg** in collaboration with SME craftsmen companies in the Baden-Württemberg region. The goal was to bring process mining and AI-assisted BI tooling to companies that would otherwise have no access to such technology.
+This project was developed as part of applied research at **Hochschule Offenburg** in collaboration with anonymised SME craftsmen companies in Germany. The goal was to bring process mining and AI-assisted BI tooling to companies that would otherwise have no access to such technology.
 
 ---
 

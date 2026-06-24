@@ -6,7 +6,7 @@ import requests
 import json
 
 # --- CONFIG ---
-OLLAMA_HOST = "http://141.79.232.130:1143"
+OLLAMA_HOST = "http://localhost:1143"
 MODEL = "gpt-oss:20b"
 PROMPT = "Explain what a VPN is in simple terms."
 

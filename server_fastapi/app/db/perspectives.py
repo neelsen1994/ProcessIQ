@@ -150,7 +150,7 @@ _PERSPECTIVE_LABEL_MAP = [
     (re.compile(r"^mat_",                         re.I), "material",    "Materialprozess"),
     (re.compile(r"^dep_",                         re.I), "department",  "Abteilungsprozess"),
     (re.compile(r"^sin_",                         re.I), "srv_invoice", "Dienstleistungsrechnungsprozess"),
-    # ─── German ERP column names (reitervogt and similar PG databases) ─────
+    # ─── German ERP column names (client_a and similar PG databases) ─────
     (re.compile(r"^konto",                        re.I), "account",     "Konten-/Buchungsprozess"),
     (re.compile(r"^bestell",                      re.I), "purchase",    "Bestellungsprozess"),
     (re.compile(r"^objekt",                       re.I), "object",      "Objekt-/Eigenschaftsprozess"),

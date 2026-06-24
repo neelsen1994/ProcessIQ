@@ -14,11 +14,11 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 
 
-# Per-perspective framing. Keys cover both K&S (pm_*) and Ahrenfeld (pm_gb_*)
+# Per-perspective framing. Keys cover both Client A (pm_*) and Client B (pm_client_b_*)
 # registries. Unknown perspective_ids fall back to a process_type-keyed default
 # in business_context_for().
 _BUSINESS_CONTEXTS: Dict[str, str] = {
-    # ── K&S (Postgres) ───────────────────────────────────────────────────────
+    # ── Client A (Postgres) ───────────────────────────────────────────────────────
     "pm_ar_invoice": (
         "Diese Auswertung betrifft Ihren Zahlungseingang und Cashflow. "
         "Wartepunkte verzögern Geldeingänge und binden Working Capital — "
@@ -89,8 +89,8 @@ _BUSINESS_CONTEXTS: Dict[str, str] = {
         "Zweitlieferant für Artikel Z sinnvoll ist'."
     ),
 
-    # ── Falkner (MySQL / procmine) ───────────────────────────────────────────
-    "pm_Falkner_finance": (
+    # ── Client C (MySQL / procmine) ───────────────────────────────────────────
+    "pm_client_c_finance": (
         "Diese Auswertung betrifft Ihren Rechnungs- und Zahlungskreislauf — "
         "von der Rechnungserstellung bis zum Zahlungseingang. "
         "90% der Rechnungen werden bezahlt; die 10% offenen Rechnungen und "
@@ -100,7 +100,7 @@ _BUSINESS_CONTEXTS: Dict[str, str] = {
         "seit über 30 Tagen offen sind'; 'Klären Sie, welche Kunden wiederholt "
         "spät zahlen und ob ein Mahnprozess eingeführt werden sollte'."
     ),
-    "pm_Falkner_project_lifecycle": (
+    "pm_client_c_project_lifecycle": (
         "Diese Auswertung betrifft den vollständigen Projektlebenszyklus — "
         "von Angebot und Projektanlage über die Bauphase bis zur Rechnung "
         "und Zahlung. 41% der Projekte mit Angebot werden nie abgerechnet; "
@@ -111,8 +111,8 @@ _BUSINESS_CONTEXTS: Dict[str, str] = {
         "Abschlagsrechnungen früher im Projektverlauf gestellt werden können'."
     ),
 
-    # ── Ahrenfeld (Firebird) ─────────────────────────────────────────────────
-    "pm_gb_order_status": (
+    # ── Client B (Firebird) ─────────────────────────────────────────────────
+    "pm_client_b_order_status": (
         "Diese Auswertung zeigt, wie Aufträge die Statusfolge durchlaufen — "
         "von der Planung über die Baustelle bis zur Ablage. "
         "Wartepunkte zwischen Status-Schritten zeigen, wo Aufträge feststecken. "
@@ -122,7 +122,7 @@ _BUSINESS_CONTEXTS: Dict[str, str] = {
         "älter als 14 Tage'; 'Klären Sie, warum Aufträge nach der "
         "Fertigungsstellungsanzeige nicht sofort abgerechnet werden'."
     ),
-    "pm_gb_order_type": (
+    "pm_client_b_order_type": (
         "Diese Auswertung zeigt, wann und wie Auftragstypen vergeben und "
         "geändert werden — insbesondere die Konvertierung von Angeboten zu "
         "bestätigten Aufträgen, die den eigentlichen Verkaufsabschluss markiert. "
@@ -132,7 +132,7 @@ _BUSINESS_CONTEXTS: Dict[str, str] = {
         "sofort mit dem richtigen Typ angelegt werden'; 'Klären Sie, welche "
         "Typ-Wechsel häufig vorkommen und ob sie vermeidbar sind'."
     ),
-    "pm_gb_order_lifecycle": (
+    "pm_client_b_order_lifecycle": (
         "Diese Auswertung betrifft Ihren Auftragsdurchlauf — vom Erstkontakt "
         "bis zur Ablage, mit Status- und Typwechseln kombiniert. "
         "Aufträge, die in einem Zwischenstatus stecken, binden Aufmerksamkeit "
@@ -141,7 +141,7 @@ _BUSINESS_CONTEXTS: Dict[str, str] = {
         "älter als N Tage'; 'Klären Sie, warum der Übergang Y → Z "
         "systematisch zu lange dauert'."
     ),
-    "pm_gb_ar_invoice": (
+    "pm_client_b_ar_invoice": (
         "Diese Auswertung betrifft Ihren Zahlungseingang und das Mahnwesen. "
         "Wartepunkte im Rechnungslauf binden Liquidität; eine hohe "
         "Mahnstufe deutet auf Kunden mit Zahlungsproblemen oder unklaren "
@@ -150,7 +150,7 @@ _BUSINESS_CONTEXTS: Dict[str, str] = {
         "Mahnstufe ≥ 2 mit dem Vertrieb durch'; 'Identifizieren Sie Kunden "
         "mit wiederkehrenden Skonto-Versäumnissen'."
     ),
-    "pm_gb_ap_invoice": (
+    "pm_client_b_ap_invoice": (
         "Diese Auswertung betrifft Ihre Lieferantendisziplin und "
         "Skonto-Quote. Verpasste Skonto-Fristen kosten direkt 2–3% des "
         "Rechnungsbetrags; spät bezahlte Lieferanten kosten Vertrauen. "
@@ -158,7 +158,7 @@ _BUSINESS_CONTEXTS: Dict[str, str] = {
         "Skonto-Frist offenen Rechnungen'; 'Klären Sie mit Lieferant X "
         "den wiederkehrenden Freigabe-Stau'."
     ),
-    "pm_gb_procurement": (
+    "pm_client_b_procurement": (
         "Diese Auswertung betrifft Ihre Beschaffungskette — von der Bestellung "
         "bis zur Lieferantenzahlung. Wichtig: nur 48% der Bestellungen haben eine "
         "verknüpfte Rechnung — bei den restlichen 52% fehlt entweder die Abrechnung "
@@ -169,7 +169,7 @@ _BUSINESS_CONTEXTS: Dict[str, str] = {
         "auf der Lieferantenrechnung erscheint'; 'Wunschlieferdatum bei jeder "
         "Bestellung eintragen, um Verzüge messbar zu machen'."
     ),
-    "pm_gb_workforce": (
+    "pm_client_b_workforce": (
         "Diese Auswertung betrifft Ihre tägliche Personaleinsatz-Disziplin "
         "— Schichten, Tätigkeitswechsel, ungebuchte Zeiten. "
         "Auffällige Muster (häufige Wechsel, lange Pausen, fehlende "
@@ -179,7 +179,7 @@ _BUSINESS_CONTEXTS: Dict[str, str] = {
         "auffälligen Unterbrechungen'; 'Setzen Sie eine feste Abmelde-"
         "Routine für Schichtende auf'."
     ),
-    "pm_gb_field_craftsman": (
+    "pm_client_b_field_craftsman": (
         "Diese Auswertung betrifft die tatsächliche Arbeit auf der "
         "Baustelle — was wird gemacht, was wird übersprungen. "
         "Häufige 'Skipped'-Aktivitäten oder Abweichungen zum "
@@ -189,7 +189,7 @@ _BUSINESS_CONTEXTS: Dict[str, str] = {
         "Aufträgen übersprungen wird'; 'Vereinfachen Sie das mobile "
         "Formular, wenn Mitarbeiter es wiederholt umgehen'."
     ),
-    "pm_gb_delivery_billing": (
+    "pm_client_b_delivery_billing": (
         "Diese Auswertung betrifft Ihre Umsatz-Pipeline — von der Lieferung "
         "über die Rechnung bis zur Zahlung. Wartepunkte zwischen Lieferschein "
         "und Rechnung verzögern Geldeingänge; Stornos oder Abschläge zeigen "
@@ -233,12 +233,12 @@ _PROCESS_TYPE_FALLBACKS: Dict[str, str] = {
 }
 
 
-# ── Activity glossaries (Ahrenfeld order perspectives only) ───────────────────
+# ── Activity glossaries (Client B order perspectives only) ───────────────────
 # Pre-formatted text blocks injected into the prompt so the LLM knows what
 # each activity *means* in plain German, not just its technical name.
 
 _ACTIVITY_GLOSSARIES: Dict[str, str] = {
-    "pm_gb_field_craftsman": (
+    "pm_client_b_field_craftsman": (
         "**Was dieser Graph zeigt:** Welche Dokumentengruppen ein Handwerker "
         "auf der Baustelle in welcher Reihenfolge am Mobilgerät geöffnet hat. "
         "Jeder Fall (Case) = ein Auftrag.\n"
@@ -262,7 +262,7 @@ _ACTIVITY_GLOSSARIES: Dict[str, str] = {
         "Log-Einträge — wahrscheinlich Daueraufträge/Wartungsverträge. Diese können "
         "Wartezeit- und Häufigkeitsstatistiken stark verzerren."
     ),
-    "pm_gb_workforce": (
+    "pm_client_b_workforce": (
         "**Besonderheit dieser Auswertung:** Ein 'Fall' (Case) ist kein Auftrag, "
         "sondern ein Arbeitstag eines Mitarbeiters (Fall-ID: emp{Nr}-{Datum}). "
         "Jede Zeile im Graphen zeigt, welche Tätigkeiten an einem Tag gebucht wurden.\n"
@@ -284,7 +284,7 @@ _ACTIVITY_GLOSSARIES: Dict[str, str] = {
         "\n"
         "Typischer Tag: Ø 2 Buchungen pro Mitarbeiter-Tag; 28 Mitarbeiter erfasst."
     ),
-    "pm_gb_procurement": (
+    "pm_client_b_procurement": (
         "- **Bestellung erstellt** — Bestelldokument an Lieferant gesetzt\n"
         "- **Angebot eingegangen** — Spalte im System nie befüllt: diese Aktivität erscheint "
         "im echten Graphen nicht\n"
@@ -305,12 +305,12 @@ _ACTIVITY_GLOSSARIES: Dict[str, str] = {
         "entweder weil die Bestellung nie abgerechnet wurde oder weil die "
         "Bestellnummer auf der Lieferantenrechnung fehlt."
     ),
-    "pm_gb_ap_invoice": (
+    "pm_client_b_ap_invoice": (
         "- **Lieferantenrechnung eingegangen** — Rechnung physisch oder digital erhalten; "
         "ab hier läuft die Skonto-Frist\n"
         "- **Rechnung gebucht** — Rechnung im ERP erfasst; das ist das Datum auf dem Lieferantendokument\n"
         "- **Skonto-Frist 1 endet** — Rabattfenster des Lieferanten schließt sich: "
-        "zahlt Ahrenfeld VOR diesem Datum, gibt es einen prozentualen Abzug; "
+        "zahlt Client B VOR diesem Datum, gibt es einen prozentualen Abzug; "
         "57% aller Eingangsrechnungen haben Skonto\n"
         "  → **Wichtig:** In der Abfolge zeigt die Reihenfolge von 'Zahlung freigegeben' "
         "und 'Skonto-Frist 1 endet', ob der Skonto genutzt wurde:\n"
@@ -320,7 +320,7 @@ _ACTIVITY_GLOSSARIES: Dict[str, str] = {
         "- **Zahlung freigegeben** — Zahlung ausgeführt; eine Rechnung kann mehrere "
         "Teilzahlungen haben"
     ),
-    "pm_gb_ar_invoice": (
+    "pm_client_b_ar_invoice": (
         "- **Rechnung entworfen** — Rechnungsdatensatz im System angelegt, noch nicht an Kunden gesendet\n"
         "- **Rechnung ausgestellt** — Rechnung offiziell ausgestellt; dieses Datum steht auf dem Dokument\n"
         "- **Skonto-Frist 1/2/3 endet** — Skonto-Fenster schließt sich: zahlt der Kunde bis hier, "
@@ -336,7 +336,7 @@ _ACTIVITY_GLOSSARIES: Dict[str, str] = {
         "- **Mahnstufe 2** — zweite Mahnung: Eskalation (4% aller Rechnungen)\n"
         "- **Mahnstufe 3** — dritte Mahnung: erhöhtes Forderungsausfallrisiko (1% aller Rechnungen)"
     ),
-    "pm_gb_order_status": (
+    "pm_client_b_order_status": (
         "- **Auftrag erstellt** — Auftrag neu im System angelegt\n"
         "- **Status: Planung** — Auftrag erfasst, noch kein Termin vergeben\n"
         "- **Status: Termin einplanbar** — bereit zur Terminplanung, Ressourcen noch offen\n"
@@ -353,7 +353,7 @@ _ACTIVITY_GLOSSARIES: Dict[str, str] = {
         "- **Status: Abgelegter Auftrag** — manuell abgelegt: Vorgang vollständig abgeschlossen\n"
         "- **Auftrag archiviert** — systemseitig aus dem aktiven Bestand entfernt"
     ),
-    "pm_gb_order_type": (
+    "pm_client_b_order_type": (
         "- **Auftrag erstellt** — Auftrag oder Angebot neu im System angelegt\n"
         "- **Typ gesetzt: [Name]** — Auftragstyp erstmals vergeben "
         "(z.B. 'Angebot', 'Wartungsauftrag', 'Reparatur')\n"
@@ -362,7 +362,7 @@ _ACTIVITY_GLOSSARIES: Dict[str, str] = {
         "— das ist der tatsächliche Verkaufsabschluss\n"
         "- **Auftrag archiviert** — systemseitig aus dem aktiven Bestand entfernt"
     ),
-    "pm_gb_order_lifecycle": (
+    "pm_client_b_order_lifecycle": (
         "- **Auftrag erstellt** — Auftrag neu im System angelegt\n"
         "- **Status: [Name]** — Statuswechsel im Lebenszyklus "
         "(Planung → Termin → Baustelle → Fertigstellung → Abrechnung → Ablage)\n"
@@ -374,7 +374,7 @@ _ACTIVITY_GLOSSARIES: Dict[str, str] = {
         "(z.B. Angebot → bestätigter Auftrag = Verkaufsabschluss)\n"
         "- **Auftrag archiviert** — systemseitig aus dem aktiven Bestand entfernt"
     ),
-    "pm_gb_delivery_billing": (
+    "pm_client_b_delivery_billing": (
         "**Was dieser Graph zeigt:** Den Weg eines Auftrags von der Auftragsbestätigung "
         "über Lieferung und Rechnungsstellung bis zur Kundenzahlung.\n"
         "\n"
@@ -412,8 +412,8 @@ _ACTIVITY_GLOSSARIES: Dict[str, str] = {
         "nur dass das ERP-Zahlungsmodul nicht genutzt wird."
     ),
 
-    # ── Falkner (MySQL / procmine) ───────────────────────────────────────────
-    "pm_Falkner_finance": (
+    # ── Client C (MySQL / procmine) ───────────────────────────────────────────
+    "pm_client_c_finance": (
         "**Was dieser Graph zeigt:** Den Lebenszyklus einer einzelnen Rechnung — "
         "von der Erstellung bis zur Zahlung. Jeder Fall (Case) = eine Rechnungsnummer.\n"
         "\n"
@@ -436,7 +436,7 @@ _ACTIVITY_GLOSSARIES: Dict[str, str] = {
         "kein Zahlungseingang gefunden; 49 Rechnungen (9,8%) — "
         "diese sind dead-end-Pfade im Graphen"
     ),
-    "pm_Falkner_project_lifecycle": (
+    "pm_client_c_project_lifecycle": (
         "**Was dieser Graph zeigt:** Den vollständigen Projektlebenszyklus von "
         "der Projektanlage über Angebot, Bauphase und Rechnungsstellung bis zur "
         "Zahlung. Jeder Fall (Case) = eine Projektnummer.\n"
@@ -472,7 +472,7 @@ _ACTIVITY_GLOSSARIES: Dict[str, str] = {
         "die Lücke liegt im langen Weg von Projekt zu Rechnung (Ø 7 Monate)."
     ),
 
-    # ── K&S (Postgres) ───────────────────────────────────────────────────────
+    # ── Client A (Postgres) ───────────────────────────────────────────────────────
     "pm_quote_to_order": (
         "**Was dieser Graph zeigt:** Wie Angebote entstehen, versendet werden "
         "und ob sie zu einem Auftrag (= Rechnung) konvertiert werden. "
@@ -574,7 +574,7 @@ _ACTIVITY_GLOSSARIES: Dict[str, str] = {
         "\n"
         "**Struktureller Datenbefund:** 86% aller Eingangsrechnungen haben "
         "'Zahlung fällig' am selben Tag wie 'Lieferantenrechnung eingegangen' — "
-        "K&S zahlt de facto auf Sicht (keine Zahlungsziele mit Lieferanten). "
+        "Client A zahlt de facto auf Sicht (keine Zahlungsziele mit Lieferanten). "
         "Beide Aktivitäten teilen daher meist denselben Zeitstempel und erscheinen "
         "im Graph als ein einziger Punkt.\n"
         "\n"
@@ -585,13 +585,13 @@ _ACTIVITY_GLOSSARIES: Dict[str, str] = {
         "identisch mit dem Eingangsdatum — kein Zahlungsaufschub\n"
         "- **Rechnung bezahlt** — Zahlung ausgeführt (zahldatum); 85% am selben "
         "Tag wie Rechnungseingang; 0% der bezahlten Rechnungen wurden nach dem "
-        "Zahlungsziel beglichen — K&S zahlt immer pünktlich oder früher\n"
+        "Zahlungsziel beglichen — Client A zahlt immer pünktlich oder früher\n"
         "- **Rechnung noch offen** — synthetisch erzeugt (zahldatum fehlt): "
         "erscheint 1 Tag nach Zahlungsziel; betrifft 170 Rechnungen (4%) — "
         "aktuell noch nicht bezahlt oder im Klärungsprozess\n"
         "\n"
         "**Skonto:** Kaum relevant — nur 5,5% der Rechnungen haben Skonto-Fristen; "
-        "im Gegensatz zu Ahrenfeld spielen Skonto-Chancen hier keine Rolle.\n"
+        "im Gegensatz zu Client B spielen Skonto-Chancen hier keine Rolle.\n"
         "\n"
         "**Kernbotschaft:** Der Graph zeigt fast keine Wartezeiten zwischen den "
         "Schritten — das ist kein Datenproblem, sondern korrekt. Die einzig "
@@ -636,7 +636,7 @@ _ACTIVITY_GLOSSARIES: Dict[str, str] = {
 # Keys must match the exact activity strings in the event log.
 # "Typ: ..." and "Typ gesetzt: ..." are handled via prefix matching in the prompt builder.
 _ACTIVITY_MEANINGS: Dict[str, Dict[str, str]] = {
-    "pm_gb_workforce": {
+    "pm_client_b_workforce": {
         "Schicht begonnen":                       "synthetischer Schichtstart (kein echter Datenpunkt)",
         "Schicht beendet":                        "synthetisches Schichtende (kein echter Datenpunkt)",
         "Zeitbuchung":                            "Buchung ohne Tätigkeitstyp — Datenqualitätslücke",
@@ -647,7 +647,7 @@ _ACTIVITY_MEANINGS: Dict[str, Dict[str, str]] = {
         "Planung":                                "Planungsarbeit",
         "CAD":                                    "CAD-Zeichenarbeit",
     },
-    "pm_gb_procurement": {
+    "pm_client_b_procurement": {
         "Bestellung erstellt":               "Bestelldokument platziert",
         "Lieferung angefordert":             "Wunschtermin an Lieferant (18% der Bestellungen)",
         "Lieferung zugesagt":                "Lieferant bestätigt Termin (17%)",
@@ -657,16 +657,16 @@ _ACTIVITY_MEANINGS: Dict[str, Dict[str, str]] = {
         "Lieferantenrechnung Valutadatum":   "Wertstellungsdatum Bank",
         "Lieferant bezahlt":                 "Zahlung ausgeführt",
     },
-    "pm_gb_ap_invoice": {
+    "pm_client_b_ap_invoice": {
         "Lieferantenrechnung eingegangen": "erhalten, Skonto-Frist beginnt",
         "Rechnung gebucht":                "im ERP erfasst",
-        "Skonto-Frist 1 endet":            "Rabattfenster schließt — zahlt Ahrenfeld danach, ist der Skonto verloren",
+        "Skonto-Frist 1 endet":            "Rabattfenster schließt — zahlt Client B danach, ist der Skonto verloren",
         "Skonto-Frist 2 endet":            "2. Rabattfenster schließt",
         "Zahlung fällig":                  "Zahlungsziel (selten gesetzt)",
         "Valutadatum":                     "Wertstellungsdatum Bank",
         "Zahlung freigegeben":             "Zahlung ausgeführt",
     },
-    "pm_gb_ar_invoice": {
+    "pm_client_b_ar_invoice": {
         "Rechnung entworfen":       "im System angelegt, noch nicht gesendet",
         "Rechnung ausgestellt":     "offiziell ausgestellt, Zahlungsfrist läuft",
         "Skonto-Frist 1 endet":     "Rabattfenster schließt sich",
@@ -682,7 +682,7 @@ _ACTIVITY_MEANINGS: Dict[str, Dict[str, str]] = {
         "Mahnstufe 2":              "zweite Mahnung — Eskalation",
         "Mahnstufe 3":              "dritte Mahnung — Forderungsausfallrisiko",
     },
-    "pm_gb_order_status": {
+    "pm_client_b_order_status": {
         "Auftrag erstellt":                            "neu angelegt",
         "Status: Planung":                             "kein Termin vergeben",
         "Status: Termin einplanbar":                   "bereit zur Terminplanung",
@@ -702,12 +702,12 @@ _ACTIVITY_MEANINGS: Dict[str, Dict[str, str]] = {
         "Status: Abgelegter Auftrag":                  "manuell abgelegt, abgeschlossen",
         "Auftrag archiviert":                          "systemseitig archiviert",
     },
-    "pm_gb_order_type": {
+    "pm_client_b_order_type": {
         "Auftrag erstellt":  "neu angelegt",
         "Auftrag archiviert": "systemseitig archiviert",
         # "Typ: ..." / "Typ gesetzt: ..." matched via prefix in the prompt builder
     },
-    "pm_gb_order_lifecycle": {
+    "pm_client_b_order_lifecycle": {
         "Auftrag erstellt":                            "neu angelegt",
         "Status: Planung":                             "kein Termin vergeben",
         "Status: Termin vereinbart":                   "Termin bestätigt, Arbeit nicht begonnen",
@@ -719,7 +719,7 @@ _ACTIVITY_MEANINGS: Dict[str, Dict[str, str]] = {
         "Status: Abgelegter Auftrag":                  "manuell abgelegt, abgeschlossen",
         "Auftrag archiviert":                          "systemseitig archiviert",
     },
-    "pm_gb_field_craftsman": {
+    "pm_client_b_field_craftsman": {
         "Auftrag geöffnet":                          "synthetischer Startpunkt (kein echter Datenpunkt)",
         "Auftrag abgeschlossen":                     "synthetischer Endpunkt (kein echter Datenpunkt)",
         "Fotomaterial — Aufgerufen":                 "Fotodokumentation geöffnet (38% aller Zugriffe)",
@@ -730,7 +730,7 @@ _ACTIVITY_MEANINGS: Dict[str, Dict[str, str]] = {
         "Grundrisse / Lagepläne — Aufgerufen":       "Baupläne auf Baustelle geöffnet (2%)",
         "C Grüne Karte — Aufgerufen":                "regulatorisches Compliance-Dokument geöffnet (1%)",
     },
-    "pm_gb_delivery_billing": {
+    "pm_client_b_delivery_billing": {
         "Auftrag erstellt":              "Auftrag im System angelegt",
         "Auftrag bestätigt":             "Auftragsbestätigung an Kunden (Ø 14 Tage nach Erstellung)",
         "Lieferschein erstellt":         "Lieferschein ausgestellt — nur 24% der Aufträge",
@@ -743,8 +743,8 @@ _ACTIVITY_MEANINGS: Dict[str, Dict[str, str]] = {
         "Auftrag archiviert":            "systemseitig abgeschlossen (Ø 89 Tage nach Erstellung)",
     },
 
-    # ── Falkner (MySQL / procmine) ───────────────────────────────────────────
-    "pm_Falkner_finance": {
+    # ── Client C (MySQL / procmine) ───────────────────────────────────────────
+    "pm_client_c_finance": {
         "Rechnung erstellt":              "Standardrechnung angelegt (75% der Fälle)",
         "Abschlagsrechnung gestellt":     "Abschlags-/A-Kontorechnung (20%)",
         "Schlussrechnung gestellt":       "Abschlussrechnung nach Projektende (3,6%)",
@@ -754,7 +754,7 @@ _ACTIVITY_MEANINGS: Dict[str, Dict[str, str]] = {
         "Zahlung eingegangen":            "Zahlung erhalten — Ø 16 Tage nach Rechnung; 90% werden bezahlt",
         "Rechnung offen":                 "synthetisch: keine Zahlung erfasst — 49 Rechnungen (9,8%)",
     },
-    "pm_Falkner_project_lifecycle": {
+    "pm_client_c_project_lifecycle": {
         "Projekt angelegt":               "Projekt im System erstellt (100%)",
         "Angebot erstellt":               "erstes Angebotsdatum erfasst (69% der Projekte)",
         "Arbeit begonnen":                "erste Arbeitsbuchung (54%; Ø 383 Tage von Anlage bis letzter Buchung)",
@@ -765,7 +765,7 @@ _ACTIVITY_MEANINGS: Dict[str, Dict[str, str]] = {
         "Angebot nicht abgerechnet":      "synthetisch: Angebot vorhanden, aber keine Rechnung — 218 gestoppte Projekte (41%)",
     },
 
-    # ── K&S (Postgres) ───────────────────────────────────────────────────────
+    # ── Client A (Postgres) ───────────────────────────────────────────────────────
     "pm_quote_to_order": {
         "Angebot erstellt":                          "Angebotsdokument angelegt (100% der Fälle)",
         "Angebot versandt":                          "Druckdatum gesetzt — nur 16% der Angebote; meist am Erstellungstag",
@@ -805,9 +805,9 @@ _ACTIVITY_MEANINGS: Dict[str, Dict[str, str]] = {
 
 # Expected happy-path sequence per perspective.
 # Used to classify top variants as Normalablauf / Abkürzung / Rückläufer / Abbruch.
-# pm_gb_order_type is omitted — type names are dynamic and have no fixed happy path.
+# pm_client_b_order_type is omitted — type names are dynamic and have no fixed happy path.
 _HAPPY_PATHS: Dict[str, List[str]] = {
-    "pm_gb_procurement": [
+    "pm_client_b_procurement": [
         "Bestellung erstellt",
         "Lieferung auf Bestellung erfasst",
         "Lieferantenrechnung eingegangen",
@@ -815,20 +815,20 @@ _HAPPY_PATHS: Dict[str, List[str]] = {
     ],
     # Type-change view: the key transition is Angebot → Auftrag (quote-to-order
     # conversion). Bookended by creation and archiving.
-    "pm_gb_order_type": [
+    "pm_client_b_order_type": [
         "Auftrag erstellt",
         "Typ: Angebot → Auftrag",
         "Auftrag archiviert",
     ],
     # Supplier-invoice lifecycle: received → booked → due → paid.
     # Skonto windows (CD1/CD2/CD3) are optional — absence is Abkürzung, not Abbruch.
-    "pm_gb_ap_invoice": [
+    "pm_client_b_ap_invoice": [
         "Lieferantenrechnung eingegangen",
         "Rechnung gebucht",
         "Zahlung fällig",
         "Zahlung freigegeben",
     ],
-    "pm_gb_ar_invoice": [
+    "pm_client_b_ar_invoice": [
         "Rechnung entworfen",
         "Rechnung ausgestellt",
         "Zahlung fällig",
@@ -836,7 +836,7 @@ _HAPPY_PATHS: Dict[str, List[str]] = {
         "Zahlung verbucht",
         "Rechnung geschlossen",
     ],
-    "pm_gb_order_status": [
+    "pm_client_b_order_status": [
         "Auftrag erstellt",
         "Status: Planung",
         "Status: Termin vereinbart",
@@ -846,7 +846,7 @@ _HAPPY_PATHS: Dict[str, List[str]] = {
         "Status: Abgelegter Auftrag",
         "Auftrag archiviert",
     ],
-    "pm_gb_order_lifecycle": [
+    "pm_client_b_order_lifecycle": [
         "Auftrag erstellt",
         "Status: Planung",
         "Status: Termin vereinbart",
@@ -859,7 +859,7 @@ _HAPPY_PATHS: Dict[str, List[str]] = {
     # Lieferschein is the ideal step but only 24% of orders have it.
     # The classifier will mark orders without it as "Abkürzung" — intentional,
     # since skipping the delivery note is a data-quality gap worth flagging.
-    "pm_gb_delivery_billing": [
+    "pm_client_b_delivery_billing": [
         "Auftrag erstellt",
         "Auftrag bestätigt",
         "Lieferschein erstellt",
@@ -867,17 +867,17 @@ _HAPPY_PATHS: Dict[str, List[str]] = {
         "Auftrag archiviert",
     ],
 
-    # ── Falkner (MySQL / procmine) ───────────────────────────────────────────
+    # ── Client C (MySQL / procmine) ───────────────────────────────────────────
     # Finance: each case is one invoice — no instalment chain at this level.
     # Terminal = "Zahlung eingegangen"; missing it = "Rechnung offen" = Abbruch.
-    "pm_Falkner_finance": [
+    "pm_client_c_finance": [
         "Rechnung erstellt",
         "Zahlung eingegangen",
     ],
     # Project lifecycle: Abschlagsrechnung is optional (minority of projects).
     # Terminal = last 2 steps: "Rechnung gestellt" + "Zahlung eingegangen".
     # Projects ending in "Angebot nicht abgerechnet" → Abbruch.
-    "pm_Falkner_project_lifecycle": [
+    "pm_client_c_project_lifecycle": [
         "Projekt angelegt",
         "Angebot erstellt",
         "Arbeit begonnen",
@@ -886,7 +886,7 @@ _HAPPY_PATHS: Dict[str, List[str]] = {
         "Zahlung eingegangen",
     ],
 
-    # ── K&S (Postgres) ───────────────────────────────────────────────────────
+    # ── Client A (Postgres) ───────────────────────────────────────────────────────
     # "Angebot versandt" only in 16% — its absence is Abkürzung, not Abbruch.
     # Terminal = last 2 steps: "Ausführung geplant" + "Auftrag gewonnen".
     # Lost quotes hit "Angebot nicht konvertiert" instead — classified as Abbruch.

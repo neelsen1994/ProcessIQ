@@ -453,7 +453,7 @@ def load_table_to_dataframe(table_name):
 #####################################################################################################
 
 # PostgreSQL connection details
-#host = "141.79.232.130"
+#host = "localhost"
 #port = 5433
 #user = "postgres"
 #password = "postgres"
