@@ -675,21 +675,21 @@ Verwende die genauen Zahlen oben. Keine neuen Zahlen erfinden.
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Gottsberg BI report prompt
+# Client B BI report prompt
 # ─────────────────────────────────────────────────────────────────────────────
-def build_gottsberg_bi_report_prompt(
+def build_client_b_bi_report_prompt(
     bi_data: Dict[str, Any],
     language: str = "de",
     bi_sub_tab: int = -1,
 ) -> str:
-    """Build an LLM prompt for the Gottsberg BI-focused report.
+    """Build an LLM prompt for the Client B BI-focused report.
 
-    bi_data keys (each is the raw list returned by the Gottsberg backend):
+    bi_data keys (each is the raw list returned by the Client B backend):
       finance:   { invoices, labour, liabilities }
       clients:   { clients, orders, projects }
       coworkers: { planning, time }
       materials: { monthly, top, by_type, stock }
-    bi_sub_tab: which Gottsberg BI sub-tab is active
+    bi_sub_tab: which Client B BI sub-tab is active
         -1 = all, 0 = Finance, 1 = Clients & Projects, 2 = Coworkers, 3 = Materials
     """
     lang = "en" if (language or "de").lower().startswith("en") else "de"
@@ -872,12 +872,12 @@ def build_gottsberg_bi_report_prompt(
     tab_names = ["Finance & Liquidity", "Clients & Projects", "Coworkers & Resources", "Materials"]
     active_tab_note = (
         f"Aktiver Tab: **{tab_names[bi_sub_tab]}**" if 0 <= bi_sub_tab < len(tab_names)
-        else "Alle Gottsberg BI-Tabs"
+        else "Alle Client B BI-Tabs"
     )
 
     prompt = f"""{directive}
 
-Du bist Business-Analyst für Gottsberg (Bauunternehmen, Firebird-ERP). Erstelle einen
+Du bist Business-Analyst für Client B (Bauunternehmen, Firebird-ERP). Erstelle einen
 klaren, strukturierten BI-Bericht auf {lang_label} (Markdown) basierend auf den folgenden
 Kennzahlen. {active_tab_note}. Schreibe nüchtern, konkret, ohne Floskeln.
 Priorisiere: (1) finanzielle Risiken und Chancen, (2) operative Auffälligkeiten,

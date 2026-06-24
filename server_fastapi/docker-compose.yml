@@ -22,7 +22,7 @@ services:
     volumes:
       - .:/app
       # Mount the host docker socket so the backend can `docker exec` into the
-      # firebird_db container for isql queries used by the Gottsberg PM
+      # firebird_db container for isql queries used by the Client B PM
       # perspectives. Internal demo only — gives the container root-on-host.
       - /var/run/docker.sock:/var/run/docker.sock
     networks:

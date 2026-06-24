@@ -1,16 +1,16 @@
 import axios from "axios";
 
 export const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL || "http://141.79.232.130:7000";
+  import.meta.env.VITE_API_BASE_URL || "http://localhost:7000";
 
 export const BI_SERVICE_URL =
-  import.meta.env.VITE_BI_SERVICE_URL || "http://141.79.232.130:8003";
+  import.meta.env.VITE_BI_SERVICE_URL || "http://localhost:8003";
 
-export const BI_GOTTSBERG_URL =
-  import.meta.env.VITE_BI_GOTTSBERG_URL || "http://141.79.232.130:8005";
+export const BI_CLIENT_B_URL =
+  import.meta.env.VITE_BI_CLIENT_B_URL || "http://localhost:8005";
 
-export const BI_BOHNERT_URL =
-  import.meta.env.VITE_BI_BOHNERT_URL || "http://141.79.232.130:8007";
+export const BI_CLIENT_C_URL =
+  import.meta.env.VITE_BI_CLIENT_C_URL || "http://localhost:8007";
 
 export const api = axios.create({
   baseURL: API_BASE_URL,
@@ -22,12 +22,12 @@ export const biServiceApi = axios.create({
   headers: { "Content-Type": "application/json" },
 });
 
-export const biGottsbergApi = axios.create({
-  baseURL: BI_GOTTSBERG_URL,
+export const biClientBApi = axios.create({
+  baseURL: BI_CLIENT_B_URL,
   headers: { "Content-Type": "application/json" },
 });
 
-export const biBohnertApi = axios.create({
-  baseURL: BI_BOHNERT_URL,
+export const biClientCApi = axios.create({
+  baseURL: BI_CLIENT_C_URL,
   headers: { "Content-Type": "application/json" },
 });

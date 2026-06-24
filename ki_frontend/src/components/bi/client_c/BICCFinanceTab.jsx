@@ -3,16 +3,16 @@ import {
   Alert, Box, CircularProgress, Divider, Grid, Paper, Typography,
 } from "@mui/material";
 import { Plot } from "../../../plot";
-import { biBohnertApi } from "../../../api";
+import { biClient CApi } from "../../../api";
 import { PLOT_CONFIG, LAYOUT_BASE } from "../biUtils";
 
-const BIBFinanceTab = ({ filters, onOptionsReady }) => {
+const BICCFinanceTab = ({ filters, onOptionsReady }) => {
   const [rows,    setRows]    = useState([]);
   const [loading, setLoading] = useState(true);
   const [error,   setError]   = useState("");
 
   useEffect(() => {
-    biBohnertApi.get("/finance/raw")
+    biClient CApi.get("/finance/raw")
       .then((res) => {
         const data = res.data || [];
         setRows(data);
@@ -26,7 +26,7 @@ const BIBFinanceTab = ({ filters, onOptionsReady }) => {
           statuses: [],
         });
       })
-      .catch(() => setError("Bohnert BI-Service nicht erreichbar."))
+      .catch(() => setError("Client C BI-Service nicht erreichbar."))
       .finally(() => setLoading(false));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -200,7 +200,7 @@ const BIBFinanceTab = ({ filters, onOptionsReady }) => {
   return (
     <Box sx={{ p: 1 }}>
       <Typography variant="caption" color="textSecondary" sx={{ mb: 1, display: "block" }}>
-        {rows.length} Rechnungen · Georg Bohnert
+        {rows.length} Rechnungen · Georg Client C
       </Typography>
 
       {/* 1. Payment delay per invoice */}
@@ -238,4 +238,4 @@ const BIBFinanceTab = ({ filters, onOptionsReady }) => {
   );
 };
 
-export default BIBFinanceTab;
+export default BICCFinanceTab;

@@ -40,7 +40,7 @@ class ProcessInsightsRequest(BaseModel):
     vis_type: str = Form("hnet")
 
 # PostgreSQL connection details
-host = "141.79.232.130"
+host = "localhost"
 port = 5433
 user = "postgres"
 password = "postgres"

@@ -10,7 +10,7 @@ Project Cycle Process → PM4Py Heuristics Miner (PostgreSQL)
 
 Usage:
   python project_cycle_heuristics_miner.py \
-    --db-host 141.79.71.206 --db-port 5433 --db-name YOURDB \
+    --db-host localhost --db-port 5432 --db-name YOURDB \
     --db-user YOURUSER --db-pass YOURPASS \
     --out-dir ./out --format png
 

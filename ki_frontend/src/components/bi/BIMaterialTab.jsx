@@ -451,7 +451,7 @@ const BIMaterialTab = ({ filters, onOptionsReady }) => {
               config={PLOT_CONFIG} style={{ width: "100%", height: "100%" }} useResizeHandler />
           </Paper>
           <Typography variant="caption" color="textSecondary" sx={{ px: 1, display: "block", mt: 0.5 }}>
-            Material Cost Share = material_cost / invoiced_revenue × 100. Revenue uses final invoices only (K&S rule).
+            Material Cost Share = material_cost / invoiced_revenue × 100. Revenue uses final invoices only (Client A rule).
           </Typography>
         </Grid>
         <Grid size={{ xs: 12, md: 6 }}>

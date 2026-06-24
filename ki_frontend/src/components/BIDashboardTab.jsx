@@ -8,12 +8,12 @@ const BICoworkersTab = lazy(() => import("./bi/BICoworkersTab"));
 const BIMaterialTab  = lazy(() => import("./bi/BIMaterialTab"));
 const BISalesTab     = lazy(() => import("./bi/BISalesTab"));
 
-const BIGFinanceTab   = lazy(() => import("./bi/gottsberg/BIGFinanceTab"));
-const BIGClientsTab   = lazy(() => import("./bi/gottsberg/BIGClientsTab"));
-const BIGCoworkersTab = lazy(() => import("./bi/gottsberg/BIGCoworkersTab"));
-const BIGMaterialsTab = lazy(() => import("./bi/gottsberg/BIGMaterialsTab"));
+const BICBFinanceTab   = lazy(() => import("./bi/client_b/BICBFinanceTab"));
+const BICBClientsTab   = lazy(() => import("./bi/client_b/BICBClientsTab"));
+const BICBCoworkersTab = lazy(() => import("./bi/client_b/BICBCoworkersTab"));
+const BICBMaterialsTab = lazy(() => import("./bi/client_b/BICBMaterialsTab"));
 
-const BIBFinanceTab = lazy(() => import("./bi/bohnert/BIBFinanceTab"));
+const BICCFinanceTab = lazy(() => import("./bi/client_c/BICCFinanceTab"));
 
 const KS_TAB_LABELS = [
   "Finance & Liquidity",
@@ -23,14 +23,14 @@ const KS_TAB_LABELS = [
   "Sales",
 ];
 
-const GOTTSBERG_TAB_LABELS = [
+const CLIENT_B_TAB_LABELS = [
   "Finance & Liquidity",
   "Clients & Projects",
   "Coworkers & Resources",
   "Materials",
 ];
 
-const BOHNERT_TAB_LABELS = [
+const CLIENT_C_TAB_LABELS = [
   "Daten Visualisierung",
 ];
 
@@ -43,17 +43,17 @@ const Loader = () => (
 const ComingSoon = ({ label }) => (
   <Box sx={{ p: 2 }}>
     <Alert severity="info">
-      Gottsberg <strong>{label}</strong> tab — implementation pending. Parity for this tab is on the roadmap.
+      Client B <strong>{label}</strong> tab — implementation pending. Parity for this tab is on the roadmap.
     </Alert>
   </Box>
 );
 
 const BIDashboardTab = ({ biSubTab, setBiSubTab, biFilters, updateBiFilter, onOptionsReady, partnerType }) => {
   const { t } = useLanguage();
-  const isGottsberg = partnerType === "gottsberg";
-  const isBohnert   = partnerType === "bohnert";
-  const tabLabels = isGottsberg ? GOTTSBERG_TAB_LABELS
-    : isBohnert ? BOHNERT_TAB_LABELS
+  const isClientB = partnerType === "client_b";
+  const isClientC   = partnerType === "client_c";
+  const tabLabels = isClientB ? CLIENT_B_TAB_LABELS
+    : isClientC ? CLIENT_C_TAB_LABELS
     : KS_TAB_LABELS;
 
   const passProps = (tabKey) => ({
@@ -61,7 +61,7 @@ const BIDashboardTab = ({ biSubTab, setBiSubTab, biFilters, updateBiFilter, onOp
     onOptionsReady: (opts) => onOptionsReady(tabKey, opts),
   });
 
-  const renderKonz = () => (
+  const renderClientA = () => (
     <>
       {biSubTab === 0 && <BIFinanceTab   {...passProps("finance")} />}
       {biSubTab === 1 && <BIClientsTab   {...passProps("clients")} />}
@@ -71,18 +71,18 @@ const BIDashboardTab = ({ biSubTab, setBiSubTab, biFilters, updateBiFilter, onOp
     </>
   );
 
-  const renderGottsberg = () => (
+  const renderClientB = () => (
     <>
-      {biSubTab === 0 && <BIGFinanceTab   {...passProps("gFinance")} />}
-      {biSubTab === 1 && <BIGClientsTab   {...passProps("gClients")} />}
-      {biSubTab === 2 && <BIGCoworkersTab {...passProps("gCoworkers")} />}
-      {biSubTab === 3 && <BIGMaterialsTab {...passProps("gMaterials")} />}
+      {biSubTab === 0 && <BICBFinanceTab   {...passProps("gFinance")} />}
+      {biSubTab === 1 && <BICBClientsTab   {...passProps("gClients")} />}
+      {biSubTab === 2 && <BICBCoworkersTab {...passProps("gCoworkers")} />}
+      {biSubTab === 3 && <BICBMaterialsTab {...passProps("gMaterials")} />}
     </>
   );
 
-  const renderBohnert = () => (
+  const renderClientC = () => (
     <>
-      {biSubTab === 0 && <BIBFinanceTab {...passProps("bBFinance")} />}
+      {biSubTab === 0 && <BICCFinanceTab {...passProps("bBFinance")} />}
     </>
   );
 
@@ -102,9 +102,9 @@ const BIDashboardTab = ({ biSubTab, setBiSubTab, biFilters, updateBiFilter, onOp
 
       <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
         <Suspense fallback={<Loader />}>
-          {isGottsberg ? renderGottsberg()
-            : isBohnert ? renderBohnert()
-            : renderKonz()}
+          {isClientB ? renderClientB()
+            : isClientC ? renderClientC()
+            : renderClientA()}
         </Suspense>
       </Box>
     </Box>

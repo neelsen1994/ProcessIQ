@@ -339,17 +339,11 @@ def infer_pattern_edges(
 
 def connect_db_from_env():
 
-    host = '141.79.71.206'
-    port = 5433
-    db = 'kotyza'
-    user = 'dsen1'
-    pwd = 'DsEn1_dev_KINCHI'
-
-    #host = os.getenv("PGHOST")
-    #port = int(os.getenv("PGPORT", "5432"))
-    #db = os.getenv("PGDATABASE")
-    #user = os.getenv("PGUSER")
-    #pwd = os.getenv("PGPASSWORD")
+    host = os.getenv("PGHOST")
+    port = int(os.getenv("PGPORT", "5432"))
+    db = os.getenv("PGDATABASE")
+    user = os.getenv("PGUSER")
+    pwd = os.getenv("PGPASSWORD")
 
     missing = [k for k, v in [("PGHOST", host), ("PGDATABASE", db), ("PGUSER", user), ("PGPASSWORD", pwd)] if not v]
     if missing:

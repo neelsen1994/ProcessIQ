@@ -7,7 +7,7 @@ import {
 } from "@mui/material";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import { Plot } from "../../../plot";
-import { biGottsbergApi } from "../../../api";
+import { biClient BApi } from "../../../api";
 import {
   PLOT_CONFIG, LAYOUT_BASE, fmtEur, KPI_CARD_SX, KPI_CONTENT_SX,
 } from "../biUtils";
@@ -27,7 +27,7 @@ const rolling = (arr, window) => {
   return out;
 };
 
-const BIGFinanceTab = ({ filters, onOptionsReady }) => {
+const BICBFinanceTab = ({ filters, onOptionsReady }) => {
   const [invoices,    setInvoices]    = useState([]);
   const [labour,      setLabour]      = useState([]);
   const [liabilities, setLiabilities] = useState([]);
@@ -42,9 +42,9 @@ const BIGFinanceTab = ({ filters, onOptionsReady }) => {
   useEffect(() => {
     setLoading(true);
     Promise.all([
-      biGottsbergApi.get("/finance/invoices"),
-      biGottsbergApi.get("/finance/labour"),
-      biGottsbergApi.get("/finance/liabilities"),
+      biClient BApi.get("/finance/invoices"),
+      biClient BApi.get("/finance/labour"),
+      biClient BApi.get("/finance/liabilities"),
     ])
       .then(([inv, lab, liab]) => {
         const invData  = inv.data  || [];
@@ -62,7 +62,7 @@ const BIGFinanceTab = ({ filters, onOptionsReady }) => {
           yearMax: allYears.length ? Math.max(...allYears) : new Date().getFullYear(),
         });
       })
-      .catch(() => setError("Gottsberg BI-Service nicht erreichbar."))
+      .catch(() => setError("Client B BI-Service nicht erreichbar."))
       .finally(() => setLoading(false));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -584,4 +584,4 @@ const BIGFinanceTab = ({ filters, onOptionsReady }) => {
   );
 };
 
-export default BIGFinanceTab;
+export default BICBFinanceTab;

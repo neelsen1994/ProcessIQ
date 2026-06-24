@@ -18,11 +18,11 @@ FASTAPI_DIR = os.path.join(ROOT, "server_fastapi")
 sys.path.insert(0, FASTAPI_DIR)
 
 # ── env vars (DB + Ollama) ────────────────────────────────────────────────────
-os.environ.setdefault("DB_HOST",     "141.79.71.206")
-os.environ.setdefault("DB_PORT",     "5433")
-os.environ.setdefault("DB_NAME",     "kotyza")
-os.environ.setdefault("DB_USER",     "dsen1")
-os.environ.setdefault("DB_PASSWORD", "DsEn1_dev_KINCHI")
+os.environ.setdefault("DB_HOST",     "localhost")
+os.environ.setdefault("DB_PORT",     "5432")
+os.environ.setdefault("DB_NAME",     "your_database")
+os.environ.setdefault("DB_USER",     "your_user")
+os.environ.setdefault("DB_PASSWORD", "")
 os.environ.setdefault("OLLAMA_HOST", "http://localhost:1143")
 os.environ.setdefault("OLLAMA_MODEL","mistral:latest")
 # artifacts go into server_fastapi/artifacts/

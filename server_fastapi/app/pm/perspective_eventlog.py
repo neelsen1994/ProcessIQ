@@ -5,7 +5,7 @@ A perspective describes, for a chosen case-id column, which tables are
 activity tables and which timestamp columns in them represent events.
 This module turns that spec into a unified DataFrame with columns
 ``project_id``, ``activity``, ``timestamp`` — the same shape the legacy
-legacy Bohnert MySQL pipeline produced, so downstream pm4py code is reusable.
+legacy Client C MySQL pipeline produced, so downstream pm4py code is reusable.
 """
 from __future__ import annotations
 
@@ -25,9 +25,9 @@ _PERSPECTIVES_FILE = "perspectives.json"
 # The builders and registries are untouched — data is still accessible via API,
 # but these IDs are stripped from the listing endpoint so they don't appear in the UI.
 _HIDDEN_PERSPECTIVES: frozenset = frozenset({
-    "pm_workforce",       # K&S workforce time-tracking
-    "pm_gb_workforce",    # Gottsberg workforce time-tracking
-    "pm_procurement",     # K&S procurement / goods receipt
+    "pm_workforce",       # Client A workforce time-tracking
+    "pm_client_b_workforce",    # Client B workforce time-tracking
+    "pm_procurement",     # Client A procurement / goods receipt
 })
 
 
@@ -47,12 +47,12 @@ _HANDCRAFTED_LABEL_CACHE: Optional[Dict[str, str]] = None
 
 def _handcrafted_case_id_labels() -> Dict[str, str]:
     """Merged perspective_id → friendly case-id label from both handcrafted
-    registries. K&S labels can't come from the on-disk artifact (a snapshot
+    registries. Client A labels can't come from the on-disk artifact (a snapshot
     written before the field existed), so we look them up from the code."""
     global _CASE_ID_LABEL_CACHE
     if _CASE_ID_LABEL_CACHE is None:
         labels: Dict[str, str] = {}
-        for mod_name in ("pm_handcrafted", "pm_handcrafted_gottsberg", "pm_handcrafted_bohnert"):
+        for mod_name in ("pm_handcrafted", "pm_handcrafted_client_b", "pm_handcrafted_client_c"):
             try:
                 mod = __import__(f"app.pm.{mod_name}", fromlist=["_CASE_ID_LABELS"])
                 labels.update(getattr(mod, "_CASE_ID_LABELS", {}) or {})
@@ -71,7 +71,7 @@ def _handcrafted_labels() -> Dict[str, str]:
     global _HANDCRAFTED_LABEL_CACHE
     if _HANDCRAFTED_LABEL_CACHE is None:
         labels: Dict[str, str] = {}
-        for mod_name in ("pm_handcrafted", "pm_handcrafted_gottsberg", "pm_handcrafted_bohnert"):
+        for mod_name in ("pm_handcrafted", "pm_handcrafted_client_b", "pm_handcrafted_client_c"):
             try:
                 mod = __import__(f"app.pm.{mod_name}", fromlist=["_REGISTRY"])
                 for pid, cfg in (getattr(mod, "_REGISTRY", {}) or {}).items():
@@ -116,7 +116,7 @@ def list_perspectives_summary() -> List[Dict[str, Any]]:
     union of their latest ``perspectives.json`` entries, tagged with the
     partner the artifact lives under.
 
-    Handcrafted Gottsberg perspectives live in ``pm_handcrafted_gottsberg``
+    Handcrafted Client B perspectives live in ``pm_handcrafted_client_b``
     rather than an artifact file, so we merge them in explicitly here.
     """
     out: List[Dict[str, Any]] = []
@@ -152,33 +152,33 @@ def list_perspectives_summary() -> List[Dict[str, Any]]:
             seen_ids.add(pid)
             out.append(_summarize(p, flat_partner))
 
-    # Merge in the code-defined Gottsberg handcrafted perspectives. Their
+    # Merge in the code-defined Client B handcrafted perspectives. Their
     # artifact file (auto-detected, 184 noisy fk_* entries) doesn't contain
     # them, so the registry is the only source of truth.
     try:
-        from app.pm import pm_handcrafted_gottsberg as _gb
-        for p in _gb.as_perspective_json(partner="gottsberg"):
+        from app.pm import pm_handcrafted_client_b as _gb
+        for p in _gb.as_perspective_json(partner="client_b"):
             pid = p.get("perspective_id")
             if pid in seen_ids or pid in _HIDDEN_PERSPECTIVES:
                 continue
             seen_ids.add(pid)
-            out.append(_summarize(p, "gottsberg"))
+            out.append(_summarize(p, "client_b"))
     except Exception as exc:  # noqa: BLE001
-        logger.debug("Skipping Gottsberg handcrafted merge: %s", exc)
+        logger.debug("Skipping Client B handcrafted merge: %s", exc)
 
-    # Merge in the Bohnert handcrafted perspectives (MySQL / procmine).
+    # Merge in the Client C handcrafted perspectives (MySQL / procmine).
     try:
-        from app.pm import pm_handcrafted_bohnert as _bn
-        for p in _bn.as_perspective_json(partner="bohnert"):
+        from app.pm import pm_handcrafted_client_c as _bn
+        for p in _bn.as_perspective_json(partner="client_c"):
             pid = p.get("perspective_id")
             if pid in seen_ids or pid in _HIDDEN_PERSPECTIVES:
                 continue
             seen_ids.add(pid)
-            out.append(_summarize(p, "bohnert"))
+            out.append(_summarize(p, "client_c"))
     except Exception as exc:  # noqa: BLE001
-        logger.debug("Skipping Bohnert handcrafted merge: %s", exc)
+        logger.debug("Skipping Client C handcrafted merge: %s", exc)
 
-    # Merge in K&S code-defined perspectives not yet written to perspectives.json
+    # Merge in Client A code-defined perspectives not yet written to perspectives.json
     # (e.g. pm_project_execution added after the initial onboarding run).
     try:
         from app.pm import pm_handcrafted as _ks
@@ -187,9 +187,9 @@ def list_perspectives_summary() -> List[Dict[str, Any]]:
             if pid in seen_ids or pid in _HIDDEN_PERSPECTIVES:
                 continue
             seen_ids.add(pid)
-            out.append(_summarize(p, "konz and schaefer"))
+            out.append(_summarize(p, "client_a"))
     except Exception as exc:  # noqa: BLE001
-        logger.debug("Skipping K&S handcrafted merge: %s", exc)
+        logger.debug("Skipping Client A handcrafted merge: %s", exc)
 
     return out
 

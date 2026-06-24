@@ -7,11 +7,11 @@
 import json
 import pg8000
 
-HOST = '141.79.71.206'
-PORT = 5433
-DATABASE = 'kotyza'
-USER = 'dsen1'
-PASSWORD = 'DsEn1_dev_KINCHI'
+HOST     = os.getenv("PGHOST")
+PORT     = int(os.getenv("PGPORT", "5432"))
+DATABASE = os.getenv("PGDATABASE")
+USER     = os.getenv("PGUSER")
+PASSWORD = os.getenv("PGPASSWORD")
 
 conn = pg8000.connect(host=HOST, port=PORT, database=DATABASE, user=USER, password=PASSWORD)
 cur = conn.cursor()

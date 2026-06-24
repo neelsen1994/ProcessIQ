@@ -1,13 +1,13 @@
 """
-Run the full onboarding pipeline for the Gottsberg Firebird database.
+Run the full onboarding pipeline for the Client B Firebird database.
 
 Executes directly on the host (bypassing the FastAPI container) so that
 docker exec isql calls work.  Artifacts are written to ./artifacts/{run_id}/
 which is the same directory the container serves via GET /preprocessing/artifacts.
 
 Usage:
-    conda run -n fastapi python run_gottsberg_pipeline.py
-    conda run -n fastapi python run_gottsberg_pipeline.py --no-llm  # skip LLM step
+    conda run -n fastapi python run_client_b_pipeline.py
+    conda run -n fastapi python run_client_b_pipeline.py --no-llm  # skip LLM step
 """
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ sys.modules["dotenv"] = dotenv_mod
 _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _HERE)
 
-# ── Gottsberg Firebird connection parameters ──────────────────────────────────
+# ── Client B Firebird connection parameters ──────────────────────────────────
 FB_CONTAINER = os.getenv("FB_CONTAINER",  "firebird_db")
 FB_HOST      = os.getenv("FB_HOST",       "localhost")
 FB_PORT      = int(os.getenv("FB_PORT",   "3050"))
@@ -39,10 +39,10 @@ OLLAMA_HOST  = os.getenv("OLLAMA_HOST",  "http://localhost:1143")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "gpt-oss:120b")
 
 os.environ["ARTIFACTS_DIR"]     = os.path.join(_HERE, "artifacts")
-os.environ["ARTIFACTS_PARTNER"] = "gottsberg"
+os.environ["ARTIFACTS_PARTNER"] = "client_b"
 os.environ["OLLAMA_HOST"]       = OLLAMA_HOST
 os.environ["OLLAMA_MODEL"]      = OLLAMA_MODEL
-# Point connection env vars at Gottsberg so describe_tables (which calls
+# Point connection env vars at Client B so describe_tables (which calls
 # get_connection internally) gets sensible defaults.
 os.environ["DB_ENGINE"]     = "firebird"
 os.environ["FB_CONTAINER"]  = FB_CONTAINER
@@ -83,7 +83,7 @@ def _fb_conn() -> FirebirdConnection:
 def run(run_llm: bool = True) -> str:
     run_id = new_run_id()
     logger.info("═══════════════════════════════════════════════════════")
-    logger.info("  Gottsberg Firebird — full onboarding pipeline")
+    logger.info("  Client B Firebird — full onboarding pipeline")
     logger.info("  run_id: %s", run_id)
     logger.info("═══════════════════════════════════════════════════════")
 
@@ -178,7 +178,7 @@ def run(run_llm: bool = True) -> str:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Gottsberg Firebird onboarding pipeline")
+    parser = argparse.ArgumentParser(description="Client B Firebird onboarding pipeline")
     parser.add_argument("--no-llm", action="store_true", help="Skip LLM table descriptions")
     args = parser.parse_args()
     run(run_llm=not args.no_llm)

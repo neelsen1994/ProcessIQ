@@ -40,7 +40,7 @@ class ProcessInsightsRequest(BaseModel):
     vis_type: str = Form("hnet")
 
 # PostgreSQL connection details
-host = "141.79.232.130"
+host = "localhost"
 port = 5433
 user = "postgres"
 password = "postgres"
@@ -85,7 +85,7 @@ def load_table_to_dataframe(table_name):
                       JOIN  personals prs\
                         ON prs.id = itpsl.personal_id \
                       WHERE md.key = 'company_identifier' \
-                        AND md.value::text = '\"BOHNERT\"';" #KONZ_SCHAFER BOHNERT
+                        AND md.value::text = '\"CLIENT_C\"';" #CLIENT_A CLIENT_C
                     
             #query = f"SELECT i.* \
             #          FROM {table_name} i \
@@ -102,7 +102,7 @@ def load_table_to_dataframe(table_name):
             #          JOIN meta_data md \
             #            ON md.id = pemdmdl.meta_datum_id \
             #          WHERE md.key = 'company_identifier' \
-            #            AND md.value::text = '\"BOHNERT\"';"
+            #            AND md.value::text = '\"CLIENT_C\"';"
         else:
             # General query for other tables
             query = f"SELECT i.* \
@@ -120,7 +120,7 @@ def load_table_to_dataframe(table_name):
                       JOIN meta_data md \
                         ON md.id = pemdmdl.meta_datum_id \
                       WHERE md.key = 'company_identifier' \
-                        AND md.value::text = '\"BOHNERT\"';" 
+                        AND md.value::text = '\"CLIENT_C\"';" 
 
         # Use Pandas to execute the query and load the data into a DataFrame
         df = pd.read_sql(query, conn)

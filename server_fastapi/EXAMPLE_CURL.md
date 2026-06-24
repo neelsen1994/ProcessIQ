@@ -8,7 +8,7 @@ Base URL: `http://localhost:7000`
 ```bash
 curl -X POST http://localhost:7000/preprocessing/connect \
   -H "Content-Type: application/json" \
-  -d '{"host":"141.79.71.206","port":5433,"db_name":"kotyza","user":"dsen1","password":"DsEn1_dev_KINCHI"}'
+  -d '{"host":"<DB_HOST>","port":5432,"db_name":"<DB_NAME>","user":"<DB_USER>","password":"<DB_PASSWORD>"}'
 ```
 Expected: `{"success":true,"message":"Connected","server_version":"PostgreSQL 16.11..."}`
 

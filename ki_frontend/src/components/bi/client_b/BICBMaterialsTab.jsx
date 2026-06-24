@@ -7,7 +7,7 @@ import {
 } from "@mui/material";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import { Plot } from "../../../plot";
-import { biGottsbergApi } from "../../../api";
+import { biClient BApi } from "../../../api";
 import {
   PLOT_CONFIG, LAYOUT_BASE, fmtEur, KPI_CARD_SX, KPI_CONTENT_SX,
 } from "../biUtils";
@@ -28,7 +28,7 @@ const CACHE = {
 const cacheGet = (k) => { try { return JSON.parse(sessionStorage.getItem(k) || "null"); } catch { return null; } };
 const cacheSet = (k, v) => { try { sessionStorage.setItem(k, JSON.stringify(v)); } catch {} };
 
-const BIGMaterialsTab = ({ filters, onOptionsReady }) => {
+const BICBMaterialsTab = ({ filters, onOptionsReady }) => {
   const [monthly, setMonthly] = useState([]);
   const [top,     setTop]     = useState([]);
   const [byType,  setByType]  = useState([]);
@@ -77,25 +77,25 @@ const BIGMaterialsTab = ({ filters, onOptionsReady }) => {
     pushOpts(cM, cT, cB);
 
     if (!cM) {
-      biGottsbergApi.get("/materials/monthly")
+      biClient BApi.get("/materials/monthly")
         .then((r) => { const d = r.data || []; setMonthly(d); cacheSet(CACHE.monthly, d); pushOpts(d, cT, cB); })
         .catch(() => setError((p) => p || "Materials monthly fetch failed."))
         .finally(() => setLoad((s) => ({ ...s, monthly: false })));
     }
     if (!cT) {
-      biGottsbergApi.get("/materials/top")
+      biClient BApi.get("/materials/top")
         .then((r) => { const d = r.data || []; setTop(d); cacheSet(CACHE.top, d); pushOpts(cM, d, cB); })
         .catch(() => setError((p) => p || "Top materials fetch failed."))
         .finally(() => setLoad((s) => ({ ...s, top: false })));
     }
     if (!cB) {
-      biGottsbergApi.get("/materials/by-type")
+      biClient BApi.get("/materials/by-type")
         .then((r) => { const d = r.data || []; setByType(d); cacheSet(CACHE.byType, d); pushOpts(cM, cT, d); })
         .catch(() => setError((p) => p || "Materials by-type fetch failed."))
         .finally(() => setLoad((s) => ({ ...s, byType: false })));
     }
     if (!cS) {
-      biGottsbergApi.get("/materials/stock")
+      biClient BApi.get("/materials/stock")
         .then((r) => { const d = r.data || []; setStock(d); cacheSet(CACHE.stock, d); })
         .catch(() => setError((p) => p || "Stock fetch failed."))
         .finally(() => setLoad((s) => ({ ...s, stock: false })));
@@ -500,4 +500,4 @@ const BIGMaterialsTab = ({ filters, onOptionsReady }) => {
   );
 };
 
-export default BIGMaterialsTab;
+export default BICBMaterialsTab;

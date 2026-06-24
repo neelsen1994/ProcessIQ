@@ -1,6 +1,6 @@
 """
 Full comparison table: Handcrafted vs. Auto-detected event logs
-for all process perspectives — K&S (PostgreSQL) + Gottsberg (Firebird).
+for all process perspectives — Client A (PostgreSQL) + Client B (Firebird).
 
 Metrics per perspective pair:
   Cases, Events, Activities, Variants, Duration mean (days), Zero-duration %
@@ -45,15 +45,15 @@ KS_PAIRS = [
 ]
 
 GB_PAIRS = [
-    ("pm_gb_order_status",     "Order Status Changes",         "fk_order",       "ORD_ID"),
-    ("pm_gb_order_type",       "Order Type Changes",           "fk_order",       "ORD_ID"),
-    ("pm_gb_order_lifecycle",  "Order Status + Type",          "fk_order",       "ORD_ID"),
-    ("pm_gb_ar_invoice",       "AR Invoice (Dunning)",         "fk_invoice",     "CIN_ID"),
-    ("pm_gb_ap_invoice",       "AP Invoice (Cash Discount)",   "fk_srv_invoice", "SIN_ID"),
-    ("pm_gb_procurement",      "Procurement Chain",            "fk_ons",         "ONS_ID"),
-    ("pm_gb_workforce",        "Daily Workforce Tracking",     "fk_employee",    "EMP_ID"),
-    ("pm_gb_field_craftsman",  "Field Craftsman Activity",     "fk_order",       "ORD_ID"),
-    ("pm_gb_delivery_billing", "Delivery → Invoice → Pay",    "fk_order",       "ORD_ID"),
+    ("pm_client_b_order_status",     "Order Status Changes",         "fk_order",       "ORD_ID"),
+    ("pm_client_b_order_type",       "Order Type Changes",           "fk_order",       "ORD_ID"),
+    ("pm_client_b_order_lifecycle",  "Order Status + Type",          "fk_order",       "ORD_ID"),
+    ("pm_client_b_ar_invoice",       "AR Invoice (Dunning)",         "fk_invoice",     "CIN_ID"),
+    ("pm_client_b_ap_invoice",       "AP Invoice (Cash Discount)",   "fk_srv_invoice", "SIN_ID"),
+    ("pm_client_b_procurement",      "Procurement Chain",            "fk_ons",         "ONS_ID"),
+    ("pm_client_b_workforce",        "Daily Workforce Tracking",     "fk_employee",    "EMP_ID"),
+    ("pm_client_b_field_craftsman",  "Field Craftsman Activity",     "fk_order",       "ORD_ID"),
+    ("pm_client_b_delivery_billing", "Delivery → Invoice → Pay",    "fk_order",       "ORD_ID"),
 ]
 
 # ── Metric helpers ────────────────────────────────────────────────────────────
@@ -154,25 +154,25 @@ def _fb_qry(conn, sql: str) -> list[dict]:
     return [dict(zip(lower_cols, row)) for row in rows]
 
 
-def build_auto_gottsberg(perspective_id: str,
+def build_auto_client_b(perspective_id: str,
                          max_tables: int = 20,
                          rows_per_query: int = 200_000) -> pd.DataFrame:
     """
-    Build an auto-detected event log for a Gottsberg (Firebird) perspective.
+    Build an auto-detected event log for a Client B (Firebird) perspective.
 
     perspective_eventlog.build_event_log() silently fails for Firebird because
     it uses pd.read_sql() on a PostgreSQL connection. This version uses the
-    same isql subprocess path as the handcrafted Gottsberg builders.
+    same isql subprocess path as the handcrafted Client B builders.
 
     Tables are capped at max_tables to keep runtime bounded (fk_order has 42).
     """
-    # Load the perspective spec from the Gottsberg artifact
+    # Load the perspective spec from the Client B artifact
     persp = None
-    data = _artifacts.latest_artifact("perspectives.json", partner="gottsberg")
+    data = _artifacts.latest_artifact("perspectives.json", partner="client_b")
     if isinstance(data, list):
         persp = next((p for p in data if p.get("perspective_id") == perspective_id), None)
     if persp is None:
-        raise ValueError(f"Perspective '{perspective_id}' not found in Gottsberg artifact")
+        raise ValueError(f"Perspective '{perspective_id}' not found in Client B artifact")
 
     conn = get_connection(engine="firebird")
     frames = []
@@ -415,8 +415,8 @@ def make_png(ks_row_data, gb_row_data, out_path="comparison_table.png"):
     y = table_h
 
     for section_label, pairs in [
-        ("K&S (PostgreSQL — Konz & Schäfer)  ·  6 Perspectives", ks_row_data),
-        ("Gottsberg (Firebird legacy ERP)  ·  9 Perspectives",    gb_row_data),
+        ("Client A (PostgreSQL — Client A)  ·  6 Perspectives", ks_row_data),
+        ("Client B (Firebird legacy ERP)  ·  9 Perspectives",    gb_row_data),
     ]:
         y -= SEC_H
         draw_section(y, section_label)
@@ -461,7 +461,7 @@ def make_png(ks_row_data, gb_row_data, out_path="comparison_table.png"):
              ha="center", va="top", fontsize=14, fontweight="bold",
              color=C_HEADER_DARK)
     fig.text(0.5, 1 - 0.38 / fig_h,
-             "K&S (PostgreSQL — Konz & Schäfer)  ·  Gottsberg (Firebird legacy ERP)",
+             "Client A (PostgreSQL — Client A)  ·  Client B (Firebird legacy ERP)",
              ha="center", va="top", fontsize=10, color="#374151")
 
     # ── Legend ────────────────────────────────────────────────────────────────
@@ -483,7 +483,7 @@ def make_png(ks_row_data, gb_row_data, out_path="comparison_table.png"):
         "Notes:  "
         "Dur. Mean = average calendar days between first and last event per case.  "
         "Zero-Dur % = fraction of cases where every event shares the same timestamp (structural noise).  "
-        "Gottsberg auto-detected logs built via Firebird isql subprocess (capped at 20 of up to 42 activity tables per perspective).  "
+        "Client B auto-detected logs built via Firebird isql subprocess (capped at 20 of up to 42 activity tables per perspective).  "
         "N/A = no auto perspective match or empty result after all table queries failed.",
         ha="left", va="bottom", fontsize=7.5, color="#6b7280",
         wrap=True, style="italic")
@@ -499,9 +499,9 @@ def make_png(ks_row_data, gb_row_data, out_path="comparison_table.png"):
 def run():
     auto_cache: dict = {}
 
-    # ── K&S ──────────────────────────────────────────────────────────────────
+    # ── Client A ──────────────────────────────────────────────────────────────────
     print("\n" + "="*60)
-    print("K&S PERSPECTIVES")
+    print("Client A PERSPECTIVES")
     print("="*60)
     ks_row_data = []
     for hc_id, label, auto_id, case_col in KS_PAIRS:
@@ -515,16 +515,16 @@ def run():
             "auto_m":  auto_m,
         })
 
-    # ── Gottsberg ─────────────────────────────────────────────────────────────
+    # ── Client B ─────────────────────────────────────────────────────────────
     print("\n" + "="*60)
-    print("GOTTSBERG PERSPECTIVES")
+    print("CLIENT B PERSPECTIVES")
     print("="*60)
 
     try:
-        from app.pm.pm_handcrafted_gottsberg import build_event_log as build_hc_gb
+        from app.pm.pm_handcrafted_client_b import build_event_log as build_hc_gb
         gb_available = True
     except Exception as e:
-        print(f"  Gottsberg module unavailable: {e}")
+        print(f"  Client B module unavailable: {e}")
         gb_available = False
 
     gb_row_data = []
@@ -542,7 +542,7 @@ def run():
             except Exception as e:
                 print(f"  [HC ] {hc_id}: FAILED — {e}")
 
-        # Gottsberg auto-detected: use Firebird-aware builder
+        # Client B auto-detected: use Firebird-aware builder
         auto_m = None
         if auto_id is not None:
             if auto_id in auto_cache:
@@ -552,7 +552,7 @@ def run():
             else:
                 try:
                     print(f"  [Auto] {auto_id}: building via Firebird isql (capped at 20 tables)…")
-                    df_au = build_auto_gottsberg(auto_id, max_tables=20)
+                    df_au = build_auto_client_b(auto_id, max_tables=20)
                     auto_m = compute_metrics(df_au)
                     auto_cache[auto_id] = auto_m
                     if auto_m:
@@ -579,7 +579,7 @@ def run():
     header = f"{'Perspective':<35} {'Src':>4} {'Cases':>8} {'Events':>9} {'Act':>5} {'Var':>6} {'Dur(d)':>8} {'Zero%':>7}"
     sep    = "-" * len(header)
 
-    for section_label, row_data in [("K&S", ks_row_data), ("Gottsberg", gb_row_data)]:
+    for section_label, row_data in [("Client A", ks_row_data), ("Client B", gb_row_data)]:
         print(f"\n  ── {section_label} ──")
         print(header)
         print(sep)

@@ -49,7 +49,7 @@ from app.analytics import report_bundle as _report_bundle
 from app.analytics.prompt_template import (
     build_report_prompt,
     build_bi_report_prompt,
-    build_gottsberg_bi_report_prompt,
+    build_client_b_bi_report_prompt,
 )
 from app.db import artifacts as _artifacts_mod
 try:
@@ -61,8 +61,8 @@ except Exception:
 
 _OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://localhost:1143")
 OLLAMA_URL = f"{_OLLAMA_HOST.rstrip('/')}/api/generate"
-BI_SERVICE_URL = os.getenv("BI_SERVICE_URL", "http://141.79.232.130:8003")
-BI_GOTTSBERG_URL = os.getenv("BI_GOTTSBERG_URL", "http://141.79.232.130:8005")
+BI_SERVICE_URL = os.getenv("BI_SERVICE_URL", "http://localhost:8003")
+BI_CLIENT_B_URL = os.getenv("BI_CLIENT_B_URL", "http://localhost:8005")
 
 # Step 1: Save uploaded files and process them
 df_inv_1 = pd.DataFrame()
@@ -392,8 +392,8 @@ class RequestModel(BaseModel):
     output_format: str = Form("png")
     vis_type: str = Form("hnet")
     # When set, build the event log from the named perspective in the latest
-    # onboarding artifact (PostgreSQL). The sentinel "legacy_bohnert" (or
-    # None) selects the hard-coded MySQL 5-table pipeline (Bohnert dataset).
+    # onboarding artifact (PostgreSQL). The sentinel "legacy_client_c" (or
+    # None) selects the hard-coded MySQL 5-table pipeline (Client C dataset).
     perspective_id: Optional[str] = None
     # When provided, restrict the event log to these case (project) IDs
     # before mining. Empty/None means no case filtering.
@@ -455,7 +455,7 @@ os.makedirs("imgs", exist_ok=True)
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "gpt-oss:120b")
 
 # Ollama performance tuning for the report-generation endpoints
-# (/pm-report/, /bi-report/, /gottsberg-bi-report/).
+# (/pm-report/, /bi-report/, /client-b-bi-report/).
 # Reports are long-form prose so num_predict is higher than the chatbot.
 # keep_alive 30m keeps the model resident between requests.
 _OLLAMA_REPORT_OPTIONS = {
@@ -560,7 +560,7 @@ def load_table_to_dataframe(table_name):
 #####################################################################################################
 
 # PostgreSQL connection details
-#host = "141.79.232.130"
+#host = "localhost"
 #port = 5433
 #user = "postgres"
 #password = "postgres"
@@ -1179,9 +1179,9 @@ async def list_pm_perspectives():
         logger.error(f"Failed to load perspectives artifact: {exc}")
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     legacy = {
-        "perspective_id": "legacy_bohnert",
-        "label": "Bohnert (legacy MySQL)",
-        "software_partner": "bohnert",
+        "perspective_id": "legacy_client_c",
+        "label": "Client C (legacy MySQL)",
+        "software_partner": "client_c",
         "case_id_column": "project_id",
         "case_id_label": "Projektnummer",
         "anchor_table": None,
@@ -1506,11 +1506,11 @@ class BiReportRequest(BaseModel):
     bi_sub_tab: int = -1
 
 
-class GottsbergBiReportRequest(BaseModel):
-    """Gottsberg has no PM data — this endpoint produces a BI-only narrative
-    sourced from the Gottsberg Firebird BI service (port 8005)."""
+class ClientBBiReportRequest(BaseModel):
+    """Client B has no PM data — this endpoint produces a BI-only narrative
+    sourced from the Client B Firebird BI service (port 8005)."""
     language: Optional[str] = "de"
-    # Which Gottsberg BI sub-tab is active:
+    # Which Client B BI sub-tab is active:
     # 0=Finance, 1=Clients & Projects, 2=Coworkers, 3=Materials, -1=all
     bi_sub_tab: int = -1
     # Accepted for frontend compatibility (simple/detailed); currently unused.
@@ -1529,7 +1529,7 @@ def _build_log_for_perspective(perspective_id: str, start_date: Optional[str], e
     if use_cache and perspective_id in _EVENT_LOG_CACHE:
         return _EVENT_LOG_CACHE[perspective_id]
 
-    use_legacy = (not perspective_id) or perspective_id == "legacy_bohnert"
+    use_legacy = (not perspective_id) or perspective_id == "legacy_client_c"
     if use_legacy:
         df_inv = process_invoice_db(load_table_to_dataframe("modul_invoice_important"))
         invoice = load_table_to_dataframe("modul_invoice_important")
@@ -1745,20 +1745,20 @@ async def bi_report(req: BiReportRequest):
     )
 
 
-@app.post("/gottsberg-bi-report/")
-async def gottsberg_bi_report(req: GottsbergBiReportRequest):
-    """Stream an LLM-generated BI narrative built from the Gottsberg Firebird
-    BI service (port 8005). The Gottsberg backend has no PM dimension, so this
-    is the equivalent of /pm-report/ for Gottsberg users."""
+@app.post("/client-b-bi-report/")
+async def client_b_bi_report(req: ClientBBiReportRequest):
+    """Stream an LLM-generated BI narrative built from the Client B Firebird
+    BI service (port 8005). The Client B backend has no PM dimension, so this
+    is the equivalent of /pm-report/ for Client B users."""
     bi_data: Dict[str, Any] = {}
 
     async def _fetch(client: httpx.AsyncClient, path: str, timeout: float = 30.0):
         try:
-            r = await client.get(f"{BI_GOTTSBERG_URL}{path}", timeout=timeout)
+            r = await client.get(f"{BI_CLIENT_B_URL}{path}", timeout=timeout)
             r.raise_for_status()
             return r.json()
         except Exception as exc:
-            logger.warning(f"Gottsberg BI fetch failed for {path}: {exc}")
+            logger.warning(f"Client B BI fetch failed for {path}: {exc}")
             return []
 
     sub = req.bi_sub_tab
@@ -1808,7 +1808,7 @@ async def gottsberg_bi_report(req: GottsbergBiReportRequest):
             "stock":   results.get("mat_stock", []),
         }
 
-    prompt = build_gottsberg_bi_report_prompt(
+    prompt = build_client_b_bi_report_prompt(
         bi_data,
         language=(req.language or "de"),
         bi_sub_tab=req.bi_sub_tab,
@@ -1839,7 +1839,7 @@ async def gottsberg_bi_report(req: GottsbergBiReportRequest):
                         if chunk:
                             yield f"data: {chunk.replace(chr(10), chr(92) + 'n')}\n\n"
         except Exception as exc:
-            logger.error(f"Gottsberg BI report stream failed: {exc}")
+            logger.error(f"Client B BI report stream failed: {exc}")
             yield f"data: [ERROR] {exc}\n\n"
 
     return StreamingResponse(
@@ -2019,13 +2019,13 @@ async def process_mining_db(request: RequestModel):
     try:
         use_legacy = (
             not request.perspective_id
-            or request.perspective_id == "legacy_bohnert"
+            or request.perspective_id == "legacy_client_c"
         )
         logger.debug(f"Output format requested: {request.output_format}")
         logger.debug(f"VisType requested: {request.vis_type}")
 
         if use_legacy:
-            logger.info("Starting process mining from MySQL database (legacy Bohnert)")
+            logger.info("Starting process mining from MySQL database (legacy Client C)")
             df_inv = process_invoice_db(load_table_to_dataframe("modul_invoice_important"))
             invoice = load_table_to_dataframe("modul_invoice_important")
             df_paid = process_paid_db(load_table_to_dataframe("modul_invoice_paid_important"), invoice)

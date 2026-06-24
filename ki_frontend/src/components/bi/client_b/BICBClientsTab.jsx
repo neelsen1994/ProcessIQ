@@ -7,7 +7,7 @@ import {
 } from "@mui/material";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import { Plot } from "../../../plot";
-import { biGottsbergApi } from "../../../api";
+import { biClient BApi } from "../../../api";
 import {
   PLOT_CONFIG, LAYOUT_BASE, fmtEur, KPI_CARD_SX, KPI_CONTENT_SX,
 } from "../biUtils";
@@ -43,7 +43,7 @@ const cacheSet = (key, value) => {
   try { sessionStorage.setItem(key, JSON.stringify(value)); } catch {}
 };
 
-const BIGClientsTab = ({ filters, onOptionsReady }) => {
+const BICBClientsTab = ({ filters, onOptionsReady }) => {
   const [clients, setClients] = useState([]);
   const [orders,  setOrders]  = useState([]);
   const [projects, setProjects] = useState([]);
@@ -92,7 +92,7 @@ const BIGClientsTab = ({ filters, onOptionsReady }) => {
     pushOpts(cachedCli, cachedOrd, cachedPrj);
 
     if (!cachedOrd) {
-      biGottsbergApi.get("/orders/")
+      biClient BApi.get("/orders/")
         .then((r) => {
           const data = r.data || [];
           setOrders(data);
@@ -104,7 +104,7 @@ const BIGClientsTab = ({ filters, onOptionsReady }) => {
     }
 
     if (!cachedPrj) {
-      biGottsbergApi.get("/projects/")
+      biClient BApi.get("/projects/")
         .then((r) => {
           const data = r.data || [];
           setProjects(data);
@@ -116,7 +116,7 @@ const BIGClientsTab = ({ filters, onOptionsReady }) => {
     }
 
     if (!cachedCli) {
-      biGottsbergApi.get("/clients/")
+      biClient BApi.get("/clients/")
         .then((r) => {
           const data = r.data || [];
           setClients(data);
@@ -439,7 +439,7 @@ const BIGClientsTab = ({ filters, onOptionsReady }) => {
   if (allEmpty && allLoading) return (
     <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", p: 4, gap: 1 }}>
       <CircularProgress />
-      <Typography variant="caption" color="textSecondary">Fetching Gottsberg data…</Typography>
+      <Typography variant="caption" color="textSecondary">Fetching Client B data…</Typography>
     </Box>
   );
 
@@ -749,4 +749,4 @@ const BIGClientsTab = ({ filters, onOptionsReady }) => {
   );
 };
 
-export default BIGClientsTab;
+export default BICBClientsTab;

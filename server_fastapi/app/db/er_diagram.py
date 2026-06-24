@@ -498,7 +498,7 @@ def build_er_html_from_artifacts(
     """
     Build the ER diagram from pre-loaded artifacts (introspect.json /
     relationships.json) — used for partners whose schema is not introspected
-    live (e.g. Gottsberg, where the source DB is Firebird).
+    live (e.g. Client B, where the source DB is Firebird).
     """
     spec = FILTER_SPECS.get(filter_name)
     if spec is None:

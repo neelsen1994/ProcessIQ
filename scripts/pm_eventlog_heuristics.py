@@ -1,5 +1,5 @@
 """
-Temporary exploratory script: builds event logs from Konz & Schäfer DB
+Temporary exploratory script: builds event logs from Client A DB
 and runs the Heuristics Miner on 7 process types, saving one PNG each.
 
 Processes:
@@ -22,8 +22,13 @@ warnings.filterwarnings("ignore")
 
 # ── connection ───────────────────────────────────────────────────────────────
 
-DB = dict(host="141.79.71.206", port=5487, dbname="konz_schafer_komplett",
-          user="dsen1", password="konz_schafer_password_dsen1")
+DB = dict(
+    host=os.getenv("PGHOST"),
+    port=int(os.getenv("PGPORT", "5432")),
+    dbname=os.getenv("PGDATABASE"),
+    user=os.getenv("PGUSER"),
+    password=os.getenv("PGPASSWORD"),
+)
 
 OUT_DIR = os.path.join(os.path.dirname(__file__), "..", "out", "process_mining")
 os.makedirs(OUT_DIR, exist_ok=True)
@@ -134,7 +139,7 @@ def query(conn, sql):
 
 def main():
     conn = psycopg2.connect(**DB)
-    print("Connected to konz_schafer_komplett")
+    print("Connected to client_a_db")
 
     # ── 1. AR Invoice Lifecycle ───────────────────────────────────────────────
     rows = query(conn, """

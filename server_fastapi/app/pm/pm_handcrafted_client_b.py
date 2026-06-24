@@ -1,7 +1,7 @@
 """
-Hand-crafted process event log builders for Gottsberg (Firebird).
+Hand-crafted process event log builders for Client B (Firebird).
 
-Sibling module to ``pm_handcrafted`` (which targets Konz & Schäfer / Postgres).
+Sibling module to ``pm_handcrafted`` (which targets Client A / Postgres).
 Engine-aware dispatch in ``pm_handcrafted._get_active_registry()`` selects this
 registry whenever ``DB_ENGINE=firebird``.
 
@@ -349,7 +349,7 @@ def _build_ap_invoice(conn: FirebirdConnection) -> pd.DataFrame:
 
 def _build_procurement_chain(conn: FirebirdConnection) -> pd.DataFrame:
     """
-    Supplier invoice link in Gottsberg is denormalised — the structural FK
+    Supplier invoice link in Client B is denormalised — the structural FK
     OPS_SUP_ID is only populated on ~26 / 23k POs. The reliable join is the
     PO number text: SUPPLIERINVOICE.SIN_ORDER_ONS_NR ↔ ORDERINGS.ONS_NR
     (~10.5k matches). One PO can carry multiple invoices and one invoice can
@@ -664,7 +664,7 @@ def _build_delivery_billing(conn: FirebirdConnection) -> pd.DataFrame:
 # ── Registry ──────────────────────────────────────────────────────────────────
 
 _REGISTRY: Dict[str, Dict[str, Any]] = {
-    "pm_gb_order_status": {
+    "pm_client_b_order_status": {
         "label":                "Auftragsstatus-Verlauf",
         "builder":              _build_order_status,
         "process_type":         "Operations",
@@ -680,7 +680,7 @@ _REGISTRY: Dict[str, Dict[str, Any]] = {
         "anchor_table":         "firebird.ORDERS",
         "activity_table_count": 3,
     },
-    "pm_gb_order_type": {
+    "pm_client_b_order_type": {
         "label":                "Auftragstyp-Verlauf",
         "builder":              _build_order_type_changes,
         "process_type":         "Operations",
@@ -695,7 +695,7 @@ _REGISTRY: Dict[str, Dict[str, Any]] = {
         "anchor_table":         "firebird.ORDERS",
         "activity_table_count": 2,
     },
-    "pm_gb_order_lifecycle": {
+    "pm_client_b_order_lifecycle": {
         "label":                "Auftragsstatus-Verlauf (Status + Typ)",
         "builder":              _build_order_lifecycle,
         "process_type":         "Operations",
@@ -710,7 +710,7 @@ _REGISTRY: Dict[str, Dict[str, Any]] = {
         "anchor_table":         "firebird.ORDERS",
         "activity_table_count": 3,
     },
-    "pm_gb_ar_invoice": {
+    "pm_client_b_ar_invoice": {
         "label":                "Ausgangsrechnung (mit Mahnung)",
         "builder":              _build_ar_invoice,
         "process_type":         "Financial",
@@ -725,7 +725,7 @@ _REGISTRY: Dict[str, Dict[str, Any]] = {
         "anchor_table":         "firebird.CUSTOMERINVOICE",
         "activity_table_count": 3,
     },
-    "pm_gb_ap_invoice": {
+    "pm_client_b_ap_invoice": {
         "label":                "Eingangsrechnung (mit Skonto)",
         "builder":              _build_ap_invoice,
         "process_type":         "Financial",
@@ -738,7 +738,7 @@ _REGISTRY: Dict[str, Dict[str, Any]] = {
         "anchor_table":         "firebird.SUPPLIERINVOICE",
         "activity_table_count": 2,
     },
-    "pm_gb_procurement": {
+    "pm_client_b_procurement": {
         "label":                "Beschaffungskette (Bestellung → WE → Zahlung)",
         "builder":              _build_procurement_chain,
         "process_type":         "Supply Chain",
@@ -752,7 +752,7 @@ _REGISTRY: Dict[str, Dict[str, Any]] = {
         "anchor_table":         "firebird.ORDERINGS",
         "activity_table_count": 4,
     },
-    "pm_gb_workforce": {
+    "pm_client_b_workforce": {
         "label":                "Arbeitszeiterfassung (täglich)",
         "builder":              _build_workforce_bde,
         "process_type":         "HR / Operations",
@@ -766,7 +766,7 @@ _REGISTRY: Dict[str, Dict[str, Any]] = {
         "anchor_table":         "firebird.TIMERECORDS",
         "activity_table_count": 2,
     },
-    "pm_gb_field_craftsman": {
+    "pm_client_b_field_craftsman": {
         "label":                "Mobile Feldaktivität (CraftNote)",
         "builder":              _build_field_craftsman,
         "process_type":         "Operations / Field",
@@ -780,7 +780,7 @@ _REGISTRY: Dict[str, Dict[str, Any]] = {
         "anchor_table":         "firebird.CRAFTNOTELOG",
         "activity_table_count": 3,
     },
-    "pm_gb_delivery_billing": {
+    "pm_client_b_delivery_billing": {
         "label":                "Lieferung → Rechnung → Zahlung (je Auftrag)",
         "builder":              _build_delivery_billing,
         "process_type":         "Sales / Financial",
@@ -800,15 +800,15 @@ _REGISTRY: Dict[str, Dict[str, Any]] = {
 # Human-meaningful case-id name per perspective — drives the "Case-ID" dropdown
 # label in the Gantt/timeline view.
 _CASE_ID_LABELS: Dict[str, str] = {
-    "pm_gb_order_status":      "Auftragsnummer",
-    "pm_gb_order_type":        "Auftragsnummer",
-    "pm_gb_order_lifecycle":   "Auftragsnummer",
-    "pm_gb_ar_invoice":        "Ausgangsrechnungsnr.",
-    "pm_gb_ap_invoice":        "Eingangsrechnungsnr.",
-    "pm_gb_procurement":       "Bestellnummer",
-    "pm_gb_workforce":         "Mitarbeiter · Tag",
-    "pm_gb_field_craftsman":   "Auftragsnummer",
-    "pm_gb_delivery_billing":  "Auftragsnummer",
+    "pm_client_b_order_status":      "Auftragsnummer",
+    "pm_client_b_order_type":        "Auftragsnummer",
+    "pm_client_b_order_lifecycle":   "Auftragsnummer",
+    "pm_client_b_ar_invoice":        "Ausgangsrechnungsnr.",
+    "pm_client_b_ap_invoice":        "Eingangsrechnungsnr.",
+    "pm_client_b_procurement":       "Bestellnummer",
+    "pm_client_b_workforce":         "Mitarbeiter · Tag",
+    "pm_client_b_field_craftsman":   "Auftragsnummer",
+    "pm_client_b_delivery_billing":  "Auftragsnummer",
 }
 
 
@@ -829,13 +829,13 @@ def build_event_log(perspective_id: str) -> pd.DataFrame:
     entry = _REGISTRY.get(perspective_id)
     if not entry:
         raise ValueError(
-            f"No handcrafted Gottsberg builder for perspective '{perspective_id}'"
+            f"No handcrafted Client B builder for perspective '{perspective_id}'"
         )
     builder: Callable = entry["builder"]
     conn = get_connection(engine="firebird")
     if not isinstance(conn, FirebirdConnection):
         raise RuntimeError(
-            "Expected a FirebirdConnection for Gottsberg perspectives "
+            "Expected a FirebirdConnection for Client B perspectives "
             f"(got {type(conn).__name__})."
         )
     try:
@@ -850,13 +850,13 @@ def build_event_log(perspective_id: str) -> pd.DataFrame:
     df["project_id"] = df["project_id"].astype(str)
     df = df.dropna(subset=["timestamp"]).reset_index(drop=True)
     logger.info(
-        "Gottsberg handcrafted event log '%s': %d events, %d cases, %d activities",
+        "Client B handcrafted event log '%s': %d events, %d cases, %d activities",
         perspective_id, len(df), df["project_id"].nunique(), df["activity"].nunique(),
     )
     return df
 
 
-def as_perspective_json(partner: str = "gottsberg") -> List[Dict[str, Any]]:
+def as_perspective_json(partner: str = "client_b") -> List[Dict[str, Any]]:
     out = []
     for pid, cfg in _REGISTRY.items():
         out.append({

@@ -102,8 +102,8 @@ def _get_firebird_params(
 ) -> dict:
     """Read Firebird connection params.
 
-    Uses FB_* env vars rather than DB_* so multi-engine deployments (K&S on
-    Postgres *and* Gottsberg on Firebird in the same backend) don't inherit
+    Uses FB_* env vars rather than DB_* so multi-engine deployments (Client A on
+    Postgres *and* Client B on Firebird in the same backend) don't inherit
     the Postgres host/port. DB_* are honoured only as a last-resort fallback
     for legacy Firebird-only setups.
     """

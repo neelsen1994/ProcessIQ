@@ -14,22 +14,22 @@ export default defineConfig({
     // accessed directly on :5173 (VPN users), without nginx in front.
     proxy: {
       "/api": {
-        target: "http://141.79.232.130:7000",
+        target: "http://localhost:7000",
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/api/, ""),
       },
-      "/bi-gottsberg": {
-        target: "http://141.79.232.130:8005",
+      "/bi-client-b": {
+        target: "http://localhost:8005",
         changeOrigin: true,
-        rewrite: (path) => path.replace(/^\/bi-gottsberg/, ""),
+        rewrite: (path) => path.replace(/^\/bi-client-b/, ""),
       },
-      "/bi-bohnert": {
-        target: "http://141.79.232.130:8007",
+      "/bi-client-c": {
+        target: "http://localhost:8007",
         changeOrigin: true,
-        rewrite: (path) => path.replace(/^\/bi-bohnert/, ""),
+        rewrite: (path) => path.replace(/^\/bi-client-c/, ""),
       },
       "/bi": {
-        target: "http://141.79.232.130:8003",
+        target: "http://localhost:8003",
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/bi/, ""),
       },

@@ -16,11 +16,11 @@ dotenv_mod.load_dotenv = lambda *a, **k: None
 sys.modules["dotenv"] = dotenv_mod
 
 # Set DB connection from env (or use hardcoded defaults for CI)
-os.environ.setdefault("DB_HOST", "141.79.71.206")
-os.environ.setdefault("DB_PORT", "5433")
-os.environ.setdefault("DB_NAME", "kotyza")
-os.environ.setdefault("DB_USER", "dsen1")
-os.environ.setdefault("DB_PASSWORD", "DsEn1_dev_KINCHI")
+os.environ.setdefault("DB_HOST", "localhost")
+os.environ.setdefault("DB_PORT", "5432")
+os.environ.setdefault("DB_NAME", "your_database")
+os.environ.setdefault("DB_USER", "your_user")
+os.environ.setdefault("DB_PASSWORD", "")
 os.environ.setdefault("ARTIFACTS_DIR", "./artifacts/test")
 os.environ.setdefault("OLLAMA_HOST", "http://localhost:1143")
 # gpt-oss:20b reliably returns bare JSON on this server

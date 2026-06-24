@@ -470,7 +470,7 @@ const SalesFilters = ({ filters, update, options }) => {
   );
 };
 
-// ── Gottsberg Finance filters ──────────────────────────────────────────────────
+// ── Client B Finance filters ──────────────────────────────────────────────────
 const GFinanceFilters = ({ filters, update, options }) => {
   return (
     <>
@@ -523,7 +523,7 @@ const GFinanceFilters = ({ filters, update, options }) => {
   );
 };
 
-// ── Gottsberg Clients filters ──────────────────────────────────────────────────
+// ── Client B Clients filters ──────────────────────────────────────────────────
 const GClientsFilters = ({ filters, update, options }) => {
   return (
     <>
@@ -592,7 +592,7 @@ const GClientsFilters = ({ filters, update, options }) => {
   );
 };
 
-// ── Gottsberg Coworkers filters ────────────────────────────────────────────────
+// ── Client B Coworkers filters ────────────────────────────────────────────────
 const GCoworkersFilters = ({ filters, update, options }) => {
   return (
     <>
@@ -623,7 +623,7 @@ const GCoworkersFilters = ({ filters, update, options }) => {
   );
 };
 
-// ── Gottsberg Materials filters ────────────────────────────────────────────────
+// ── Client B Materials filters ────────────────────────────────────────────────
 const GMaterialsFilters = ({ filters, update, options }) => {
   return (
     <>
@@ -662,15 +662,15 @@ const GMaterialsFilters = ({ filters, update, options }) => {
 
 // ── Main Panel ─────────────────────────────────────────────────────────────────
 const KS_TAB_KEYS        = ["finance", "clients", "coworkers", "material", "sales"];
-const GOTTSBERG_TAB_KEYS = ["gFinance", "gClients", "gCoworkers", "gMaterials"];
-const BOHNERT_TAB_KEYS   = ["bBFinance"];
+const CLIENT_B_TAB_KEYS = ["gFinance", "gClients", "gCoworkers", "gMaterials"];
+const CLIENT_C_TAB_KEYS   = ["bBFinance"];
 
 const BIFilterPanel = ({ biSubTab, biFilters, updateBiFilter, biOptions, partnerType }) => {
   const { t } = useLanguage();
-  const isGottsberg = partnerType === "gottsberg";
-  const isBohnert   = partnerType === "bohnert";
-  const tabKeys = isGottsberg ? GOTTSBERG_TAB_KEYS
-    : isBohnert ? BOHNERT_TAB_KEYS
+  const isClientB = partnerType === "client_b";
+  const isClientC   = partnerType === "client_c";
+  const tabKeys = isClientB ? CLIENT_B_TAB_KEYS
+    : isClientC ? CLIENT_C_TAB_KEYS
     : KS_TAB_KEYS;
 
   const tabKey  = tabKeys[biSubTab] || tabKeys[0];
@@ -685,18 +685,18 @@ const BIFilterPanel = ({ biSubTab, biFilters, updateBiFilter, biOptions, partner
       </AccordionSummary>
       <AccordionDetails sx={{ px: 0, pt: 0 }}>
         <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
-          {!isGottsberg && !isBohnert && biSubTab === 0 && <FinanceFilters   filters={filters} update={update} options={options} />}
-          {!isGottsberg && !isBohnert && biSubTab === 1 && <ClientsFilters   filters={filters} update={update} options={options} />}
-          {!isGottsberg && !isBohnert && biSubTab === 2 && <CoworkersFilters filters={filters} update={update} options={options} />}
-          {!isGottsberg && !isBohnert && biSubTab === 3 && <MaterialFilters  filters={filters} update={update} options={options} />}
-          {!isGottsberg && !isBohnert && biSubTab === 4 && <SalesFilters     filters={filters} update={update} options={options} />}
+          {!isClientB && !isClientC && biSubTab === 0 && <FinanceFilters   filters={filters} update={update} options={options} />}
+          {!isClientB && !isClientC && biSubTab === 1 && <ClientsFilters   filters={filters} update={update} options={options} />}
+          {!isClientB && !isClientC && biSubTab === 2 && <CoworkersFilters filters={filters} update={update} options={options} />}
+          {!isClientB && !isClientC && biSubTab === 3 && <MaterialFilters  filters={filters} update={update} options={options} />}
+          {!isClientB && !isClientC && biSubTab === 4 && <SalesFilters     filters={filters} update={update} options={options} />}
 
-          {isGottsberg && biSubTab === 0 && <GFinanceFilters   filters={filters} update={update} options={options} />}
-          {isGottsberg && biSubTab === 1 && <GClientsFilters   filters={filters} update={update} options={options} />}
-          {isGottsberg && biSubTab === 2 && <GCoworkersFilters filters={filters} update={update} options={options} />}
-          {isGottsberg && biSubTab === 3 && <GMaterialsFilters filters={filters} update={update} options={options} />}
+          {isClientB && biSubTab === 0 && <GFinanceFilters   filters={filters} update={update} options={options} />}
+          {isClientB && biSubTab === 1 && <GClientsFilters   filters={filters} update={update} options={options} />}
+          {isClientB && biSubTab === 2 && <GCoworkersFilters filters={filters} update={update} options={options} />}
+          {isClientB && biSubTab === 3 && <GMaterialsFilters filters={filters} update={update} options={options} />}
 
-          {isBohnert && biSubTab === 0 && <GFinanceFilters filters={filters} update={update} options={options} />}
+          {isClientC && biSubTab === 0 && <GFinanceFilters filters={filters} update={update} options={options} />}
         </Box>
       </AccordionDetails>
     </Accordion>

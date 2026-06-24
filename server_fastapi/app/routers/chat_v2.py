@@ -37,7 +37,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.db.artifacts import latest_artifact
-from app.db.query import execute_sql_safe, execute_sql_safe_firebird, execute_sql_safe_mysql, execute_sql_safe_bohnert_csv
+from app.db.query import execute_sql_safe, execute_sql_safe_firebird, execute_sql_safe_mysql, execute_sql_safe_client_c_csv
 from app.analytics import report_bundle as _report_bundle
 from app.pm import pm_handcrafted as _pm_handcrafted
 
@@ -86,7 +86,7 @@ class ChatV2Request(BaseModel):
     # the partner's introspect.json so the model sees the schema of the DB
     # that execute_sql_safe will actually hit. Without this the chatbot would
     # pick whichever partner had the most recent introspect run, leading to
-    # cross-partner schema bleed (e.g. K&S session getting Gottsberg's
+    # cross-partner schema bleed (e.g. Client A session getting Client B's
     # Firebird tables).
     partner_type: Optional[str] = None
     start_date: Optional[str] = None
@@ -104,13 +104,13 @@ class StructuredResponse(BaseModel):
 
 def _build_tools(partner: Optional[str]) -> list:
     """Return the tool list, adapting the description for the active partner's DB."""
-    is_fb = _is_gottsberg(partner)
-    is_bohnert = _is_bohnert(partner)
+    is_fb = _is_client_b(partner)
+    is_client_c = _is_client_c(partner)
     if is_fb:
         db_label = "Firebird"
         sql_label = "Firebird SELECT statement (use SELECT FIRST N instead of LIMIT N)"
-    elif is_bohnert:
-        db_label = "SQLite (Bohnert RECHNUNG table)"
+    elif is_client_c:
+        db_label = "SQLite (Client C RECHNUNG table)"
         sql_label = "A valid SQLite SELECT statement against the 'rechnung' table. Use LIMIT N, strftime() for dates."
     else:
         db_label = "PostgreSQL"
@@ -146,16 +146,16 @@ def _build_tools(partner: Optional[str]) -> list:
     ]
 
 
-def _is_gottsberg(partner: Optional[str]) -> bool:
-    return bool(partner) and partner.lower().strip() in ("gottsberg",)
+def _is_client_b(partner: Optional[str]) -> bool:
+    return bool(partner) and partner.lower().strip() in ("client_b",)
 
 
-def _is_bohnert(partner: Optional[str]) -> bool:
-    return bool(partner) and partner.lower().strip() in ("bohnert",)
+def _is_client_c(partner: Optional[str]) -> bool:
+    return bool(partner) and partner.lower().strip() in ("client_c",)
 
 
 def _firebird_sql_note() -> str:
-    """Extra SQL syntax rules injected into system prompts when Gottsberg (Firebird) is active."""
+    """Extra SQL syntax rules injected into system prompts when Client B (Firebird) is active."""
     return """
 ## IMPORTANT — Firebird SQL Syntax (this database is Firebird, NOT PostgreSQL)
 
@@ -174,10 +174,10 @@ Always write SELECT FIRST N at the start, not at the end.
 """.strip()
 
 
-# ─── Bohnert RECHNUNG (SQLite) schema context ────────────────────────────────
+# ─── Client C RECHNUNG (SQLite) schema context ────────────────────────────────
 
-_BOHNERT_SQL_CONTEXT = """
-## Bohnert — Zwei Datenquellen (Two separate backends)
+_CLIENT_C_SQL_CONTEXT = """
+## Client C — Zwei Datenquellen (Two separate backends)
 
 ROUTING RULE (strictly followed automatically):
   - Queries referencing the `rechnung` table → SQLite backend (RECHNUNG CSV)
@@ -306,12 +306,12 @@ FROM modul_invoice_important;
 """.strip()
 
 
-def _bohnert_full_context() -> str:
-    """Domain knowledge block for Bohnert — injected as partner_context in the chat prompt."""
+def _client_c_full_context() -> str:
+    """Domain knowledge block for Client C — injected as partner_context in the chat prompt."""
     return """
-## Bohnert — Business Context
+## Client C — Business Context
 
-Bohnert is a German craftsmen company (Schreiner/Tischler = joinery/carpentry).
+Client C is a German craftsmen company (Schreiner/Tischler = joinery/carpentry).
 
 ### Two data sources — use the right one per question type:
 
@@ -362,7 +362,7 @@ Formula: dep(A→B) = (|A→B| − |B→A|) / (|A→B| + |B→A| + 1)
     B preceded A (rough rule of thumb).
   - Higher threshold → fewer, cleaner arcs (stricter filtering).
   - Lower threshold → more arcs shown, including weaker dependencies.
-  - The 7 Konz & Schäfer process perspectives use:
+  - The 7 Client A process perspectives use:
     * Financial processes (AR Invoice, Supplier Payment): 0.5
     * Operational processes (Project Delivery, Workforce, Procurement): 0.3
     * Sales (Quote-to-Order): 0.4
@@ -392,7 +392,7 @@ Additional filters applied on this platform (both set to 2):
   - min_act_count: an activity must appear in ≥2 cases to be a node.
   - min_dfg_occurrences: a directly-follows edge must appear ≥2 times to be drawn.
 
-### The 7 Konz & Schäfer process perspectives
+### The 7 Client A process perspectives
 
 | Perspective ID        | Process Type   | Case ID       | Dep. Threshold |
 |-----------------------|----------------|---------------|----------------|
@@ -794,8 +794,8 @@ Base filter: t_lagervorgang.datum > '2020-01-01'
   ORDER  BY avg_wait_days DESC;
 """.strip(),
 
-    "pm_bohnert_finance": """
-## SQL Grounding — Invoice & Payment Lifecycle (pm_bohnert_finance)
+    "pm_client_c_finance": """
+## SQL Grounding — Invoice & Payment Lifecycle (pm_client_c_finance)
 
 Uses rechnung SQLite table for customer/invoice data.
 Uses MySQL modul_invoice_important for lifecycle detail.
@@ -833,8 +833,8 @@ WHERE i.invoice_date IS NOT NULL AND p.paid_date IS NOT NULL
 GROUP BY i.typ ORDER BY avg_tage DESC;
 """.strip(),
 
-    "pm_bohnert_project_lifecycle": """
-## SQL Grounding — Project Lifecycle (pm_bohnert_project_lifecycle)
+    "pm_client_c_project_lifecycle": """
+## SQL Grounding — Project Lifecycle (pm_client_c_project_lifecycle)
 
 Uses rechnung (SQLite) for customer/revenue. Uses MySQL for project/labor detail.
 NEVER join the two in one query.
@@ -870,13 +870,13 @@ def _pm_case_sql_grounding(perspective_id: Optional[str]) -> str:
     return _PM_CASE_SQL_GROUNDING.get(perspective_id, "")
 
 
-# ─── K&S always-on context ────────────────────────────────────────────────────
-# Injected for every K&S chat regardless of which perspective (if any) is selected.
+# ─── Client A always-on context ────────────────────────────────────────────────────
+# Injected for every Client A chat regardless of which perspective (if any) is selected.
 # Gives the LLM the full table→domain mapping so BI + PM questions work without
 # requiring the user to pick the matching perspective first.
 
 _KS_BI_DOMAIN_MAP = """
-## K&S Database — BI Domain & Table Reference
+## Client A Database — BI Domain & Table Reference
 For ANY question that needs actual data, call execute_sql_safe.
 Use this map to identify the correct table for any domain.
 
@@ -923,28 +923,28 @@ Use plain (date1 - date2) for day differences.
 
 
 def _ks_full_context() -> str:
-    """Return the K&S-specific always-on context: BI domain map + all 7 PM
-    perspective SQL groundings. Injected for every K&S request so both BI
+    """Return the Client A-specific always-on context: BI domain map + all 7 PM
+    perspective SQL groundings. Injected for every Client A request so both BI
     questions and PM questions work regardless of which perspective is active."""
     all_groundings = "\n\n".join(_PM_CASE_SQL_GROUNDING.values())
     return f"{_KS_BI_DOMAIN_MAP}\n\n{all_groundings}"
 
 
 def _is_ks_partner(partner: Optional[str]) -> bool:
-    """True for Konz & Schäfer (the default) or when no partner is set."""
+    """True for Client A (the default) or when no partner is set."""
     if not partner:
-        return True  # K&S is the default partner
+        return True  # Client A is the default partner
     p = partner.strip().lower()
-    return p in ("konz and schaefer", "konz & schaefer", "konzschaefer", "konz-schaefer")
+    return p in ("client_a", "client_a", "client_a", "client_a")
 
 
-# ─── Gottsberg always-on context ─────────────────────────────────────────────
-# Injected for every Gottsberg (Firebird) chat so both BI and PM questions work
+# ─── Client B always-on context ─────────────────────────────────────────────
+# Injected for every Client B (Firebird) chat so both BI and PM questions work
 # without requiring the user to select a specific perspective first.
 # All SQL examples use Firebird syntax (SELECT FIRST N, DATEDIFF, no CTEs).
 
 _GB_BI_DOMAIN_MAP = """
-## Gottsberg Database — BI Domain & Table Reference (Firebird)
+## Client B Database — BI Domain & Table Reference (Firebird)
 For ANY question that needs actual data, call execute_sql_safe.
 This database is Firebird — use SELECT FIRST N (not LIMIT), DATEDIFF for date differences,
 no CTEs (WITH...AS not supported), CAST() not ::.
@@ -1126,8 +1126,8 @@ DATE ARITHMETIC in Firebird:
 """.strip()
 
 _GB_PM_SQL_GROUNDING: Dict[str, str] = {
-    "pm_gb_order_lifecycle": """
-## SQL Grounding — Order State Machine (pm_gb_order_lifecycle) [Firebird]
+    "pm_client_b_order_lifecycle": """
+## SQL Grounding — Order State Machine (pm_client_b_order_lifecycle) [Firebird]
 Case ID: ORD_ID   Anchor: ORDERS   State log: ORDERSCHANGELOG
 
 !! TABLE DISAMBIGUATION !!
@@ -1183,8 +1183,8 @@ CANONICAL QUERY — use this exact pattern for "long-running / slow / unusual" o
 Note: ORD_ARCHIVINGDATE = NULL means the order is still open. These are included via COALESCE.
 """.strip(),
 
-    "pm_gb_ar_invoice": """
-## SQL Grounding — AR Invoice Lifecycle with Dunning (pm_gb_ar_invoice) [Firebird]
+    "pm_client_b_ar_invoice": """
+## SQL Grounding — AR Invoice Lifecycle with Dunning (pm_client_b_ar_invoice) [Firebird]
 Case ID: CIN_ID   Anchor: CUSTOMERINVOICE
 
 Activities per invoice:
@@ -1249,8 +1249,8 @@ Firebird does not support CTEs — use a subquery for the average:
   GROUP BY rd.REM_SEQUENCE ORDER BY dunning_level
 """.strip(),
 
-    "pm_gb_ap_invoice": """
-## SQL Grounding — AP Invoice Lifecycle with Skonto (pm_gb_ap_invoice) [Firebird]
+    "pm_client_b_ap_invoice": """
+## SQL Grounding — AP Invoice Lifecycle with Skonto (pm_client_b_ap_invoice) [Firebird]
 Case ID: SIN_ID   Anchor: SUPPLIERINVOICE
 
 Activities per supplier invoice:
@@ -1276,8 +1276,8 @@ Activities per supplier invoice:
     AND si.SIN_INBOXDATE > '2020-01-01'
 """.strip(),
 
-    "pm_gb_procurement": """
-## SQL Grounding — Procurement Chain PO→GR→Pay (pm_gb_procurement) [Firebird]
+    "pm_client_b_procurement": """
+## SQL Grounding — Procurement Chain PO→GR→Pay (pm_client_b_procurement) [Firebird]
 Case ID: ONS_ID   Anchor: ORDERINGS
 Join key for invoices: SUPPLIERINVOICE.SIN_ORDER_ONS_NR = ORDERINGS.ONS_NR (text match)
 
@@ -1308,8 +1308,8 @@ Activities per PO:
   ORDER BY delay_days DESC
 """.strip(),
 
-    "pm_gb_workforce": """
-## SQL Grounding — Workforce Daily Time Tracking (pm_gb_workforce) [Firebird]
+    "pm_client_b_workforce": """
+## SQL Grounding — Workforce Daily Time Tracking (pm_client_b_workforce) [Firebird]
 Case ID: emp{EMP_ID}-{date}   Anchors: TIMERECORDS + TIMEEMPLOYEE + ACTIVITIES
 
 Activities per shift:
@@ -1338,8 +1338,8 @@ Activities per shift:
   SELECT FIRST 20 EMP_ID, EMP_FIRSTNAME, EMP_LASTNAME FROM EMPLOYEES ORDER BY EMP_LASTNAME
 """.strip(),
 
-    "pm_gb_field_craftsman": """
-## SQL Grounding — Mobile Field Activity CraftNote (pm_gb_field_craftsman) [Firebird]
+    "pm_client_b_field_craftsman": """
+## SQL Grounding — Mobile Field Activity CraftNote (pm_client_b_field_craftsman) [Firebird]
 Case ID: ORD_ID   Anchor: CRAFTNOTELOG
 Activity = DOCUMENTGROUPS.DGS_NAME + OK/Skipped/Mixed qualifier
 
@@ -1363,8 +1363,8 @@ Activity = DOCUMENTGROUPS.DGS_NAME + OK/Skipped/Mixed qualifier
   GROUP BY cnl.CNL_ORD_ID ORDER BY total_skipped DESC
 """.strip(),
 
-    "pm_gb_delivery_billing": """
-## SQL Grounding — Delivery → Invoice → Payment per Order (pm_gb_delivery_billing) [Firebird]
+    "pm_client_b_delivery_billing": """
+## SQL Grounding — Delivery → Invoice → Payment per Order (pm_client_b_delivery_billing) [Firebird]
 Case ID: ORD_ID   Anchors: ORDERS, DELIVERYNOTES, CUSTOMERINVOICE, CUSTOMERPAYMENTS
 
 Activities per order:
@@ -1392,7 +1392,7 @@ Activities per order:
 
     # ── BI Sub-tab groundings (Finance, Clients, Coworkers, Materials) ──────────
     "bi_gb_finance": """
-## SQL Grounding — Finance BI Sub-tab (Gottsberg) [Firebird]
+## SQL Grounding — Finance BI Sub-tab (Client B) [Firebird]
 Covers: AR invoices, AP invoices, labour cost (CCR), revenue vs cost, cost centres.
 
 Key column aliases:
@@ -1456,7 +1456,7 @@ If SIN_GROSSAMOUNT is not found, use SIP_TOTALPRICE aggregated from SUPPLIERINVO
 """.strip(),
 
     "bi_gb_clients": """
-## SQL Grounding — Clients & Projects BI Sub-tab (Gottsberg) [Firebird]
+## SQL Grounding — Clients & Projects BI Sub-tab (Client B) [Firebird]
 Covers: customer analysis, top customers, order distribution, project status.
 
 Key joins:
@@ -1577,7 +1577,7 @@ NOTE: ORDERS.ORD_ORS_ID may not exist — use ORDERSCHANGELOG for current status
 """.strip(),
 
     "bi_gb_coworkers": """
-## SQL Grounding — Coworkers BI Sub-tab (Gottsberg) [Firebird]
+## SQL Grounding — Coworkers BI Sub-tab (Client B) [Firebird]
 Covers: employee time tracking, planned vs actual hours, activity breakdown, labour costs.
 
 Key joins:
@@ -1641,7 +1641,7 @@ Key columns:
 """.strip(),
 
     "bi_gb_materials": """
-## SQL Grounding — Materials BI Sub-tab (Gottsberg) [Firebird]
+## SQL Grounding — Materials BI Sub-tab (Client B) [Firebird]
 Covers: material usage cost by type, top materials, monthly usage trends, stock levels.
 
 Key joins:
@@ -1688,8 +1688,8 @@ Key joins:
 }
 
 
-def _gottsberg_full_context() -> str:
-    """Return the Gottsberg-specific always-on context: BI domain map + all
+def _client_b_full_context() -> str:
+    """Return the Client B-specific always-on context: BI domain map + all
     PM perspective groundings. Used for the TOOL model (PATH A) which has a
     larger effective context due to fewer competing tokens."""
     all_groundings = "\n\n".join(_GB_PM_SQL_GROUNDING.values())
@@ -1697,33 +1697,33 @@ def _gottsberg_full_context() -> str:
 
 
 # ─── Keyword → grounding section mapping ─────────────────────────────────────
-# Used by _select_gottsberg_grounding to pick relevant sections only.
+# Used by _select_client_b_grounding to pick relevant sections only.
 _GB_GROUNDING_KEYWORDS: List[tuple] = [
     # (perspective_key, [trigger_keywords])
-    ("pm_gb_ap_invoice",       ["lieferantenrechnung", "lieferanteneingang", "skonto",
+    ("pm_client_b_ap_invoice",       ["lieferantenrechnung", "lieferanteneingang", "skonto",
                                  "lieferantenzahlung", "lieferant", "ap-rechnung",
                                  "supplier invoice", "kreditoren", "durchlaufzeit lieferant"]),
-    ("pm_gb_procurement",      ["bestelldatum", "bestellung überfällig", "lieferverzögerung",
+    ("pm_client_b_procurement",      ["bestelldatum", "bestellung überfällig", "lieferverzögerung",
                                  "lieferung überfällig", "überfällige lieferung",
                                  "bestellungen", "beschaffung", "einkauf",
                                  "lieferverzug", "angefordertes lieferdatum", "lieferdate"]),
-    ("pm_gb_workforce",        ["mitarbeiter", "arbeitsstunden", "lohnkosten",
+    ("pm_client_b_workforce",        ["mitarbeiter", "arbeitsstunden", "lohnkosten",
                                  "gesamtlohnkosten", "stunden gebucht", "monats",
                                  "saisonal", "arbeitszeit"]),
     ("bi_gb_coworkers",        ["mitarbeiter", "stunden", "lohnkosten", "arbeitszeit",
                                  "saisonal", "monatliche arbeit"]),
-    ("pm_gb_field_craftsman",  ["craftsman", "craftnotelog", "außendienst",
+    ("pm_client_b_field_craftsman",  ["craftsman", "craftnotelog", "außendienst",
                                  "aktivitätsart", "außen", "crafter", "craftnote",
                                  "feldservice", "aus activities"]),
-    ("pm_gb_delivery_billing", ["geliefert aber", "nicht in rechnung gestellt",
+    ("pm_client_b_delivery_billing", ["geliefert aber", "nicht in rechnung gestellt",
                                  "auftragsbestätigung", "zahlungseingang",
                                  "delivery billing", "geliefert", "lieferung"]),
-    ("pm_gb_ar_invoice",       ["kundenrechnung", "debitoren", "mahnung",
+    ("pm_client_b_ar_invoice",       ["kundenrechnung", "debitoren", "mahnung",
                                  "zahlungsverzug", "forderung", "kundenforderung",
                                  "rechnungen", "offene rechnung", "rechnung offen",
                                  "ausstehende rechnung", "unbezahlte rechnung",
                                  "noch offen"]),
-    ("pm_gb_order_lifecycle",  ["statusübergang", "statuswechsel", "auftragsworkflow",
+    ("pm_client_b_order_lifecycle",  ["statusübergang", "statuswechsel", "auftragsworkflow",
                                  "auftragsstatus", "offen ohne statuswechsel"]),
     ("bi_gb_clients",          ["kunde", "projekt", "kundenprojekt", "auftragsverteilung",
                                  "auftrag", "kundenanalyse"]),
@@ -1733,8 +1733,8 @@ _GB_GROUNDING_KEYWORDS: List[tuple] = [
 ]
 
 
-def _select_gottsberg_grounding(question: str) -> str:
-    """Return a focused Gottsberg grounding for the SQL writer.
+def _select_client_b_grounding(question: str) -> str:
+    """Return a focused Client B grounding for the SQL writer.
 
     Sending the full 34k context to the SQL writer causes context bloat and
     pushes the model toward NO_SQL. This function selects only the relevant
@@ -1792,13 +1792,13 @@ def _pm_perspective_context(perspective_id: str) -> str:
     return "\n".join(lines)
 
 
-def _bohnert_dispatch(sql: str, max_rows: int = 500) -> Dict[str, Any]:
-    """Route Bohnert SQL to the right backend:
-    - 'rechnung' table → Bohnert FastAPI SQLite (RECHNUNG CSV with KUNDENNR)
+def _client_c_dispatch(sql: str, max_rows: int = 500) -> Dict[str, Any]:
+    """Route Client C SQL to the right backend:
+    - 'rechnung' table → Client C FastAPI SQLite (RECHNUNG CSV with KUNDENNR)
     - Everything else  → MySQL procmine (projects, Mitarbeiter, buchungen, offers)
     """
     if re.search(r'\brechnung\b', sql, re.IGNORECASE):
-        return execute_sql_safe_bohnert_csv(sql, max_rows=max_rows)
+        return execute_sql_safe_client_c_csv(sql, max_rows=max_rows)
     return execute_sql_safe_mysql(sql, max_rows=max_rows)
 
 
@@ -1806,10 +1806,10 @@ def _dispatch_tool(name: str, args: Dict[str, Any], partner: Optional[str] = Non
     if name == "execute_sql_safe":
         sql      = args.get("sql", "")
         max_rows = min(int(args.get("max_rows", 500)), 1000)
-        if _is_gottsberg(partner):
+        if _is_client_b(partner):
             return execute_sql_safe_firebird(sql, max_rows=max_rows)
-        if _is_bohnert(partner):
-            return _bohnert_dispatch(sql, max_rows=max_rows)
+        if _is_client_c(partner):
+            return _client_c_dispatch(sql, max_rows=max_rows)
         return execute_sql_safe(sql, max_rows=max_rows)
     return {"error": f"Unknown tool '{name}'"}
 
@@ -1845,12 +1845,12 @@ def _with_language(system_prompt: str, lang: str) -> str:
     return f"{directive}\n\n{system_prompt}\n\n{directive}"
 
 
-# ─── Gottsberg canonical query injection ─────────────────────────────────────
-# When the SQL writer returns NO_SQL for known Gottsberg question patterns,
+# ─── Client B canonical query injection ─────────────────────────────────────
+# When the SQL writer returns NO_SQL for known Client B question patterns,
 # inject the verified canonical query directly, bypassing the LLM entirely.
 
-def _match_gottsberg_canonical(question: str) -> Optional[str]:
-    """Map known Gottsberg question patterns to verified canonical Firebird SQL.
+def _match_client_b_canonical(question: str) -> Optional[str]:
+    """Map known Client B question patterns to verified canonical Firebird SQL.
     Returns SQL string if matched, None otherwise.
 
     ORDER MATTERS: more-specific patterns (stale orders, open invoices) are
@@ -2447,26 +2447,26 @@ async def _log_ollama_ps(client: AsyncClient) -> None:
 
 def _partner_for_perspective(perspective_id: Optional[str]) -> Optional[str]:
     """Best-effort partner inference from a perspective_id, used when the
-    frontend doesn't send partner_type explicitly. `pm_gb_*` → gottsberg,
-    `legacy_bohnert` → bohnert, anything else with a `pm_` prefix → K&S."""
+    frontend doesn't send partner_type explicitly. `pm_client_b_*` → client_b,
+    `legacy_client_c` → client_c, anything else with a `pm_` prefix → Client A."""
     if not perspective_id:
         return None
-    if perspective_id.startswith("pm_gb_"):
-        return "gottsberg"
-    if perspective_id == "legacy_bohnert":
-        return "bohnert"
+    if perspective_id.startswith("pm_client_b_"):
+        return "client_b"
+    if perspective_id == "legacy_client_c":
+        return "client_c"
     if perspective_id.startswith("pm_"):
-        return "konz and schaefer"
+        return "client_a"
     return None
 
 
 def _load_sql_context(partner: Optional[str] = None) -> str:
     """Compact schema from introspect.json for SQL generation. ``partner``
-    scopes the lookup so a K&S session never sees Gottsberg's Firebird schema
+    scopes the lookup so a Client A session never sees Client B's Firebird schema
     (or vice versa). When omitted, falls back to the most recent introspect
     across all partners."""
-    if _is_bohnert(partner):
-        return _BOHNERT_SQL_CONTEXT
+    if _is_client_c(partner):
+        return _CLIENT_C_SQL_CONTEXT
 
     introspect = latest_artifact("introspect.json", partner=partner)
     if not introspect:
@@ -2896,13 +2896,13 @@ async def chat_v2(req: ChatV2Request):
                 req.perspective_id, len(bi_context),
             )
 
-        # Inject Heuristics Miner algorithm reference for K&S, Gottsberg, or
+        # Inject Heuristics Miner algorithm reference for Client A, Client B, or
         # whenever a specific pm_ perspective is active.
         pm_algo_ctx = (
             _PM_ALGORITHM_KNOWLEDGE
             if _is_ks_partner(active_partner)
-            or _is_gottsberg(active_partner)
-            or _is_bohnert(active_partner)
+            or _is_client_b(active_partner)
+            or _is_client_c(active_partner)
             or (req.perspective_id and _pm_handcrafted.is_handcrafted(req.perspective_id))
             else ""
         )
@@ -2910,12 +2910,12 @@ async def chat_v2(req: ChatV2Request):
         # Always inject the full partner-specific context (BI domain map + all PM
         # perspective groundings) so any question works regardless of which
         # perspective the user has selected.
-        if _is_gottsberg(active_partner):
-            partner_context = _gottsberg_full_context()
+        if _is_client_b(active_partner):
+            partner_context = _client_b_full_context()
             pm_sql_ground = ""
             ks_context = ""
-        elif _is_bohnert(active_partner):
-            partner_context = _bohnert_full_context()
+        elif _is_client_c(active_partner):
+            partner_context = _client_c_full_context()
             pm_sql_ground = ""
             ks_context = ""
         elif _is_ks_partner(active_partner):
@@ -2930,9 +2930,9 @@ async def chat_v2(req: ChatV2Request):
         parts = [p for p in [sql_context, bi_context, pm_algo_ctx, pm_sql_ground, partner_context] if p]
         prompt_context = "\n\n".join(parts)
 
-        # Inject Firebird SQL-syntax rules when Gottsberg is the active partner
+        # Inject Firebird SQL-syntax rules when Client B is the active partner
         # so the LLM writes Firebird-compatible queries instead of PostgreSQL ones.
-        fb_note = _firebird_sql_note() if _is_gottsberg(active_partner) else ""
+        fb_note = _firebird_sql_note() if _is_client_b(active_partner) else ""
 
         # ═══════════════════════════════════════════════════════════════════
         # PATH A — Tool Calling
@@ -3075,26 +3075,26 @@ async def chat_v2(req: ChatV2Request):
             logger.info("Two-stage pipeline | model={}", model)
 
             # Stage 1: SQL generation
-            # For Gottsberg: check canonical patterns FIRST (verified, correct SQL).
+            # For Client B: check canonical patterns FIRST (verified, correct SQL).
             # This bypasses the SQL writer entirely for known question patterns,
             # avoiding bad exploratory queries like information_schema lookups.
             sql: Optional[str] = None
-            if _is_gottsberg(active_partner):
-                sql = _match_gottsberg_canonical(req.question)
+            if _is_client_b(active_partner):
+                sql = _match_client_b_canonical(req.question)
                 if sql:
-                    logger.info("Gottsberg canonical query used directly: {}", sql[:100])
+                    logger.info("Client B canonical query used directly: {}", sql[:100])
 
             if sql is None:
                 try:
                     # SQL writer sees the schema PLUS a focused grounding block.
-                    # For Gottsberg: use _select_gottsberg_grounding() to send only
+                    # For Client B: use _select_client_b_grounding() to send only
                     # the relevant perspective sections (~7-10k chars) instead of the
                     # full 34k context — this keeps the SQL writer under the 16k token
                     # limit and prevents context-bloat-induced NO_SQL responses.
-                    if _is_gottsberg(active_partner):
-                        sql_grounding = _select_gottsberg_grounding(req.question)
+                    if _is_client_b(active_partner):
+                        sql_grounding = _select_client_b_grounding(req.question)
                         logger.debug(
-                            "Gottsberg SQL grounding: {} chars",
+                            "Client B SQL grounding: {} chars",
                             len(sql_grounding),
                         )
                     else:
@@ -3123,18 +3123,18 @@ async def chat_v2(req: ChatV2Request):
                     sql = _sanitize_tool_sql(sql)
                 logger.info("Two-stage SQL: {}", (sql or "NO_SQL")[:200])
 
-                # Last-resort: if SQL writer returned NO_SQL for a known Gottsberg
+                # Last-resort: if SQL writer returned NO_SQL for a known Client B
                 # operational question, inject the canonical query.
-                if sql is None and _is_gottsberg(active_partner):
-                    sql = _match_gottsberg_canonical(req.question)
+                if sql is None and _is_client_b(active_partner):
+                    sql = _match_client_b_canonical(req.question)
                     if sql:
-                        logger.info("Gottsberg canonical query injected (NO_SQL fallback): {}", sql[:100])
+                        logger.info("Client B canonical query injected (NO_SQL fallback): {}", sql[:100])
 
             sql_error: Optional[str] = None
-            if _is_gottsberg(active_partner):
+            if _is_client_b(active_partner):
                 _sql_exec = execute_sql_safe_firebird
-            elif _is_bohnert(active_partner):
-                _sql_exec = _bohnert_dispatch
+            elif _is_client_c(active_partner):
+                _sql_exec = _client_c_dispatch
             else:
                 _sql_exec = execute_sql_safe
 
@@ -3146,8 +3146,8 @@ async def chat_v2(req: ChatV2Request):
                     logger.warning("Two-stage SQL error: {}", sql_error)
                     # If the safety check blocked a model-generated query, try
                     # the canonical pattern as a last-resort fallback.
-                    if "Only SELECT" in sql_error and _is_gottsberg(active_partner):
-                        fallback = _match_gottsberg_canonical(req.question)
+                    if "Only SELECT" in sql_error and _is_client_b(active_partner):
+                        fallback = _match_client_b_canonical(req.question)
                         if fallback:
                             logger.info("Canonical fallback after safety-check error")
                             sql = fallback

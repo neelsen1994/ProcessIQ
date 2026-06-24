@@ -3,7 +3,7 @@
 Layout: ``artifacts/<partner_slug>/<run_id>/<file>``.
 
 Writes go under the partner subfolder (defaulting to ``ARTIFACTS_PARTNER`` env
-var, which is "konz and schaefer" today). Reads fall back to the legacy flat
+var, which is "client_a" today). Reads fall back to the legacy flat
 layout ``artifacts/<run_id>/<file>`` so older runs created before this change
 keep loading.
 """
@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 _ARTIFACTS_DIR = os.getenv("ARTIFACTS_DIR", "./artifacts")
-_DEFAULT_PARTNER = os.getenv("ARTIFACTS_PARTNER", "konz and schaefer")
+_DEFAULT_PARTNER = os.getenv("ARTIFACTS_PARTNER", "client_a")
 
 # Run-id stamps look like ``20260415T083934Z``; anything else at the artifact
 # root is treated as a partner directory.
@@ -25,22 +25,22 @@ _RUN_RE = re.compile(r"^\d{8}T\d{6}Z$")
 
 # Canonical short slugs for known partners — keeps directory names tidy.
 _PARTNER_SLUG_OVERRIDES = {
-    "konz and schaefer": "konzschaefer",
-    "konz & schaefer": "konzschaefer",
-    "konz-schaefer": "konzschaefer",
-    "konzschaefer": "konzschaefer",
-    "bohnert": "bohnert",
-    "gottsberg": "gottsberg",
-    "kotyza": "kotyza",
+    "client_a": "client_a",
+    "client_a": "client_a",
+    "client_a": "client_a",
+    "client_a": "client_a",
+    "client_c": "client_c",
+    "client_b": "client_b",
+    "client_d": "client_d",
 }
 
 # Reverse map (slug → display name) so consumers can recover the partner
 # label from a folder name.
 _SLUG_TO_PARTNER = {
-    "konzschaefer": "konz and schaefer",
-    "bohnert": "bohnert",
-    "gottsberg": "gottsberg",
-    "kotyza": "kotyza",
+    "client_a": "client_a",
+    "client_c": "client_c",
+    "client_b": "client_b",
+    "client_d": "client_d",
 }
 
 
