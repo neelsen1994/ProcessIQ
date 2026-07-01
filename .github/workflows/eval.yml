@@ -1,0 +1,32 @@
+name: KINCHI eval harness
+
+on:
+  push:
+    paths:
+      - "server_fastapi/eval/**"
+      - ".github/workflows/eval.yml"
+  pull_request:
+    paths:
+      - "server_fastapi/eval/**"
+      - ".github/workflows/eval.yml"
+
+jobs:
+  eval-sql:
+    name: Level 1 — SQL execution gate (no LLM required)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server_fastapi
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Run Level 1 eval (fixture regression gate)
+        run: python3 eval/run_eval.py --mode sql
+      - name: Upload eval report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-report
+          path: server_fastapi/eval/report.md
