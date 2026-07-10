@@ -1,25 +1,34 @@
+"""
+One-off loader: imports the Falkner Haustechnik (Client C) CSV exports into MySQL.
+
+Reads every *.csv in CSV_FOLDER (semicolon-delimited, as exported by the
+legacy ERP) and creates one table per file in the `procmine` database,
+inferring a MySQL column type per column from the first non-null value.
+
+Connection + path are read from env vars so this runs unmodified both
+natively (host=localhost) and inside the docker-compose stack
+(host=mysql_server, CSV_FOLDER=/seed-data/Falkner).
+"""
 import os
-import pandas as pd
+import time
+
 import mysql.connector
+import pandas as pd
 
-# Database connection details
-host = "localhost"
-user = "root"
-password = "YourPassword"
-database = "procmine"
+host = os.getenv("MYSQL_HOST", "localhost")
+port = int(os.getenv("MYSQL_PORT", "3306"))
+user = os.getenv("MYSQL_USER", "root")
+password = os.getenv("MYSQL_PASSWORD", "YourPassword")
+database = os.getenv("MYSQL_DATABASE", "procmine")
 
-# Path to the folder containing CSV files
-csv_folder = "/home/debayansen/projects/kinchi_pm_dbexplore/server_fastapi/app/csv_files"
-
-# Connect to MySQL server
-conn = mysql.connector.connect(
-    host=host,
-    user=user,
-    password=password
+# Path to the folder containing the CSV files (raw/forward-slash so Windows
+# backslash sequences like \U, \c are never misparsed as escapes).
+csv_folder = os.getenv(
+    "CSV_FOLDER",
+    os.path.join(os.path.dirname(__file__), "..", "..", "data", "Falkner"),
 )
-cursor = conn.cursor()
 
-# Function to infer MySQL data type
+
 def infer_mysql_type(value):
     try:
         int(value)
@@ -33,65 +42,91 @@ def infer_mysql_type(value):
                 return "TEXT"
             return "VARCHAR(125)"
 
-# Step 1: Create 'procmine' database
-cursor.execute(f"CREATE DATABASE IF NOT EXISTS {database}")
-cursor.execute(f"USE {database}")
 
-# Step 2: Iterate over CSV files and create tables
-for csv_file in os.listdir(csv_folder):
-    if csv_file.endswith(".csv"):
-        print("Table - ", csv_file)
-        table_name = os.path.splitext(csv_file)[0]  # Get table name from file name
-        
-        # Read CSV file
+def _connect(retries: int = 15, delay_s: float = 3.0):
+    # mysql:8.0's container performs a temporary init boot before the real
+    # server starts listening on TCP; the compose healthcheck can go green
+    # a few seconds before that final restart, so retry past early refusals
+    # (errno 111 / "Can't connect ... (111)") instead of relying purely on
+    # `depends_on: condition: service_healthy`.
+    last_exc = None
+    for attempt in range(1, retries + 1):
+        try:
+            return mysql.connector.connect(host=host, port=port, user=user, password=password)
+        except Exception as exc:  # noqa: BLE001 - retry on any connect failure
+            last_exc = exc
+            print(f"MySQL connect attempt {attempt}/{retries} failed: {exc}")
+            time.sleep(delay_s)
+    raise last_exc
+
+
+def main():
+    conn = _connect()
+    cursor = conn.cursor()
+
+    cursor.execute(f"CREATE DATABASE IF NOT EXISTS {database}")
+    cursor.execute(f"USE {database}")
+
+    csv_files = sorted(f for f in os.listdir(csv_folder) if f.endswith(".csv"))
+    if not csv_files:
+        print(f"No CSV files found in {csv_folder} — nothing to import.")
+        return
+
+    for csv_file in csv_files:
+        table_name = os.path.splitext(csv_file)[0]
+        print("Table -", csv_file)
+
         csv_path = os.path.join(csv_folder, csv_file)
         df = pd.read_csv(csv_path, sep=";", index_col=False)
 
-        # Ensure there is data to infer types
         if df.empty:
             print(f"Skipping empty file: {csv_file}")
             continue
 
         print("Number of columns -------", len(df.columns))
-        # Infer column data types based on the first row of data
         data_types = []
         for col in df.columns:
-            print("Cols - ", col)
-            if df[col].dropna().empty:  # Check if column is completely empty
-                col_type = "INT"  # Assign INT for empty columns
+            if df[col].dropna().empty:
+                col_type = "INT"
             else:
                 first_value = df[col].dropna().iloc[0]
                 col_type = infer_mysql_type(first_value)
             data_types.append((col, col_type))
 
-        
-        # Build CREATE TABLE query
-        create_table_query = f"CREATE TABLE IF NOT EXISTS {table_name} ("
-        for i, (col, col_type) in enumerate(data_types):
-            if i == 0:
-                create_table_query += f"{col} {col_type} PRIMARY KEY, "
-            else:
-                create_table_query += f"{col} {col_type}, "
-        create_table_query = create_table_query.rstrip(", ") + ")"
-        
-        # Create table
+        cursor.execute(f"DROP TABLE IF EXISTS {table_name}")
+
+        # A synthetic auto-increment surrogate key avoids skipping rows when
+        # the CSV's natural first column repeats (e.g. modul_invoice_paid_important
+        # has multiple installment rows per invoice_id).
+        columns_sql = ", ".join(f"`{col}` {col_type}" for col, col_type in data_types)
+        create_table_query = (
+            f"CREATE TABLE `{table_name}` (id INT AUTO_INCREMENT PRIMARY KEY, {columns_sql})"
+        )
         cursor.execute(create_table_query)
-        
-        # Insert data
-        insert_query = f"INSERT INTO {table_name} ({', '.join(df.columns)}) VALUES ({', '.join(['%s'] * len(df.columns))})"
-        #print(insert_query)
+
+        columns_list = ", ".join(f"`{col}`" for col, _ in data_types)
+        insert_query = (
+            f"INSERT INTO `{table_name}` ({columns_list}) "
+            f"VALUES ({', '.join(['%s'] * len(df.columns))})"
+        )
+        inserted, skipped = 0, 0
         for row in df.itertuples(index=False):
             row_values = tuple(None if pd.isna(val) else val for val in row)
-            print("Row inserted - ", row)
             try:
                 cursor.execute(insert_query, row_values)
-            except Exception as e:
-                print("-----------------------------Skipping entering a row because the row is corrupt!! -----------------")
+                inserted += 1
+            except Exception as exc:
+                skipped += 1
+                print(f"  Skipping corrupt row: {exc}")
                 continue
         conn.commit()
+        print(f"  Inserted {inserted} rows, skipped {skipped}")
 
-print("Data imported successfully!")
+    print("Data imported successfully!")
 
-# Close the connection
-cursor.close()
-conn.close()
+    cursor.close()
+    conn.close()
+
+
+if __name__ == "__main__":
+    main()

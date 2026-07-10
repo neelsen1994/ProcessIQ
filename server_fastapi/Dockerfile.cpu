@@ -1,0 +1,25 @@
+# CPU-only backend image for a no-GPU laptop demo (Docker Desktop, no NVIDIA
+# runtime). Mirrors ./Dockerfile (the GPU/production image) but:
+#   - no nvidia/cuda base image, no GPU torch wheels
+#   - no docker.io / docker.sock (only needed for the Firebird "Client B"
+#     isql-via-docker-exec path, which this demo doesn't use)
+FROM python:3.11-slim
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y \
+    graphviz \
+    libgraphviz-dev \
+    build-essential \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt /app/requirements.txt
+RUN pip install --no-cache-dir --upgrade pip setuptools wheel \
+    && pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu \
+       -r /app/requirements.txt
+
+COPY . /app
+
+EXPOSE 7000
+
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "7000"]

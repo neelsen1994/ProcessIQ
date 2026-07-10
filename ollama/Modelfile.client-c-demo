@@ -1,0 +1,7 @@
+# Memory-constrained variant of llama3.2:1b for the no-GPU / 8GB-laptop demo.
+# The base model's Ollama default context window (16384) allocates a KV
+# cache large enough to tip total container memory over the Docker VM's
+# limit and get OOM-killed mid-request. 2048 tokens is plenty for the
+# chatbot's Client C question/answer turns and cuts the KV cache ~8x.
+FROM llama3.2:1b
+PARAMETER num_ctx 2048

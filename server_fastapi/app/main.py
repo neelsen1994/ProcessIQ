@@ -249,7 +249,7 @@ Das berechnete Ergebnis lautet:
 Verfassen Sie eine klare und einfache Erklärung.
 """
     response = ollama.chat(
-        model="gpt-oss:20b",
+        model=os.getenv("OLLAMA_MODEL", "gpt-oss:120b"),
         messages=[{"role": "user", "content": explanation_prompt}]
     )
     return response["message"]["content"]
@@ -343,7 +343,7 @@ async def lifespan(app: FastAPI):
         async with httpx.AsyncClient(timeout=None) as client:
             await client.post(
                 OLLAMA_URL,
-                json={"model": "llama3", "prompt": "Hello!", "stream": False},
+                json={"model": OLLAMA_MODEL, "prompt": "Hello!", "stream": False},
             )
         print("Ollama warm-up done ✅")
     except Exception as e:
@@ -494,10 +494,10 @@ _OLLAMA_KEEP_ALIVE = "30m"
 ######################################### MYSQL (LEGACY — PostgreSQL is the active DB) #######################################################
 # These credentials and connection are kept for backward compatibility with /pm-db-visualization/ (MySQL mode).
 # The active backend uses PostgreSQL via app.db.connection.
-host = "mysql_server"
-user = "root"
-password = "YourPassword"
-database = "procmine"
+host = os.getenv("MYSQL_HOST", "mysql_server")
+user = os.getenv("MYSQL_USER", "root")
+password = os.getenv("MYSQL_PASSWORD", "YourPassword")
+database = os.getenv("MYSQL_DATABASE", "procmine")
 
 try:
     conn = mysql.connector.connect(

@@ -1,0 +1,157 @@
+# No-GPU laptop demo stack — Client C (Falkner Haustechnik / MySQL) only.
+#
+# Components: MySQL (seeded from data/Falkner/*.csv) -> FastAPI/FastMCP backend
+# -> React frontend, plus a small CPU Ollama model and the Client C BI
+# microservice. See server_fastapi/Dockerfile.cpu for why this doesn't reuse
+# server_fastapi/Dockerfile (that one is GPU/nvidia-only).
+#
+# Usage:
+#   docker compose up --build
+# First boot pulls the Ollama model (a few minutes) and seeds MySQL from CSV
+# before the backend/BI service report healthy.
+
+services:
+  mysql_server:
+    image: mysql:8.0
+    container_name: mysql_server
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: YourPassword
+      MYSQL_DATABASE: procmine
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    networks:
+      - kinchi_network
+
+  mysql-loader:
+    build:
+      context: ./server_fastapi
+      dockerfile: Dockerfile.cpu
+    container_name: mysql_loader
+    depends_on:
+      mysql_server:
+        condition: service_healthy
+    environment:
+      MYSQL_HOST: mysql_server
+      MYSQL_USER: root
+      MYSQL_PASSWORD: YourPassword
+      MYSQL_DATABASE: procmine
+      CSV_FOLDER: /seed-data/Falkner
+    volumes:
+      - ./data/Falkner:/seed-data/Falkner:ro
+    command: ["python", "app/transfer_data_frm_xcel.py"]
+    restart: "no"
+    networks:
+      - kinchi_network
+
+  ollama:
+    image: ollama/ollama
+    container_name: ollama
+    restart: unless-stopped
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    networks:
+      - kinchi_network
+
+  ollama-pull:
+    image: ollama/ollama
+    container_name: ollama_pull
+    depends_on:
+      - ollama
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    volumes:
+      - ./ollama/Modelfile.client-c-demo:/Modelfile:ro
+    # llama3.2:1b (~1.3GB resident) instead of :3b (~2GB) — this laptop has
+    # 8GB total RAM, so Ollama's footprint has to stay small relative to the
+    # Docker VM's memory budget. `ollama create` then layers a smaller
+    # num_ctx on top (see Modelfile.client-c-demo) so the KV cache doesn't
+    # push total memory past the VM limit and get OOM-killed mid-request.
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["ollama pull llama3.2:1b && ollama create kinchi-demo -f /Modelfile"]
+    restart: "no"
+    networks:
+      - kinchi_network
+
+  backend:
+    build:
+      context: ./server_fastapi
+      dockerfile: Dockerfile.cpu
+    container_name: kinchi_backend
+    # pm4py's constants.py calls psutil.Process(os.getppid()) at import time;
+    # without a real init process, this container's app runs as PID 1 and
+    # getppid() returns 0, which psutil can't resolve -> crash on import.
+    # `init: true` runs Docker's built-in tini as PID 1 instead.
+    init: true
+    depends_on:
+      mysql-loader:
+        condition: service_completed_successfully
+      ollama-pull:
+        condition: service_completed_successfully
+    environment:
+      MYSQL_HOST: mysql_server
+      MYSQL_USER: root
+      MYSQL_PASSWORD: YourPassword
+      MYSQL_DATABASE: procmine
+      OLLAMA_HOST: http://ollama:11434
+      OLLAMA_MODEL: kinchi-demo
+      # The Modelfile's PARAMETER num_ctx default is overridden by whatever
+      # the API request passes — chat_v2.py hardcodes 16384 by default
+      # (tuned for a production GPU box), so it must be set here too.
+      OLLAMA_NUM_CTX: "2048"
+      CLIENT_C_BI_URL: http://bi_client_c:8007
+    ports:
+      - "7000:7000"
+    networks:
+      - kinchi_network
+
+  bi_client_c:
+    build:
+      context: ./server_fastapi/bi_service_client_c
+    container_name: kinchi_bi_client_c
+    depends_on:
+      mysql-loader:
+        condition: service_completed_successfully
+    environment:
+      MYSQL_HOST: mysql_server
+      MYSQL_USER: root
+      MYSQL_PASSWORD: YourPassword
+      MYSQL_DATABASE: procmine
+    ports:
+      - "8007:8007"
+    networks:
+      - kinchi_network
+
+  frontend:
+    build:
+      context: ./ki_frontend
+    container_name: kinchi_frontend
+    depends_on:
+      - backend
+      - bi_client_c
+    environment:
+      VITE_API_BASE_URL: /api
+      VITE_BI_CLIENT_C_URL: /bi-client-c
+      PROXY_API_TARGET: http://backend:7000
+      PROXY_BI_CLIENT_C_TARGET: http://bi_client_c:8007
+    ports:
+      - "5173:5173"
+    networks:
+      - kinchi_network
+
+networks:
+  kinchi_network:
+    driver: bridge
+
+volumes:
+  mysql_data:
+  ollama_data:

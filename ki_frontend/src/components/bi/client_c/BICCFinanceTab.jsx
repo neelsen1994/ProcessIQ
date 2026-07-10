@@ -3,7 +3,7 @@ import {
   Alert, Box, CircularProgress, Divider, Grid, Paper, Typography,
 } from "@mui/material";
 import { Plot } from "../../../plot";
-import { biClient CApi } from "../../../api";
+import { biClientCApi } from "../../../api";
 import { PLOT_CONFIG, LAYOUT_BASE } from "../biUtils";
 
 const BICCFinanceTab = ({ filters, onOptionsReady }) => {
@@ -12,7 +12,7 @@ const BICCFinanceTab = ({ filters, onOptionsReady }) => {
   const [error,   setError]   = useState("");
 
   useEffect(() => {
-    biClient CApi.get("/finance/raw")
+    biClientCApi.get("/finance/raw")
       .then((res) => {
         const data = res.data || [];
         setRows(data);

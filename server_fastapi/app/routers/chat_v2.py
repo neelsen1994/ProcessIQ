@@ -51,12 +51,16 @@ OLLAMA_HOST  = os.getenv("OLLAMA_HOST", "")
 #   reference + system prompt can hit ~9k tokens; 8192 caused mid-prompt
 #   truncation which made the model hallucinate non-existent tables. 16384
 #   gives comfortable headroom on the H100 (model+kv stays well under VRAM).
+#   Overridable via OLLAMA_NUM_CTX for memory-constrained CPU deployments
+#   (e.g. the Client C laptop demo, whose prompt context is much smaller)
+#   where a 16384 KV cache is enough to get llama-server OOM-killed.
 # - num_predict 1024: caps runaway responses; chat answers are usually shorter.
 # - temperature 0: deterministic, matches the TEMPERATURE=0 env hint in compose.
 # - keep_alive 30m: keeps the model resident in VRAM between requests so the
 #   first call after idle doesn't pay the reload cost.
+_OLLAMA_NUM_CTX = int(os.getenv("OLLAMA_NUM_CTX", "16384"))
 _OLLAMA_OPTIONS: Dict[str, Any] = {
-    "num_ctx":     16384,
+    "num_ctx":     _OLLAMA_NUM_CTX,
     "num_predict": 1024,
     "temperature": 0,
 }
@@ -64,7 +68,7 @@ _OLLAMA_OPTIONS: Dict[str, Any] = {
 # metadata block can easily exceed 1024 tokens. 2048 covers the worst case
 # without meaningfully impacting latency (the model stops on its own earlier).
 _FORMAT_OLLAMA_OPTIONS: Dict[str, Any] = {
-    "num_ctx":     16384,
+    "num_ctx":     _OLLAMA_NUM_CTX,
     "num_predict": 2048,
     "temperature": 0,
 }
