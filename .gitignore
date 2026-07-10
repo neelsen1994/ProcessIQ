@@ -1,3 +1,6 @@
+.env
+.env.*
+!.env.example
 *.json
 !package.json
 !package-lock.json
@@ -23,6 +26,10 @@ BI_Service_Ahrenfeld
 out
 BI_Service_Falkner
 BI_Service_updated
+Sven_ssbi
+data
+Falkner Haustechnik_ssbi
+instructions
 
 
 

@@ -40,11 +40,17 @@ from app.db.artifacts import latest_artifact
 from app.db.query import execute_sql_safe, execute_sql_safe_firebird, execute_sql_safe_mysql, execute_sql_safe_client_c_csv
 from app.analytics import report_bundle as _report_bundle
 from app.pm import pm_handcrafted as _pm_handcrafted
+from app.llm_providers import LLM_PROVIDER, default_cloud_model, get_chat_client
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "gpt-oss:120b")
 OLLAMA_HOST  = os.getenv("OLLAMA_HOST", "")
+# When LLM_PROVIDER names a cloud provider (groq, cerebras, ...), requests
+# default to that provider's model instead of OLLAMA_MODEL (the Ollama-hosted
+# default doesn't exist on a cloud catalog). A per-request req.ollama_model
+# override still wins either way.
+_DEFAULT_CHAT_MODEL = default_cloud_model() if LLM_PROVIDER != "ollama" else OLLAMA_MODEL
 
 # Performance tuning passed with every Ollama request.
 # - num_ctx 16384: full PG schema (60 tables × 20 cols) + BI snapshot + PM
@@ -2871,12 +2877,12 @@ def _build_done_event(
 
 @router.post("/v2")
 async def chat_v2(req: ChatV2Request):
-    model = req.ollama_model or OLLAMA_MODEL
+    model = req.ollama_model or _DEFAULT_CHAT_MODEL
     lang  = _normalize_lang(req.language)
-    logger.info("─── /chat/v2 | model={} | lang={} | q={!r}", model, lang, req.question[:120])
+    logger.info("─── /chat/v2 | provider={} | model={} | lang={} | q={!r}", LLM_PROVIDER, model, lang, req.question[:120])
 
     async def token_stream():
-        client    = AsyncClient(host=OLLAMA_HOST) if OLLAMA_HOST else AsyncClient()
+        client    = get_chat_client()
         full_text = ""
         query_result: Optional[Dict] = None
 

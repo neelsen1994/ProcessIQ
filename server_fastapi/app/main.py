@@ -52,6 +52,8 @@ from app.analytics.prompt_template import (
     build_client_b_bi_report_prompt,
 )
 from app.db import artifacts as _artifacts_mod
+from app.llm_providers import LLM_PROVIDER, stream_cloud_narrative, default_cloud_model
+_USING_CLOUD_LLM = LLM_PROVIDER != "ollama"
 try:
     import sys, pathlib
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
@@ -1596,10 +1598,20 @@ async def pm_report(req: ReportRequest):
         logger.warning(f"Heuristics miner failed; continuing without heu_net: {e}")
         heu_net = None
 
+    # Source-table data-quality checks only make sense for Postgres-backed
+    # (Client A) perspectives — build_report_bundle's default
+    # include_source_dq=True unconditionally opens a Postgres connection,
+    # which doesn't exist for Client B (Firebird) or Client C (MySQL).
+    _pid = req.perspective_id or ""
+    _is_postgres_perspective = not (
+        _pid == "legacy_client_c" or _pid.startswith("pm_client_c_") or _pid.startswith("pm_client_b_")
+    )
+
     bundle = _report_bundle.build_report_bundle(
         perspective_id=req.perspective_id,
         log=log,
         heu_net=heu_net,
+        include_source_dq=_is_postgres_perspective,
         include_bi=req.include_bi,
     )
 
@@ -1617,6 +1629,13 @@ async def pm_report(req: ReportRequest):
         language=(req.language or "de"),
         mode=req.mode,
     )
+    if _USING_CLOUD_LLM:
+        return StreamingResponse(
+            stream_cloud_narrative(prompt, options=_OLLAMA_REPORT_OPTIONS),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
+        )
+
     payload = {
         "model":      OLLAMA_MODEL,
         "prompt":     prompt,
@@ -1709,6 +1728,14 @@ async def bi_report(req: BiReportRequest):
         bi_data["sales"] = {"clients": results.get("sales_clients", [])}
 
     prompt = build_bi_report_prompt(bi_data, language=(req.language or "de"), bi_sub_tab=req.bi_sub_tab)
+
+    if _USING_CLOUD_LLM:
+        return StreamingResponse(
+            stream_cloud_narrative(prompt, options=_OLLAMA_REPORT_OPTIONS),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
+        )
+
     payload = {
         "model":      OLLAMA_MODEL,
         "prompt":     prompt,
@@ -1813,6 +1840,14 @@ async def client_b_bi_report(req: ClientBBiReportRequest):
         language=(req.language or "de"),
         bi_sub_tab=req.bi_sub_tab,
     )
+
+    if _USING_CLOUD_LLM:
+        return StreamingResponse(
+            stream_cloud_narrative(prompt, options=_OLLAMA_REPORT_OPTIONS),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
+        )
+
     payload = {
         "model":      OLLAMA_MODEL,
         "prompt":     prompt,

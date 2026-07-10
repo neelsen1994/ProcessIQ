@@ -95,8 +95,10 @@ services:
     depends_on:
       mysql-loader:
         condition: service_completed_successfully
-      ollama-pull:
-        condition: service_completed_successfully
+      # Not depended on when LLM_PROVIDER=groq — the ollama/ollama-pull
+      # services are optional and can be left stopped entirely in that case.
+      # (The lifespan warm-up call already fails gracefully if Ollama isn't
+      # reachable, so this was never a hard startup requirement anyway.)
     environment:
       MYSQL_HOST: mysql_server
       MYSQL_USER: root
@@ -109,6 +111,15 @@ services:
       # (tuned for a production GPU box), so it must be set here too.
       OLLAMA_NUM_CTX: "2048"
       CLIENT_C_BI_URL: http://bi_client_c:8007
+      # LLM provider switch — defaults to "ollama" (unchanged behaviour).
+      # Set LLM_PROVIDER=groq|cerebras (+ that provider's API key, optionally
+      # its MODEL) in a local .env next to this file (gitignored) to route
+      # the chatbot and KI-Bericht to a free-tier cloud API instead.
+      LLM_PROVIDER: ${LLM_PROVIDER:-ollama}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-120b}
+      CEREBRAS_API_KEY: ${CEREBRAS_API_KEY:-}
+      CEREBRAS_MODEL: ${CEREBRAS_MODEL:-gpt-oss-120b}
     ports:
       - "7000:7000"
     networks:
