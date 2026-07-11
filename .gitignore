@@ -12,7 +12,6 @@
 !requirements.txt
 *__pycache__/
 Notes
-reitervogt_komplett_report_20.md
 *.gz
 *artifacts/
 docs/*
@@ -20,15 +19,12 @@ docs/*
 !docs/demo.gif
 MEMORY.md
 edge/
-Ahrenfeld_CONNECT.md
 BI_Service
-BI_Service_Ahrenfeld
 out
-BI_Service_Falkner
 BI_Service_updated
 Sven_ssbi
 data
-Falkner Haustechnik_ssbi
+falkner_ssbi
 instructions
 
 

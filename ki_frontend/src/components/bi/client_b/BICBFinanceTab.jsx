@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from "react";
+﻿import React, { useEffect, useState, useMemo } from "react";
 import {
   Accordion, AccordionDetails, AccordionSummary,
   Alert, Box, Card, CardContent, CircularProgress, Grid, MenuItem,
@@ -7,7 +7,7 @@ import {
 } from "@mui/material";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import { Plot } from "../../../plot";
-import { biClient BApi } from "../../../api";
+import { biClientBApi } from "../../../api";
 import {
   PLOT_CONFIG, LAYOUT_BASE, fmtEur, KPI_CARD_SX, KPI_CONTENT_SX,
 } from "../biUtils";
@@ -42,9 +42,9 @@ const BICBFinanceTab = ({ filters, onOptionsReady }) => {
   useEffect(() => {
     setLoading(true);
     Promise.all([
-      biClient BApi.get("/finance/invoices"),
-      biClient BApi.get("/finance/labour"),
-      biClient BApi.get("/finance/liabilities"),
+      biClientBApi.get("/finance/invoices"),
+      biClientBApi.get("/finance/labour"),
+      biClientBApi.get("/finance/liabilities"),
     ])
       .then(([inv, lab, liab]) => {
         const invData  = inv.data  || [];
@@ -62,7 +62,7 @@ const BICBFinanceTab = ({ filters, onOptionsReady }) => {
           yearMax: allYears.length ? Math.max(...allYears) : new Date().getFullYear(),
         });
       })
-      .catch(() => setError("Client B BI-Service nicht erreichbar."))
+      .catch(() => setError("Ahrenfeld Bauservice BI-Service nicht erreichbar."))
       .finally(() => setLoading(false));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -127,15 +127,15 @@ const BICBFinanceTab = ({ filters, onOptionsReady }) => {
       });
     }
     const invAging = {
-      data: invAggData.length > 0 ? invAggData : [{ type: "bar", x: ["—"], y: [0] }],
+      data: invAggData.length > 0 ? invAggData : [{ type: "bar", x: ["â€”"], y: [0] }],
       layout: {
         ...LAYOUT_BASE,
         title: { text: "Invoice Aging by Month & Status", font: { size: 13 } },
         barmode: invChart === "group" ? "group" : "stack",
         xaxis: { title: { text: "Monat", standoff: 12 }, tickangle: -45, automargin: true },
-        yaxis: { title: { text: invMetric === "invoice_count" ? "Anzahl" : "€", standoff: 8 } },
+        yaxis: { title: { text: invMetric === "invoice_count" ? "Anzahl" : "â‚¬", standoff: 8 } },
         ...(showCumulative && invChart !== "line"
-          ? { yaxis2: { title: { text: "Kum. Ausstehend (€)", standoff: 8 }, overlaying: "y", side: "right" } }
+          ? { yaxis2: { title: { text: "Kum. Ausstehend (â‚¬)", standoff: 8 }, overlaying: "y", side: "right" } }
           : {}),
         legend: { orientation: "h", y: -0.2 },
       },
@@ -161,7 +161,7 @@ const BICBFinanceTab = ({ filters, onOptionsReady }) => {
             insidetextorientation: "horizontal",
             automargin: true,
           }]
-        : [{ type: "bar", x: ["—"], y: [0] }],
+        : [{ type: "bar", x: ["â€”"], y: [0] }],
       layout: {
         ...LAYOUT_BASE,
         title: { text: "Invoice Status Mix", font: { size: 13 } },
@@ -185,18 +185,18 @@ const BICBFinanceTab = ({ filters, onOptionsReady }) => {
     const overdueTrend = {
       data: ovPeriods.length > 0
         ? [
-            { type: "bar", name: "Overdue Gross (€)", x: ovPeriods, y: ovGross,
+            { type: "bar", name: "Overdue Gross (â‚¬)", x: ovPeriods, y: ovGross,
               marker: { color: "#f44336" }, opacity: 0.6, yaxis: "y2" },
             { type: "scatter", mode: "lines+markers", name: "Avg Days Overdue",
               x: ovPeriods, y: avgDays, line: { color: "#000" }, yaxis: "y" },
           ]
-        : [{ type: "bar", x: ["—"], y: [0] }],
+        : [{ type: "bar", x: ["â€”"], y: [0] }],
       layout: {
         ...LAYOUT_BASE,
         title: { text: "Avg Days Overdue Trend", font: { size: 13 } },
         xaxis: { title: { text: "Monat", standoff: 12 }, tickangle: -45, automargin: true },
-        yaxis:  { title: { text: "Ø Tage", standoff: 8 } },
-        yaxis2: { title: { text: "Brutto (€)", standoff: 8 }, overlaying: "y", side: "right" },
+        yaxis:  { title: { text: "Ã˜ Tage", standoff: 8 } },
+        yaxis2: { title: { text: "Brutto (â‚¬)", standoff: 8 }, overlaying: "y", side: "right" },
         legend: { orientation: "h", y: -0.2 },
       },
     };
@@ -214,17 +214,17 @@ const BICBFinanceTab = ({ filters, onOptionsReady }) => {
     const labourCostChart = {
       data: labPeriods.length > 0
         ? [
-            { type: "bar",     name: "Labour Cost (€)", x: labPeriods, y: labCost,
+            { type: "bar",     name: "Labour Cost (â‚¬)", x: labPeriods, y: labCost,
               marker: { color: "#1565c0" } },
             { type: "scatter", mode: "lines", name: "3m avg",
               x: labPeriods, y: labour3, line: { color: "orange", dash: "dash" } },
           ]
-        : [{ type: "bar", x: ["—"], y: [0] }],
+        : [{ type: "bar", x: ["â€”"], y: [0] }],
       layout: {
         ...LAYOUT_BASE,
         title: { text: "Monthly Labour Cost (CCR)", font: { size: 13 } },
         xaxis: { title: { text: "Monat", standoff: 12 }, tickangle: -45, automargin: true },
-        yaxis: { title: { text: "€", standoff: 8 } },
+        yaxis: { title: { text: "â‚¬", standoff: 8 } },
         legend: { orientation: "h", y: -0.2 },
       },
     };
@@ -236,7 +236,7 @@ const BICBFinanceTab = ({ filters, onOptionsReady }) => {
             { type: "scatter", mode: "lines", name: "3m avg",
               x: labPeriods, y: hours3, line: { color: "orange", dash: "dash" } },
           ]
-        : [{ type: "bar", x: ["—"], y: [0] }],
+        : [{ type: "bar", x: ["â€”"], y: [0] }],
       layout: {
         ...LAYOUT_BASE,
         title: { text: "Monthly Booked Hours", font: { size: 13 } },
@@ -257,7 +257,7 @@ const BICBFinanceTab = ({ filters, onOptionsReady }) => {
         ...LAYOUT_BASE,
         title: { text: "Labour Cost per Hour", font: { size: 13 } },
         xaxis: { title: { text: "Monat", standoff: 12 }, tickangle: -45, automargin: true },
-        yaxis: { title: { text: "€ / Stunde", standoff: 8 } },
+        yaxis: { title: { text: "â‚¬ / Stunde", standoff: 8 } },
       },
     };
 
@@ -282,13 +282,13 @@ const BICBFinanceTab = ({ filters, onOptionsReady }) => {
             { type: "scatter", mode: "lines+markers", name: "Outstanding",
               x: liabPeriods, y: liabOut, line: { color: "#f44336", width: 2 } },
           ]
-        : [{ type: "bar", x: ["—"], y: [0] }],
+        : [{ type: "bar", x: ["â€”"], y: [0] }],
       layout: {
         ...LAYOUT_BASE,
         title: { text: "Supplier Invoices by Month", font: { size: 13 } },
         barmode: "overlay",
         xaxis: { title: { text: "Monat", standoff: 12 }, tickangle: -45, automargin: true },
-        yaxis: { title: { text: "€", standoff: 8 } },
+        yaxis: { title: { text: "â‚¬", standoff: 8 } },
         legend: { orientation: "h", y: -0.2 },
       },
     };
@@ -322,16 +322,16 @@ const BICBFinanceTab = ({ filters, onOptionsReady }) => {
             marker: {
               color: ccOut,
               colorscale: [[0, "#1a9850"], [0.5, "#ffffbf"], [1, "#d73027"]],
-              colorbar: { title: { text: "Ausstehend (€)" } },
+              colorbar: { title: { text: "Ausstehend (â‚¬)" } },
             },
-            hovertemplate: "%{y}<br>Gross: %{x:,.0f} €<extra></extra>",
+            hovertemplate: "%{y}<br>Gross: %{x:,.0f} â‚¬<extra></extra>",
           }]
-        : [{ type: "bar", x: ["—"], y: [0] }],
+        : [{ type: "bar", x: ["â€”"], y: [0] }],
       layout: {
         ...LAYOUT_BASE,
-        title: { text: "Top 15 Cost Centers — Supplier Liabilities", font: { size: 13 } },
+        title: { text: "Top 15 Cost Centers â€” Supplier Liabilities", font: { size: 13 } },
         margin: { l: 90, r: 30, t: 40, b: 40 },
-        xaxis: { title: { text: "Bruttogesamt (€)" } },
+        xaxis: { title: { text: "Bruttogesamt (â‚¬)" } },
       },
     };
 
@@ -357,13 +357,13 @@ const BICBFinanceTab = ({ filters, onOptionsReady }) => {
             { type: "scatter", mode: "lines+markers", name: "Gross Margin",
               x: allPeriods, y: margin, line: { color: "green", width: 2 } },
           ]
-        : [{ type: "bar", x: ["—"], y: [0] }],
+        : [{ type: "bar", x: ["â€”"], y: [0] }],
       layout: {
         ...LAYOUT_BASE,
         title: { text: "Revenue vs Cost (Monthly)", font: { size: 13 } },
         barmode: "group",
         xaxis: { title: { text: "Monat", standoff: 12 }, tickangle: -45, automargin: true },
-        yaxis: { title: { text: "€", standoff: 8 } },
+        yaxis: { title: { text: "â‚¬", standoff: 8 } },
         legend: { orientation: "h", y: -0.2 },
       },
     };
@@ -383,10 +383,10 @@ const BICBFinanceTab = ({ filters, onOptionsReady }) => {
     { id: "quarter",          label: "Q" },
     { id: "status",           label: "Status" },
     { id: "invoice_count",    label: "Count" },
-    { id: "total_gross",      label: "Gross (€)",       fmt: fmtEur },
-    { id: "total_net",        label: "Net (€)",         fmt: fmtEur },
-    { id: "paid_sum",         label: "Paid (€)",        fmt: fmtEur },
-    { id: "outstanding_sum",  label: "Outstanding (€)", fmt: fmtEur },
+    { id: "total_gross",      label: "Gross (â‚¬)",       fmt: fmtEur },
+    { id: "total_net",        label: "Net (â‚¬)",         fmt: fmtEur },
+    { id: "paid_sum",         label: "Paid (â‚¬)",        fmt: fmtEur },
+    { id: "outstanding_sum",  label: "Outstanding (â‚¬)", fmt: fmtEur },
     { id: "avg_days_overdue", label: "Avg Days Overdue" },
   ];
   const sortedInv = useMemo(() => [...fInv].sort((a, b) => {
@@ -408,7 +408,7 @@ const BICBFinanceTab = ({ filters, onOptionsReady }) => {
     <Box sx={{ p: 1 }}>
       {error && <Alert severity="warning" sx={{ mb: 1 }}>{error}</Alert>}
 
-      {/* KPIs — value and optional sub on the same line so the card keeps its original height */}
+      {/* KPIs â€” value and optional sub on the same line so the card keeps its original height */}
       <Grid container spacing={1} sx={{ mb: 2 }}>
         {kpis.map((k) => (
           <Grid key={k.label} size={{ xs: 6, sm: 4, md: 12 / 5 }}>
@@ -433,7 +433,7 @@ const BICBFinanceTab = ({ filters, onOptionsReady }) => {
         ))}
       </Grid>
 
-      {/* Invoice aging — wide chart with mode toggles */}
+      {/* Invoice aging â€” wide chart with mode toggles */}
       <Paper variant="outlined" sx={{ p: 1, mb: 1 }}>
         <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, mb: 1, alignItems: "center" }}>
           <TextField
@@ -441,9 +441,9 @@ const BICBFinanceTab = ({ filters, onOptionsReady }) => {
             onChange={(e) => setInvMetric(e.target.value)}
             sx={{ width: 170 }}
           >
-            <MenuItem value="total_gross">Gross Amount (€)</MenuItem>
+            <MenuItem value="total_gross">Gross Amount (â‚¬)</MenuItem>
             <MenuItem value="invoice_count">Invoice Count</MenuItem>
-            <MenuItem value="outstanding_sum">Outstanding (€)</MenuItem>
+            <MenuItem value="outstanding_sum">Outstanding (â‚¬)</MenuItem>
           </TextField>
           <ToggleButtonGroup
             size="small" exclusive value={invChart}
@@ -470,7 +470,7 @@ const BICBFinanceTab = ({ filters, onOptionsReady }) => {
                 onChange={(_, v) => v && setPieMetric(v)}
               >
                 <ToggleButton value="invoice_count" sx={{ px: 1, py: 0.25, fontSize: "0.7rem", textTransform: "none" }}>Count</ToggleButton>
-                <ToggleButton value="total_gross"   sx={{ px: 1, py: 0.25, fontSize: "0.7rem", textTransform: "none" }}>Gross (€)</ToggleButton>
+                <ToggleButton value="total_gross"   sx={{ px: 1, py: 0.25, fontSize: "0.7rem", textTransform: "none" }}>Gross (â‚¬)</ToggleButton>
               </ToggleButtonGroup>
             </Box>
             <Box sx={{ height: "calc(100% - 36px)" }}>
@@ -570,7 +570,7 @@ const BICBFinanceTab = ({ filters, onOptionsReady }) => {
                   <TableRow key={idx} hover>
                     {RAW_COLS.map((c) => (
                       <TableCell key={c.id} sx={{ fontSize: "0.72rem", whiteSpace: "nowrap" }}>
-                        {c.fmt ? c.fmt(row[c.id]) : (row[c.id] ?? "—")}
+                        {c.fmt ? c.fmt(row[c.id]) : (row[c.id] ?? "â€”")}
                       </TableCell>
                     ))}
                   </TableRow>

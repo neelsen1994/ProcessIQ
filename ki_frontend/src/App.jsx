@@ -70,17 +70,17 @@ const DEFAULT_PARTNER = "client_a";
 // that demo account is locked to. Logins not listed here (e.g. the admin
 // account) keep the unrestricted dropdown.
 const PARTNER_BY_LOGIN = {
-  ks: "client_a",
+  reitervogt: "client_a",
   client_d: "client_d",
-  client_c: "client_c",
-  client_b: "client_b",
+  falkner: "client_c",
+  ahrenfeld: "client_b",
 };
 
 const PARTNER_OPTIONS = [
-  { value: "client_a", label: "Client A" },
+  { value: "client_a", label: "Reiter & Vogt Bau GmbH" },
   { value: "client_d", label: "Client D" },
-  { value: "client_c", label: "Client C" },
-  { value: "client_b", label: "Client B" },
+  { value: "client_c", label: "Falkner Haustechnik GmbH" },
+  { value: "client_b", label: "Ahrenfeld Bauservice GmbH" },
 ];
 
 const partnerOf = (p) =>

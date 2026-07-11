@@ -8,7 +8,7 @@ committed `BI_Service_Falkner` (see instructions/KINCHI_LAPTOP_SETUP_GUIDE.md,
 Appendix A) — a read-only /finance/sql endpoint plus a raw-rows endpoint.
 
 This keeps the demo on a single source of truth (the MySQL `procmine` DB
-loaded from data/Falkner/*.csv) while still satisfying the two existing
+loaded from data/falkner/*.csv) while still satisfying the two existing
 integration points that expect the original RECHNUNG.csv shape:
   - ki_frontend BICCFinanceTab.jsx  -> GET  /finance/raw
   - chat_v2.py's _client_c_dispatch -> POST /finance/sql (for SQL referencing

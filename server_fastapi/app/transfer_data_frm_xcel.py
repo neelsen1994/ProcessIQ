@@ -7,7 +7,7 @@ inferring a MySQL column type per column from the first non-null value.
 
 Connection + path are read from env vars so this runs unmodified both
 natively (host=localhost) and inside the docker-compose stack
-(host=mysql_server, CSV_FOLDER=/seed-data/Falkner).
+(host=mysql_server, CSV_FOLDER=/seed-data/falkner).
 """
 import os
 import time
@@ -25,7 +25,7 @@ database = os.getenv("MYSQL_DATABASE", "procmine")
 # backslash sequences like \U, \c are never misparsed as escapes).
 csv_folder = os.getenv(
     "CSV_FOLDER",
-    os.path.join(os.path.dirname(__file__), "..", "..", "data", "Falkner"),
+    os.path.join(os.path.dirname(__file__), "..", "..", "data", "falkner"),
 )
 
 
