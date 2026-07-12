@@ -71,14 +71,12 @@ const DEFAULT_PARTNER = "client_a";
 // account) keep the unrestricted dropdown.
 const PARTNER_BY_LOGIN = {
   reitervogt: "client_a",
-  client_d: "client_d",
   falkner: "client_c",
   ahrenfeld: "client_b",
 };
 
 const PARTNER_OPTIONS = [
   { value: "client_a", label: "Reiter & Vogt Bau GmbH" },
-  { value: "client_d", label: "Client D" },
   { value: "client_c", label: "Falkner Haustechnik GmbH" },
   { value: "client_b", label: "Ahrenfeld Bauservice GmbH" },
 ];
@@ -717,7 +715,6 @@ const ProcessMiningDashboard = () => {
           disabled={!!lockedPartner}
           sx={{ mb: 2 }}
         >
-          {!lockedPartner && <MenuItem value="All">{t("all")}</MenuItem>}
           {(lockedPartner
             ? PARTNER_OPTIONS.filter((o) => o.value === lockedPartner)
             : PARTNER_OPTIONS

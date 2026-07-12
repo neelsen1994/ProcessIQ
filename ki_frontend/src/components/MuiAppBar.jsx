@@ -161,7 +161,7 @@ export default function PrimarySearchAppBar({ sidebarLeftOpen, setSidebarLeftOpe
   return (
     <Box sx={{ flexGrow: 1 }}>
       <AppBar position="static">
-        <Toolbar sx={{backgroundColor: "#075cbd"}}> 
+        <Toolbar>
           <IconButton
             size="large"
             edge="start"

@@ -44,6 +44,7 @@ import ollama
 from app.routers import preprocessing as preprocessing_router
 from app.routers import chat_v2 as chat_v2_router
 from app.routers import er_diagram as er_diagram_router
+from app.routers import vision as vision_router
 from app.pm import perspective_eventlog
 from app.analytics import report_bundle as _report_bundle
 from app.analytics.prompt_template import (
@@ -381,6 +382,9 @@ app.include_router(chat_v2_router.router)
 
 # ── Interactive ER diagram (schema explorer) ────────────────────────────────
 app.include_router(er_diagram_router.router)
+
+# ── VLM image-attach chat ────────────────────────────────────────────────────
+app.include_router(vision_router.router)
 
 # ── MCP server (mounted at /mcp if fastmcp is installed) ────────────────────
 if _HAS_FASTMCP:

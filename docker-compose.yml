@@ -139,6 +139,14 @@ services:
       GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-120b}
       CEREBRAS_API_KEY: ${CEREBRAS_API_KEY:-}
       CEREBRAS_MODEL: ${CEREBRAS_MODEL:-gpt-oss-120b}
+      # VLM provider switch for the chatbot's attach-image feature — separate
+      # from LLM_PROVIDER above (vision models aren't the text-chat models).
+      # Defaults to "groq" (free tier, no local download); reuses
+      # GROQ_API_KEY above. Set VLM_PROVIDER=ollama to run vision locally
+      # instead (needs a vision-capable model pulled first, multi-GB).
+      VLM_PROVIDER: ${VLM_PROVIDER:-groq}
+      GROQ_VLM_MODEL: ${GROQ_VLM_MODEL:-meta-llama/llama-4-scout-17b-16e-instruct}
+      OLLAMA_VLM_MODEL: ${OLLAMA_VLM_MODEL:-llama3.2-vision}
       # Client B (Firebird/Ahrenfeld) — note app/db/connection.py reads
       # FB_DB_PATH (not FB_DATABASE, which is what ssbi_ahrenfeld's own
       # backend reads for the same concept — two consumers, two var names
@@ -178,11 +186,23 @@ services:
     depends_on:
       - backend
       - bi_client_c
+      - ssbi_improvement_backend
+      - ssbi_ahrenfeld_backend
     environment:
       VITE_API_BASE_URL: /api
       VITE_BI_CLIENT_C_URL: /bi-client-c
+      # Client A (Reiter & Vogt) and Client B (Ahrenfeld) self-service-BI
+      # tabs — routed through the same relative-path + dev-server-proxy
+      # pattern as VITE_BI_CLIENT_C_URL above (rather than an absolute
+      # http://localhost:PORT default) so they also work for users
+      # reaching :5173 through the Cloudflare tunnel, where "localhost"
+      # resolves to the remote user's own machine, not this Docker host.
+      VITE_BI_SERVICE_URL: /bi
+      VITE_BI_CLIENT_B_URL: /bi-client-b
       PROXY_API_TARGET: http://backend:7000
       PROXY_BI_CLIENT_C_TARGET: http://bi_client_c:8007
+      PROXY_BI_TARGET: http://ssbi_improvement_backend:8003
+      PROXY_BI_CLIENT_B_TARGET: http://ssbi_ahrenfeld_backend:8005
     ports:
       - "5173:5173"
     networks:
