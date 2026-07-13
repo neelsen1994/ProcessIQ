@@ -1,2 +1,0 @@
-firebird-driver>=1.10.0
-Faker==33.1.0
