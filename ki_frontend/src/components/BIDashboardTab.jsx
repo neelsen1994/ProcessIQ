@@ -43,7 +43,7 @@ const Loader = () => (
 const ComingSoon = ({ label }) => (
   <Box sx={{ p: 2 }}>
     <Alert severity="info">
-      Client B <strong>{label}</strong> tab — implementation pending. Parity for this tab is on the roadmap.
+      Ahrenfeld Bauservice <strong>{label}</strong> tab — implementation pending. Parity for this tab is on the roadmap.
     </Alert>
   </Box>
 );

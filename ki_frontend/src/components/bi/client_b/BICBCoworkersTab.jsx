@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from "react";
+﻿import React, { useEffect, useState, useMemo } from "react";
 import {
   Accordion, AccordionDetails, AccordionSummary,
   Alert, Box, Card, CardContent, CircularProgress, Divider, Grid,
@@ -7,7 +7,7 @@ import {
 } from "@mui/material";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import { Plot } from "../../../plot";
-import { biClient BApi } from "../../../api";
+import { biClientBApi } from "../../../api";
 import {
   PLOT_CONFIG, LAYOUT_BASE, fmtEur, KPI_CARD_SX, KPI_CONTENT_SX,
 } from "../biUtils";
@@ -58,7 +58,7 @@ const BICBCoworkersTab = ({ filters, onOptionsReady }) => {
     pushOpts(cachedPlan, cachedTime);
 
     if (!cachedPlan) {
-      biClient BApi.get("/coworkers/planning")
+      biClientBApi.get("/coworkers/planning")
         .then((r) => {
           const data = r.data || [];
           setPlanning(data);
@@ -69,7 +69,7 @@ const BICBCoworkersTab = ({ filters, onOptionsReady }) => {
         .finally(() => setLoad((s) => ({ ...s, planning: false })));
     }
     if (!cachedTime) {
-      biClient BApi.get("/coworkers/time")
+      biClientBApi.get("/coworkers/time")
         .then((r) => {
           const data = r.data || [];
           setTimeAgg(data);
@@ -104,7 +104,7 @@ const BICBCoworkersTab = ({ filters, onOptionsReady }) => {
     return true;
   }), [timeAgg, yearRange, fCC]);
 
-  // ── KPIs ──────────────────────────────────────────────────────────────────
+  // â”€â”€ KPIs â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   const kpis = useMemo(() => {
     const maxTeam = fPlan.reduce((m, p) => Math.max(m, p.team_size || 0), 0);
     const totalPlanned = fPlan.reduce((s, p) => s + (p.planned_hours || 0), 0);
@@ -114,14 +114,14 @@ const BICBCoworkersTab = ({ filters, onOptionsReady }) => {
     const sumEmp = fTime.reduce((s, t) => s + (t.employee_count || 0), 0);
     const avgEmp = months.size > 0 ? sumEmp / months.size : 0;
     return [
-      { label: "Max Team Size (week)",  value: load.planning && fPlan.length === 0 ? "…" : String(maxTeam) },
-      { label: "Total Planned Hours",   value: load.planning && fPlan.length === 0 ? "…" : `${Math.round(totalPlanned).toLocaleString()} h` },
-      { label: "Total Labour Cost",     value: load.time     && fTime.length === 0 ? "…" : fmtEur(totalLabour) },
-      { label: "Avg Employees / Month", value: load.time     && fTime.length === 0 ? "…" : avgEmp.toFixed(1) },
+      { label: "Max Team Size (week)",  value: load.planning && fPlan.length === 0 ? "â€¦" : String(maxTeam) },
+      { label: "Total Planned Hours",   value: load.planning && fPlan.length === 0 ? "â€¦" : `${Math.round(totalPlanned).toLocaleString()} h` },
+      { label: "Total Labour Cost",     value: load.time     && fTime.length === 0 ? "â€¦" : fmtEur(totalLabour) },
+      { label: "Avg Employees / Month", value: load.time     && fTime.length === 0 ? "â€¦" : avgEmp.toFixed(1) },
     ];
   }, [fPlan, fTime, load]);
 
-  // ── Charts ───────────────────────────────────────────────────────────────
+  // â”€â”€ Charts â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   const charts = useMemo(() => {
     // Planning sorted (year, week)
     const planSorted = [...fPlan].sort((a, b) =>
@@ -142,7 +142,7 @@ const BICBCoworkersTab = ({ filters, onOptionsReady }) => {
         ...LAYOUT_BASE,
         title: { text: "Team Size per Planning Week", font: { size: 13 } },
         xaxis: { title: { text: "Monat", standoff: 12 }, tickangle: -45, automargin: true },
-        yaxis: { title: { text: "Teamgröße", standoff: 8 } },
+        yaxis: { title: { text: "TeamgrÃ¶ÃŸe", standoff: 8 } },
       },
     };
 
@@ -189,12 +189,12 @@ const BICBCoworkersTab = ({ filters, onOptionsReady }) => {
     const labourMonthly = {
       data: periods.length > 0
         ? [{ type: "bar", x: periods, y: labCost, marker: { color: "#1565c0" } }]
-        : [{ type: "bar", x: ["—"], y: [0] }],
+        : [{ type: "bar", x: ["â€”"], y: [0] }],
       layout: {
         ...LAYOUT_BASE,
         title: { text: "Monthly Labour Cost (Time Records)", font: { size: 13 } },
         xaxis: { title: { text: "Monat", standoff: 12 }, tickangle: -45, automargin: true },
-        yaxis: { title: { text: "€", standoff: 8 } },
+        yaxis: { title: { text: "â‚¬", standoff: 8 } },
       },
     };
     const empMonthly = {
@@ -205,7 +205,7 @@ const BICBCoworkersTab = ({ filters, onOptionsReady }) => {
         ...LAYOUT_BASE,
         title: { text: "Monthly Employee Time Record Entries", font: { size: 13 } },
         xaxis: { title: { text: "Monat", standoff: 12 }, tickangle: -45, automargin: true },
-        yaxis: { title: { text: "Einträge", standoff: 8 } },
+        yaxis: { title: { text: "EintrÃ¤ge", standoff: 8 } },
       },
     };
 
@@ -225,16 +225,16 @@ const BICBCoworkersTab = ({ filters, onOptionsReady }) => {
             y: ccSorted.map(([k]) => k).reverse(),
             marker: { color: "#1976d2" },
           }]
-        : [{ type: "bar", x: ["—"], y: [0] }],
+        : [{ type: "bar", x: ["â€”"], y: [0] }],
       layout: {
         ...LAYOUT_BASE,
         title: { text: "Top 15 Cost Centers by Labour Cost", font: { size: 13 } },
         margin: { l: 110, r: 30, t: 40, b: 40 },
-        xaxis: { title: { text: "Lohnkosten (€)" } },
+        xaxis: { title: { text: "Lohnkosten (â‚¬)" } },
       },
     };
 
-    // 5. Heatmap: month × top-20 cost centers (z = labour cost)
+    // 5. Heatmap: month Ã— top-20 cost centers (z = labour cost)
     const ccTotals = Object.entries(ccMap).sort((a, b) => b[1] - a[1]).slice(0, 20).map(([k]) => k);
     const hmPeriods = periods;
     const z = ccTotals.map((cc) =>
@@ -246,8 +246,8 @@ const BICBCoworkersTab = ({ filters, onOptionsReady }) => {
     const heatmap = {
       data: ccTotals.length > 0 && hmPeriods.length > 0
         ? [{ type: "heatmap", x: hmPeriods, y: ccTotals, z, colorscale: "Viridis",
-             colorbar: { title: { text: "€" } } }]
-        : [{ type: "bar", x: ["—"], y: [0] }],
+             colorbar: { title: { text: "â‚¬" } } }]
+        : [{ type: "bar", x: ["â€”"], y: [0] }],
       layout: {
         ...LAYOUT_BASE,
         title: { text: "Labour Cost Heatmap (top 20 cost centers)", font: { size: 13 } },
@@ -264,7 +264,7 @@ const BICBCoworkersTab = ({ filters, onOptionsReady }) => {
   if (allEmpty && allLoading) return (
     <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", p: 4, gap: 1 }}>
       <CircularProgress />
-      <Typography variant="caption" color="textSecondary">Fetching coworker data…</Typography>
+      <Typography variant="caption" color="textSecondary">Fetching coworker dataâ€¦</Typography>
     </Box>
   );
 
@@ -278,7 +278,7 @@ const BICBCoworkersTab = ({ filters, onOptionsReady }) => {
   return (
     <Box sx={{ p: 1 }}>
       <Alert severity="info" sx={{ mb: 1 }}>
-        ℹ️ <strong>Data note:</strong> Explicit team records (<code>STAFFPLANNINGTEAM</code>) aren't populated in this database. Workforce data is shown from weekly staff planning and monthly time records — reliable proxies for team size and labour cost.
+        â„¹ï¸ <strong>Data note:</strong> Explicit team records (<code>STAFFPLANNINGTEAM</code>) aren't populated in this database. Workforce data is shown from weekly staff planning and monthly time records â€” reliable proxies for team size and labour cost.
       </Alert>
       {error && <Alert severity="warning" sx={{ mb: 1 }}>{error}</Alert>}
 
@@ -296,10 +296,10 @@ const BICBCoworkersTab = ({ filters, onOptionsReady }) => {
         ))}
       </Grid>
 
-      {/* ─── Section 1: Staff Planning ─── */}
-      <Typography variant="h6" sx={{ mt: 1, mb: 1, fontWeight: 600 }}>📅 Staff Planning</Typography>
+      {/* â”€â”€â”€ Section 1: Staff Planning â”€â”€â”€ */}
+      <Typography variant="h6" sx={{ mt: 1, mb: 1, fontWeight: 600 }}>ðŸ“… Staff Planning</Typography>
       {load.planning && planning.length === 0
-        ? <InlineLoader label="Loading staff planning…" />
+        ? <InlineLoader label="Loading staff planningâ€¦" />
         : (
           <Grid container spacing={1}>
             <Grid size={{ xs: 12 }}>
@@ -319,10 +319,10 @@ const BICBCoworkersTab = ({ filters, onOptionsReady }) => {
 
       <Divider sx={{ my: 3 }} />
 
-      {/* ─── Section 2: Time records / Labour cost ─── */}
-      <Typography variant="h6" sx={{ mb: 1, fontWeight: 600 }}>⏱️ Time Records & Labour Cost</Typography>
+      {/* â”€â”€â”€ Section 2: Time records / Labour cost â”€â”€â”€ */}
+      <Typography variant="h6" sx={{ mb: 1, fontWeight: 600 }}>â±ï¸ Time Records & Labour Cost</Typography>
       {load.time && timeAgg.length === 0
-        ? <InlineLoader label="Loading time records…" />
+        ? <InlineLoader label="Loading time recordsâ€¦" />
         : (
           <>
             <Grid container spacing={1}>
@@ -356,7 +356,7 @@ const BICBCoworkersTab = ({ filters, onOptionsReady }) => {
 
       <Divider sx={{ my: 3 }} />
 
-      {/* ─── Staff Planning table ─── */}
+      {/* â”€â”€â”€ Staff Planning table â”€â”€â”€ */}
       <Accordion disableGutters elevation={0} sx={{ "&:before": { display: "none" }, border: "1px solid", borderColor: "divider", borderRadius: 1 }}>
         <AccordionSummary expandIcon={<ExpandMoreIcon />} sx={{ minHeight: 40, "& .MuiAccordionSummary-content": { my: 0.5 } }}>
           <Typography variant="subtitle2">Staff Planning Records ({fPlan.length})</Typography>
@@ -377,7 +377,7 @@ const BICBCoworkersTab = ({ filters, onOptionsReady }) => {
                   .slice(0, 500)
                   .map((r, idx) => (
                     <TableRow key={idx} hover>
-                      <TableCell sx={{ fontSize: "0.72rem" }}>{r.name || "—"}</TableCell>
+                      <TableCell sx={{ fontSize: "0.72rem" }}>{r.name || "â€”"}</TableCell>
                       <TableCell sx={{ fontSize: "0.72rem" }}>{r.year}</TableCell>
                       <TableCell sx={{ fontSize: "0.72rem" }}>{r.week}</TableCell>
                       <TableCell sx={{ fontSize: "0.72rem" }}>{r.month}</TableCell>

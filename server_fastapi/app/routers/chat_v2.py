@@ -40,23 +40,33 @@ from app.db.artifacts import latest_artifact
 from app.db.query import execute_sql_safe, execute_sql_safe_firebird, execute_sql_safe_mysql, execute_sql_safe_client_c_csv
 from app.analytics import report_bundle as _report_bundle
 from app.pm import pm_handcrafted as _pm_handcrafted
+from app.llm_providers import LLM_PROVIDER, default_cloud_model, get_chat_client
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "gpt-oss:120b")
 OLLAMA_HOST  = os.getenv("OLLAMA_HOST", "")
+# When LLM_PROVIDER names a cloud provider (groq, cerebras, ...), requests
+# default to that provider's model instead of OLLAMA_MODEL (the Ollama-hosted
+# default doesn't exist on a cloud catalog). A per-request req.ollama_model
+# override still wins either way.
+_DEFAULT_CHAT_MODEL = default_cloud_model() if LLM_PROVIDER != "ollama" else OLLAMA_MODEL
 
 # Performance tuning passed with every Ollama request.
 # - num_ctx 16384: full PG schema (60 tables × 20 cols) + BI snapshot + PM
 #   reference + system prompt can hit ~9k tokens; 8192 caused mid-prompt
 #   truncation which made the model hallucinate non-existent tables. 16384
 #   gives comfortable headroom on the H100 (model+kv stays well under VRAM).
+#   Overridable via OLLAMA_NUM_CTX for memory-constrained CPU deployments
+#   (e.g. the Client C laptop demo, whose prompt context is much smaller)
+#   where a 16384 KV cache is enough to get llama-server OOM-killed.
 # - num_predict 1024: caps runaway responses; chat answers are usually shorter.
 # - temperature 0: deterministic, matches the TEMPERATURE=0 env hint in compose.
 # - keep_alive 30m: keeps the model resident in VRAM between requests so the
 #   first call after idle doesn't pay the reload cost.
+_OLLAMA_NUM_CTX = int(os.getenv("OLLAMA_NUM_CTX", "16384"))
 _OLLAMA_OPTIONS: Dict[str, Any] = {
-    "num_ctx":     16384,
+    "num_ctx":     _OLLAMA_NUM_CTX,
     "num_predict": 1024,
     "temperature": 0,
 }
@@ -64,7 +74,7 @@ _OLLAMA_OPTIONS: Dict[str, Any] = {
 # metadata block can easily exceed 1024 tokens. 2048 covers the worst case
 # without meaningfully impacting latency (the model stops on its own earlier).
 _FORMAT_OLLAMA_OPTIONS: Dict[str, Any] = {
-    "num_ctx":     16384,
+    "num_ctx":     _OLLAMA_NUM_CTX,
     "num_predict": 2048,
     "temperature": 0,
 }
@@ -2867,12 +2877,12 @@ def _build_done_event(
 
 @router.post("/v2")
 async def chat_v2(req: ChatV2Request):
-    model = req.ollama_model or OLLAMA_MODEL
+    model = req.ollama_model or _DEFAULT_CHAT_MODEL
     lang  = _normalize_lang(req.language)
-    logger.info("─── /chat/v2 | model={} | lang={} | q={!r}", model, lang, req.question[:120])
+    logger.info("─── /chat/v2 | provider={} | model={} | lang={} | q={!r}", LLM_PROVIDER, model, lang, req.question[:120])
 
     async def token_stream():
-        client    = AsyncClient(host=OLLAMA_HOST) if OLLAMA_HOST else AsyncClient()
+        client    = get_chat_client()
         full_text = ""
         query_result: Optional[Dict] = None
 

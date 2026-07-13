@@ -1,0 +1,30 @@
+# CPU-only backend image for a no-GPU laptop demo (Docker Desktop, no NVIDIA
+# runtime). Mirrors ./Dockerfile (the GPU/production image) but:
+#   - no nvidia/cuda base image, no GPU torch wheels
+#   - docker.io IS included (see docker-compose.yml's docker.sock mount
+#     comment) because Client B's process-mining perspectives shell out via
+#     `docker exec <firebird container> isql` — accepted, demo-only risk on
+#     a local, non-internet-exposed laptop. Not present in server_fastapi's
+#     production Dockerfile's threat model discussion without the same
+#     mitigations; see instructions/DEPLOYMENT_AND_SCALING_GUIDE.md.
+FROM python:3.11-slim
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y \
+    graphviz \
+    libgraphviz-dev \
+    build-essential \
+    docker.io \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt /app/requirements.txt
+RUN pip install --no-cache-dir --upgrade pip setuptools wheel \
+    && pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu \
+       -r /app/requirements.txt
+
+COPY . /app
+
+EXPOSE 7000
+
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "7000"]

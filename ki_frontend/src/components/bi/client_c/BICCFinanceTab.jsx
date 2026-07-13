@@ -3,7 +3,7 @@ import {
   Alert, Box, CircularProgress, Divider, Grid, Paper, Typography,
 } from "@mui/material";
 import { Plot } from "../../../plot";
-import { biClient CApi } from "../../../api";
+import { biClientCApi } from "../../../api";
 import { PLOT_CONFIG, LAYOUT_BASE } from "../biUtils";
 
 const BICCFinanceTab = ({ filters, onOptionsReady }) => {
@@ -12,7 +12,7 @@ const BICCFinanceTab = ({ filters, onOptionsReady }) => {
   const [error,   setError]   = useState("");
 
   useEffect(() => {
-    biClient CApi.get("/finance/raw")
+    biClientCApi.get("/finance/raw")
       .then((res) => {
         const data = res.data || [];
         setRows(data);
@@ -26,7 +26,7 @@ const BICCFinanceTab = ({ filters, onOptionsReady }) => {
           statuses: [],
         });
       })
-      .catch(() => setError("Client C BI-Service nicht erreichbar."))
+      .catch(() => setError("Falkner Haustechnik BI-Service nicht erreichbar."))
       .finally(() => setLoading(false));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -200,7 +200,7 @@ const BICCFinanceTab = ({ filters, onOptionsReady }) => {
   return (
     <Box sx={{ p: 1 }}>
       <Typography variant="caption" color="textSecondary" sx={{ mb: 1, display: "block" }}>
-        {rows.length} Rechnungen · Falkner Client C
+        {rows.length} Rechnungen · Falkner Haustechnik
       </Typography>
 
       {/* 1. Payment delay per invoice */}

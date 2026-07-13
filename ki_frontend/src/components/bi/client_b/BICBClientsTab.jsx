@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from "react";
+﻿import React, { useEffect, useState, useMemo } from "react";
 import {
   Accordion, AccordionDetails, AccordionSummary,
   Alert, Box, Card, CardContent, CircularProgress, Divider, Grid, MenuItem,
@@ -7,7 +7,7 @@ import {
 } from "@mui/material";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import { Plot } from "../../../plot";
-import { biClient BApi } from "../../../api";
+import { biClientBApi } from "../../../api";
 import {
   PLOT_CONFIG, LAYOUT_BASE, fmtEur, KPI_CARD_SX, KPI_CONTENT_SX,
 } from "../biUtils";
@@ -58,8 +58,8 @@ const BICBClientsTab = ({ filters, onOptionsReady }) => {
 
   // Progressive load:
   //   1. Hydrate from sessionStorage immediately (instant on repeat opens).
-  //   2. Fetch each endpoint independently — orders/projects (fast) populate
-  //      their sub-tabs within seconds, while /clients/ (~2½ min) loads
+  //   2. Fetch each endpoint independently â€” orders/projects (fast) populate
+  //      their sub-tabs within seconds, while /clients/ (~2Â½ min) loads
   //      in the background and only blocks the Customers sub-tab.
   //   3. Push filter options whenever new data arrives; the parent merges
   //      partial option updates.
@@ -92,7 +92,7 @@ const BICBClientsTab = ({ filters, onOptionsReady }) => {
     pushOpts(cachedCli, cachedOrd, cachedPrj);
 
     if (!cachedOrd) {
-      biClient BApi.get("/orders/")
+      biClientBApi.get("/orders/")
         .then((r) => {
           const data = r.data || [];
           setOrders(data);
@@ -104,7 +104,7 @@ const BICBClientsTab = ({ filters, onOptionsReady }) => {
     }
 
     if (!cachedPrj) {
-      biClient BApi.get("/projects/")
+      biClientBApi.get("/projects/")
         .then((r) => {
           const data = r.data || [];
           setProjects(data);
@@ -116,7 +116,7 @@ const BICBClientsTab = ({ filters, onOptionsReady }) => {
     }
 
     if (!cachedCli) {
-      biClient BApi.get("/clients/")
+      biClientBApi.get("/clients/")
         .then((r) => {
           const data = r.data || [];
           setClients(data);
@@ -151,27 +151,27 @@ const BICBClientsTab = ({ filters, onOptionsReady }) => {
     return true;
   }), [projects, yearRange, fPStat]);
 
-  // KPIs — show "…" for clients-dependent metrics while /clients/ is still in flight.
+  // KPIs â€” show "â€¦" for clients-dependent metrics while /clients/ is still in flight.
   const kpis = useMemo(() => {
     const cliReady = !load.clients;
     const totalInvoiced = fCli.reduce((s, c) => s + (c.total_invoiced_gross || 0), 0);
     const activeClients = fCli.filter((c) => (c.order_count || 0) > 0).length;
     const avgInv = activeClients > 0 ? totalInvoiced / activeClients : 0;
     return [
-      { label: "Active Clients (with orders)", value: cliReady ? activeClients.toLocaleString() : "…" },
-      { label: "Total Invoiced Gross",         value: cliReady ? fmtEur(totalInvoiced)          : "…" },
-      { label: "Avg Invoiced / Active Client", value: cliReady ? fmtEur(avgInv)                 : "…" },
-      { label: "Orders (filtered)",            value: load.orders   ? "…" : fOrd.length.toLocaleString() },
-      { label: "Projects (filtered)",          value: load.projects ? "…" : fPrj.length.toLocaleString() },
+      { label: "Active Clients (with orders)", value: cliReady ? activeClients.toLocaleString() : "â€¦" },
+      { label: "Total Invoiced Gross",         value: cliReady ? fmtEur(totalInvoiced)          : "â€¦" },
+      { label: "Avg Invoiced / Active Client", value: cliReady ? fmtEur(avgInv)                 : "â€¦" },
+      { label: "Orders (filtered)",            value: load.orders   ? "â€¦" : fOrd.length.toLocaleString() },
+      { label: "Projects (filtered)",          value: load.projects ? "â€¦" : fPrj.length.toLocaleString() },
     ];
   }, [fCli, fOrd, fPrj, load]);
 
-  // ── Customers sub-tab charts ──────────────────────────────────────────────
+  // â”€â”€ Customers sub-tab charts â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   const customersCharts = useMemo(() => {
     const metricLabel = {
-      total_invoiced_gross: "Bruttobetrag (€)",
-      total_invoiced_net:   "Nettobetrag (€)",
-      total_cost:           "Gesamtkosten (€)",
+      total_invoiced_gross: "Bruttobetrag (â‚¬)",
+      total_invoiced_net:   "Nettobetrag (â‚¬)",
+      total_cost:           "Gesamtkosten (â‚¬)",
     }[cliMetric];
 
     const sorted = [...fCli].sort((a, b) => (b[cliMetric] || 0) - (a[cliMetric] || 0)).slice(0, topN || 20);
@@ -185,7 +185,7 @@ const BICBClientsTab = ({ filters, onOptionsReady }) => {
             marker: { color: top.map((c) => c[cliMetric] || 0), colorscale: "Blues" },
             hovertemplate: "%{y}<br>" + metricLabel + ": %{x:,.0f}<extra></extra>",
           }]
-        : [{ type: "bar", x: ["—"], y: [0] }],
+        : [{ type: "bar", x: ["â€”"], y: [0] }],
       layout: {
         ...LAYOUT_BASE,
         title: { text: `Top ${topN || 20} Customers by ${metricLabel}`, font: { size: 13 } },
@@ -212,16 +212,16 @@ const BICBClientsTab = ({ filters, onOptionsReady }) => {
             z: geoRows.map((r) => r[geoMetric] || 0),
             text: geoRows.map((r) => r.name || r.iso3),
             colorscale: "YlOrRd",
-            colorbar: { title: geoMetric === "clients" ? "Clients" : "€" },
+            colorbar: { title: geoMetric === "clients" ? "Clients" : "â‚¬" },
             hovertemplate: "%{text}<br>%{z:,.0f}<extra></extra>",
           }]
-        : [{ type: "bar", x: ["—"], y: [0] }],
+        : [{ type: "bar", x: ["â€”"], y: [0] }],
       layout: {
         ...LAYOUT_BASE,
         title: {
           text: geoMetric === "clients"
             ? "Clients by Country (count)"
-            : "Clients by Country (Total Invoiced Gross €)",
+            : "Clients by Country (Total Invoiced Gross â‚¬)",
           font: { size: 13 },
         },
         geo: { showcoastlines: true, showcountries: true, projection: { type: "natural earth" } },
@@ -232,7 +232,7 @@ const BICBClientsTab = ({ filters, onOptionsReady }) => {
     return { topCustomers, choropleth };
   }, [fCli, cliMetric, topN, geoMetric]);
 
-  // ── Orders sub-tab charts ─────────────────────────────────────────────────
+  // â”€â”€ Orders sub-tab charts â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   const ordersCharts = useMemo(() => {
     // Orders by month & status (stacked)
     const periods = [...new Set(fOrd.map((o) => monthOf(o.created_date)).filter(Boolean))].sort();
@@ -249,23 +249,23 @@ const BICBClientsTab = ({ filters, onOptionsReady }) => {
             ),
             marker: { color: colorFor(i) },
           }))
-        : [{ type: "bar", x: ["—"], y: [0] }],
+        : [{ type: "bar", x: ["â€”"], y: [0] }],
       layout: {
         ...LAYOUT_BASE,
         barmode: "stack",
         title: {
-          text: ordMetric === "count" ? "Orders per Month — Count" : "Orders per Month — Invoiced Gross (€)",
+          text: ordMetric === "count" ? "Orders per Month â€” Count" : "Orders per Month â€” Invoiced Gross (â‚¬)",
           font: { size: 13 },
         },
         xaxis: { title: { text: "Monat", standoff: 12 }, tickangle: -45, automargin: true },
-        yaxis: { title: { text: ordMetric === "count" ? "Anzahl" : "Bruttobetrag (€)", standoff: 8 } },
+        yaxis: { title: { text: ordMetric === "count" ? "Anzahl" : "Bruttobetrag (â‚¬)", standoff: 8 } },
         legend: { orientation: "h", y: -0.25 },
       },
     };
 
     // Order status pie
     const pieMap = fOrd.reduce((acc, o) => {
-      const k = o.order_status || "—";
+      const k = o.order_status || "â€”";
       if (!acc[k]) acc[k] = { count: 0, invoiced_gross: 0 };
       acc[k].count += 1;
       acc[k].invoiced_gross += o.invoiced_gross || 0;
@@ -285,10 +285,10 @@ const BICBClientsTab = ({ filters, onOptionsReady }) => {
             insidetextorientation: "horizontal",
             automargin: true,
           }]
-        : [{ type: "bar", x: ["—"], y: [0] }],
+        : [{ type: "bar", x: ["â€”"], y: [0] }],
       layout: {
         ...LAYOUT_BASE,
-        title: { text: `Order Status Mix — ${ordPie === "count" ? "Count" : "Invoiced Gross"}`, font: { size: 13 } },
+        title: { text: `Order Status Mix â€” ${ordPie === "count" ? "Count" : "Invoiced Gross"}`, font: { size: 13 } },
         showlegend: true,
         legend: { orientation: "h", y: -0.15, x: 0.5, xanchor: "center" },
         margin: { l: 20, r: 20, t: 40, b: 60 },
@@ -299,7 +299,7 @@ const BICBClientsTab = ({ filters, onOptionsReady }) => {
     const valid = fOrd.filter((o) => (o.invoiced_gross || 0) > 0 && (o.post_cost_total || 0) > 0);
     const byStatus = {};
     valid.forEach((o) => {
-      const st = o.order_status || "—";
+      const st = o.order_status || "â€”";
       if (!byStatus[st]) byStatus[st] = [];
       byStatus[st].push(o);
     });
@@ -318,8 +318,8 @@ const BICBClientsTab = ({ filters, onOptionsReady }) => {
       layout: {
         ...LAYOUT_BASE,
         title: { text: "Order Gross Margin vs Revenue", font: { size: 13 } },
-        xaxis: { title: { text: "Bruttobetrag (€)" } },
-        yaxis: { title: { text: "Bruttomarge (€)", standoff: 8 }, zeroline: true, zerolinecolor: "#f44336", zerolinewidth: 1 },
+        xaxis: { title: { text: "Bruttobetrag (â‚¬)" } },
+        yaxis: { title: { text: "Bruttomarge (â‚¬)", standoff: 8 }, zeroline: true, zerolinecolor: "#f44336", zerolinewidth: 1 },
         legend: { orientation: "h", y: -0.2 },
       },
     };
@@ -327,7 +327,7 @@ const BICBClientsTab = ({ filters, onOptionsReady }) => {
     return { ordByMonth, ordPieChart, marginScatter };
   }, [fOrd, ordMetric, ordPie]);
 
-  // ── Projects sub-tab charts ───────────────────────────────────────────────
+  // â”€â”€ Projects sub-tab charts â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   const projectsCharts = useMemo(() => {
     // Projects by year & status
     const years = [...new Set(fPrj.map((p) => yearOf(p.created_date)).filter((y) => y != null))].sort();
@@ -353,7 +353,7 @@ const BICBClientsTab = ({ filters, onOptionsReady }) => {
             ),
             marker: { color: colorFor(i) },
           }))
-        : [{ type: "bar", x: ["—"], y: [0] }],
+        : [{ type: "bar", x: ["â€”"], y: [0] }],
       layout: {
         ...LAYOUT_BASE,
         barmode: "stack",
@@ -382,7 +382,7 @@ const BICBClientsTab = ({ filters, onOptionsReady }) => {
             insidetextorientation: "horizontal",
             automargin: true,
           }]
-        : [{ type: "bar", x: ["—"], y: [0] }],
+        : [{ type: "bar", x: ["â€”"], y: [0] }],
       layout: {
         ...LAYOUT_BASE,
         title: { text: "Project Status Distribution", font: { size: 13 } },
@@ -410,7 +410,7 @@ const BICBClientsTab = ({ filters, onOptionsReady }) => {
             y: topCustProj.map(([k]) => k),
             marker: { color: "#1976d2" },
           }]
-        : [{ type: "bar", x: ["—"], y: [0] }],
+        : [{ type: "bar", x: ["â€”"], y: [0] }],
       layout: {
         ...LAYOUT_BASE,
         title: { text: "Top 20 Customers by Project Count", font: { size: 13 } },
@@ -439,7 +439,7 @@ const BICBClientsTab = ({ filters, onOptionsReady }) => {
   if (allEmpty && allLoading) return (
     <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", p: 4, gap: 1 }}>
       <CircularProgress />
-      <Typography variant="caption" color="textSecondary">Fetching Client B data…</Typography>
+      <Typography variant="caption" color="textSecondary">Fetching Ahrenfeld Bauservice dataâ€¦</Typography>
     </Box>
   );
 
@@ -468,12 +468,12 @@ const BICBClientsTab = ({ filters, onOptionsReady }) => {
         ))}
       </Grid>
 
-      {/* ─── Section 1: Customers ─── */}
+      {/* â”€â”€â”€ Section 1: Customers â”€â”€â”€ */}
       <Typography variant="h6" sx={{ mt: 1, mb: 1, fontWeight: 600 }}>
-        👤 Customers
+        ðŸ‘¤ Customers
       </Typography>
       {load.clients && clients.length === 0 && (
-        <InlineLoader label="Loading customers — the /clients/ aggregate is heavy and may take 1–3 minutes. Orders & Projects sections below are already usable." />
+        <InlineLoader label="Loading customers â€” the /clients/ aggregate is heavy and may take 1â€“3 minutes. Orders & Projects sections below are already usable." />
       )}
       {(clients.length > 0 || !load.clients) && (
         <Box>
@@ -526,9 +526,9 @@ const BICBClientsTab = ({ filters, onOptionsReady }) => {
                   <MenuItem value="country_name">Country</MenuItem>
                   <MenuItem value="order_count">Order Count</MenuItem>
                   <MenuItem value="project_count">Project Count</MenuItem>
-                  <MenuItem value="total_invoiced_gross">Invoiced Gross (€)</MenuItem>
-                  <MenuItem value="total_invoiced_net">Invoiced Net (€)</MenuItem>
-                  <MenuItem value="total_cost">Total Cost (€)</MenuItem>
+                  <MenuItem value="total_invoiced_gross">Invoiced Gross (â‚¬)</MenuItem>
+                  <MenuItem value="total_invoiced_net">Invoiced Net (â‚¬)</MenuItem>
+                  <MenuItem value="total_cost">Total Cost (â‚¬)</MenuItem>
                 </TextField>
                 <ToggleButtonGroup
                   size="small" exclusive
@@ -543,7 +543,7 @@ const BICBClientsTab = ({ filters, onOptionsReady }) => {
                 <Table size="small" stickyHeader>
                   <TableHead>
                     <TableRow>
-                      {["Customer", "Country", "City", "Orders", "Projects", "Invoiced Gross (€)", "Invoiced Net (€)", "Total Cost (€)"].map((h) => (
+                      {["Customer", "Country", "City", "Orders", "Projects", "Invoiced Gross (â‚¬)", "Invoiced Net (â‚¬)", "Total Cost (â‚¬)"].map((h) => (
                         <TableCell key={h} sx={{ fontWeight: 600, fontSize: "0.72rem", whiteSpace: "nowrap", backgroundColor: "grey.50" }}>{h}</TableCell>
                       ))}
                     </TableRow>
@@ -551,9 +551,9 @@ const BICBClientsTab = ({ filters, onOptionsReady }) => {
                   <TableBody>
                     {sortedCli.slice(0, 500).map((c, idx) => (
                       <TableRow key={idx} hover>
-                        <TableCell sx={{ fontSize: "0.72rem" }}>{c.customer_name || "—"}</TableCell>
-                        <TableCell sx={{ fontSize: "0.72rem" }}>{c.country_name  || "—"}</TableCell>
-                        <TableCell sx={{ fontSize: "0.72rem" }}>{c.city          || "—"}</TableCell>
+                        <TableCell sx={{ fontSize: "0.72rem" }}>{c.customer_name || "â€”"}</TableCell>
+                        <TableCell sx={{ fontSize: "0.72rem" }}>{c.country_name  || "â€”"}</TableCell>
+                        <TableCell sx={{ fontSize: "0.72rem" }}>{c.city          || "â€”"}</TableCell>
                         <TableCell sx={{ fontSize: "0.72rem" }}>{c.order_count   ?? 0}</TableCell>
                         <TableCell sx={{ fontSize: "0.72rem" }}>{c.project_count ?? 0}</TableCell>
                         <TableCell sx={{ fontSize: "0.72rem", whiteSpace: "nowrap" }}>{fmtEur(c.total_invoiced_gross)}</TableCell>
@@ -566,7 +566,7 @@ const BICBClientsTab = ({ filters, onOptionsReady }) => {
               </TableContainer>
               {sortedCli.length > 500 && (
                 <Typography variant="caption" color="textSecondary" sx={{ mt: 0.5, display: "block" }}>
-                  Showing first 500 of {sortedCli.length} customers — narrow filters or sort to find specific entries.
+                  Showing first 500 of {sortedCli.length} customers â€” narrow filters or sort to find specific entries.
                 </Typography>
               )}
             </AccordionDetails>
@@ -574,13 +574,13 @@ const BICBClientsTab = ({ filters, onOptionsReady }) => {
         </Box>
       )}
 
-      {/* ─── Section 2: Orders ─── */}
+      {/* â”€â”€â”€ Section 2: Orders â”€â”€â”€ */}
       <Divider sx={{ my: 3 }} />
       <Typography variant="h6" sx={{ mb: 1, fontWeight: 600 }}>
-        📋 Orders ({load.orders ? "…" : fOrd.length.toLocaleString()})
+        ðŸ“‹ Orders ({load.orders ? "â€¦" : fOrd.length.toLocaleString()})
       </Typography>
       {load.orders && orders.length === 0 && (
-        <InlineLoader label="Loading orders…" />
+        <InlineLoader label="Loading ordersâ€¦" />
       )}
       {(orders.length > 0 || !load.orders) && (
         <Box>
@@ -593,7 +593,7 @@ const BICBClientsTab = ({ filters, onOptionsReady }) => {
                     onChange={(_, v) => v && setOrdMetric(v)}
                   >
                     <ToggleButton value="count"          sx={{ px: 1, py: 0.25, fontSize: "0.7rem", textTransform: "none" }}>Count</ToggleButton>
-                    <ToggleButton value="invoiced_gross" sx={{ px: 1, py: 0.25, fontSize: "0.7rem", textTransform: "none" }}>Invoiced Gross (€)</ToggleButton>
+                    <ToggleButton value="invoiced_gross" sx={{ px: 1, py: 0.25, fontSize: "0.7rem", textTransform: "none" }}>Invoiced Gross (â‚¬)</ToggleButton>
                   </ToggleButtonGroup>
                 </Box>
                 <Box sx={{ height: "calc(100% - 36px)" }}>
@@ -610,7 +610,7 @@ const BICBClientsTab = ({ filters, onOptionsReady }) => {
                     onChange={(_, v) => v && setOrdPie(v)}
                   >
                     <ToggleButton value="count"          sx={{ px: 1, py: 0.25, fontSize: "0.7rem", textTransform: "none" }}>Count</ToggleButton>
-                    <ToggleButton value="invoiced_gross" sx={{ px: 1, py: 0.25, fontSize: "0.7rem", textTransform: "none" }}>Gross (€)</ToggleButton>
+                    <ToggleButton value="invoiced_gross" sx={{ px: 1, py: 0.25, fontSize: "0.7rem", textTransform: "none" }}>Gross (â‚¬)</ToggleButton>
                   </ToggleButtonGroup>
                 </Box>
                 <Box sx={{ height: "calc(100% - 36px)" }}>
@@ -636,7 +636,7 @@ const BICBClientsTab = ({ filters, onOptionsReady }) => {
                 <Table size="small" stickyHeader>
                   <TableHead>
                     <TableRow>
-                      {["Order Nr", "Order Name", "Status", "Created", "Invoiced Gross (€)", "Invoiced Net (€)", "Post Cost (€)", "Margin (€)"].map((h) => (
+                      {["Order Nr", "Order Name", "Status", "Created", "Invoiced Gross (â‚¬)", "Invoiced Net (â‚¬)", "Post Cost (â‚¬)", "Margin (â‚¬)"].map((h) => (
                         <TableCell key={h} sx={{ fontWeight: 600, fontSize: "0.72rem", whiteSpace: "nowrap", backgroundColor: "grey.50" }}>{h}</TableCell>
                       ))}
                     </TableRow>
@@ -649,10 +649,10 @@ const BICBClientsTab = ({ filters, onOptionsReady }) => {
                         const margin = (o.invoiced_gross || 0) - (o.post_cost_total || 0);
                         return (
                           <TableRow key={idx} hover>
-                            <TableCell sx={{ fontSize: "0.72rem", whiteSpace: "nowrap" }}>{o.order_nr || "—"}</TableCell>
-                            <TableCell sx={{ fontSize: "0.72rem" }}>{o.order_name || "—"}</TableCell>
-                            <TableCell sx={{ fontSize: "0.72rem" }}>{o.order_status || "—"}</TableCell>
-                            <TableCell sx={{ fontSize: "0.72rem" }}>{o.created_date || "—"}</TableCell>
+                            <TableCell sx={{ fontSize: "0.72rem", whiteSpace: "nowrap" }}>{o.order_nr || "â€”"}</TableCell>
+                            <TableCell sx={{ fontSize: "0.72rem" }}>{o.order_name || "â€”"}</TableCell>
+                            <TableCell sx={{ fontSize: "0.72rem" }}>{o.order_status || "â€”"}</TableCell>
+                            <TableCell sx={{ fontSize: "0.72rem" }}>{o.created_date || "â€”"}</TableCell>
                             <TableCell sx={{ fontSize: "0.72rem", whiteSpace: "nowrap" }}>{fmtEur(o.invoiced_gross)}</TableCell>
                             <TableCell sx={{ fontSize: "0.72rem", whiteSpace: "nowrap" }}>{fmtEur(o.invoiced_net)}</TableCell>
                             <TableCell sx={{ fontSize: "0.72rem", whiteSpace: "nowrap" }}>{fmtEur(o.post_cost_total)}</TableCell>
@@ -675,13 +675,13 @@ const BICBClientsTab = ({ filters, onOptionsReady }) => {
         </Box>
       )}
 
-      {/* ─── Section 3: Projects ─── */}
+      {/* â”€â”€â”€ Section 3: Projects â”€â”€â”€ */}
       <Divider sx={{ my: 3 }} />
       <Typography variant="h6" sx={{ mb: 1, fontWeight: 600 }}>
-        🗂️ Projects ({load.projects ? "…" : fPrj.length.toLocaleString()})
+        ðŸ—‚ï¸ Projects ({load.projects ? "â€¦" : fPrj.length.toLocaleString()})
       </Typography>
       {load.projects && projects.length === 0 && (
-        <InlineLoader label="Loading projects…" />
+        <InlineLoader label="Loading projectsâ€¦" />
       )}
       {(projects.length > 0 || !load.projects) && (
         <Box>
@@ -726,11 +726,11 @@ const BICBClientsTab = ({ filters, onOptionsReady }) => {
                       .slice(0, 500)
                       .map((p, idx) => (
                         <TableRow key={idx} hover>
-                          <TableCell sx={{ fontSize: "0.72rem", whiteSpace: "nowrap" }}>{p.project_nr || "—"}</TableCell>
-                          <TableCell sx={{ fontSize: "0.72rem" }}>{p.project_name || "—"}</TableCell>
-                          <TableCell sx={{ fontSize: "0.72rem" }}>{p.customer_name || "—"}</TableCell>
-                          <TableCell sx={{ fontSize: "0.72rem" }}>{p.project_status || "—"}</TableCell>
-                          <TableCell sx={{ fontSize: "0.72rem" }}>{p.created_date || "—"}</TableCell>
+                          <TableCell sx={{ fontSize: "0.72rem", whiteSpace: "nowrap" }}>{p.project_nr || "â€”"}</TableCell>
+                          <TableCell sx={{ fontSize: "0.72rem" }}>{p.project_name || "â€”"}</TableCell>
+                          <TableCell sx={{ fontSize: "0.72rem" }}>{p.customer_name || "â€”"}</TableCell>
+                          <TableCell sx={{ fontSize: "0.72rem" }}>{p.project_status || "â€”"}</TableCell>
+                          <TableCell sx={{ fontSize: "0.72rem" }}>{p.created_date || "â€”"}</TableCell>
                         </TableRow>
                       ))}
                   </TableBody>

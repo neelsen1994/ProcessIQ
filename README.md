@@ -54,16 +54,26 @@ ERP Database  →  Schema Discovery  →  Process Mining  →  BI Dashboards  �
 - Domain knowledge base (61 KB) of business context per client, loaded into the prompt as background
 - Real-time streaming responses; supports German and English
 - Answers questions about processes, KPIs, anomalies and data quality directly in natural language
+- Optional provider switch (`LLM_PROVIDER`) to a free-tier cloud LLM (Groq / Cerebras) instead of local Ollama, for low-resource deployments
+
+### Vision-Language Image Understanding (VLM)
+- Attach a photo or screenshot directly in the chatbot; a vision-language model describes it or answers questions grounded in the image, streamed through the same chat pipeline
+- Provider-switchable (`VLM_PROVIDER`), mirroring the text-LLM pattern above: defaults to **Groq's free-tier vision API** (no GPU or model download required), with a fully local **Ollama vision model** (e.g. Llama 3.2 Vision, Qwen2.5-VL) available as an on-prem alternative
+- Current and planned use cases:
+  - General image Q&A in the chatbot — screenshots, whiteboard photos, diagrams
+  - Reading a mobile-phone photo or screenshot of a *Rechnung* (invoice) and answering questions about it or pulling out the key line items
+  - *(planned)* Auto-narrating the pm4py process-graph diagrams already generated server-side, as plain-language insights
+  - *(planned)* Structured data extraction from scanned invoices, delivery notes and timesheets for construction SMEs, feeding directly into the ERP
+  - *(planned)* Digitizing whiteboard/paper process maps to bootstrap the schema-discovery/onboarding pipeline
 
 ### Multi-Tenant Architecture
 - Partner-scoped configuration via environment variables (`.env` per deployment)
-- Supports four real-world ERP environments tested in production:
+- Supports three real-world ERP environments tested in production:
   | Partner | Database | Domain |
   |---|---|---|
-  | Client A | PostgreSQL | Construction / project management |
-  | Client B | Firebird (via Docker) | Manufacturing / operations |
-  | Client C | MySQL | Legacy craftsmen ERP |
-  | Client D | PostgreSQL | Research / demo |
+  | Reiter & Vogt Bau GmbH | PostgreSQL | Construction / project management |
+  | Ahrenfeld Bauservice GmbH | Firebird (via Docker) | Manufacturing / operations |
+  | Falkner Haustechnik GmbH | MySQL | Legacy craftsmen ERP |
 
 ### Production Deployment
 - Fully containerised with **Docker Compose** (backend, frontend, Ollama, ChromaDB)
@@ -85,8 +95,8 @@ ERP Database  →  Schema Discovery  →  Process Mining  →  BI Dashboards  �
 │                                                                 │
 │  ┌─────────────┐  ┌──────────────┐  ┌───────────────────────┐  │
 │  │  /preprocess│  │  /pm/*       │  │  /chat  /bi  /er      │  │
-│  │  Schema     │  │  Process     │  │  LLM chatbot   BI     │  │
-│  │  discovery  │  │  Mining      │  │  dashboards    ER     │  │
+│  │  Schema     │  │  Process     │  │  /vision (VLM)         │  │
+│  │  discovery  │  │  Mining      │  │  LLM chatbot  BI  ER  │  │
 │  └──────┬──────┘  └──────┬───────┘  └──────────┬────────────┘  │
 │         │                │                      │               │
 │  ┌──────▼────────────────▼──────────────────────▼────────────┐  │
@@ -94,6 +104,7 @@ ERP Database  →  Schema Discovery  →  Process Mining  →  BI Dashboards  �
 │  │  db/schema.py  db/relationships.py  db/perspectives.py    │  │
 │  │  pm/perspective_eventlog.py  analytics/bi_metrics.py      │  │
 │  │  rag/  analytics/business_context.py  analytics/prompts   │  │
+│  │  llm_providers.py (text LLM)  vlm_providers.py (vision)   │  │
 │  └──────┬──────────────────────────────────────┬─────────────┘  │
 └─────────┼────────────────────────────────────  ┼  ───────────────┘
           │                                       │
@@ -103,6 +114,8 @@ ERP Database  →  Schema Discovery  →  Process Mining  →  BI Dashboards  �
 │  MySQL (legacy)    │               │  ChromaDB (embeddings)    │
 │  Firebird (Docker) │               │  LangChain + sentence-    │
 └────────────────────┘               │  transformers             │
+                                     │  Groq (free-tier cloud    │
+                                     │  vision + LLM fallback)   │
                                      └──────────────────────────┘
 ```
 
@@ -116,6 +129,7 @@ ERP Database  →  Schema Discovery  →  Process Mining  →  BI Dashboards  �
 | **Backend** | FastAPI, Uvicorn, SQLAlchemy, psycopg2, mysql-connector-python |
 | **Process Mining** | pm4py, Graphviz, PyVis, pandas, NumPy, SciPy |
 | **AI / LLM** | Ollama, LangChain, ChromaDB, sentence-transformers, Hugging Face transformers, torch |
+| **AI / VLM** | Groq vision API (default, free-tier), Ollama vision models (Llama 3.2 Vision, Qwen2.5-VL — local alternative) |
 | **Databases** | PostgreSQL 16, MySQL 8, Firebird (via isql in Docker) |
 | **DevOps** | Docker, Docker Compose, nvidia/cuda, Cloudflare Tunnel, nginx |
 | **Utilities** | Loguru, Pydantic, Pillow, matplotlib |
@@ -132,7 +146,10 @@ processiq/
 │       ├── routers/
 │       │   ├── chat_v2.py      # LLM chatbot + RAG (streaming)
 │       │   ├── preprocessing.py # Schema onboarding pipeline
-│       │   └── er_diagram.py   # ER diagram generation
+│       │   ├── er_diagram.py   # ER diagram generation
+│       │   └── vision.py       # VLM image-chat endpoint (POST /vision/chat)
+│       ├── llm_providers.py    # Text LLM provider switch (Ollama / Groq / Cerebras)
+│       ├── vlm_providers.py    # Vision LLM provider switch (Groq / Ollama)
 │       ├── db/                 # Database layer
 │       │   ├── schema.py       # Schema introspection
 │       │   ├── relationships.py # Relationship inference engine
@@ -141,7 +158,7 @@ processiq/
 │       │   └── artifacts.py    # Versioned artifact storage
 │       ├── pm/                 # Process mining
 │       │   ├── perspective_eventlog.py  # Event log builder
-│       │   ├── pm_handcrafted.py        # Client A domain model
+│       │   ├── pm_handcrafted.py        # Reiter & Vogt Bau domain model
 │       │   ├── pm_handcrafted_client_b.py
 │       │   └── run_pipeline.py
 │       ├── analytics/          # BI & reporting
@@ -218,7 +235,7 @@ Once complete, all tabs (Process Mining, BI Dashboard, ER Diagram, Chatbot) beco
 
 **Perspective-based event logs** — Rather than a single hard-coded process view, the system defines "perspectives" (JSON artifacts) that parameterise case IDs, activity tables and timestamp columns. One database yields multiple simultaneous processes without code changes.
 
-**Local LLM only** — All inference runs on Ollama with a locally hosted model. No data is sent to external APIs. This was a hard requirement for the construction and manufacturing clients whose ERP data is confidential.
+**On-premise by default, cloud as an opt-in fallback** — Inference defaults to Ollama with a locally hosted model, which was a hard requirement for the construction and manufacturing clients whose ERP data is confidential. `LLM_PROVIDER` and `VLM_PROVIDER` env vars allow switching a given deployment to a free-tier cloud API (Groq / Cerebras) instead — useful for low-resource laptops/demos where running a local 11B+ vision model isn't practical. Confidential client deployments stay on the local-only path; nothing is sent off-network unless a cloud provider is explicitly configured.
 
 **Hybrid handcrafted + discovered process models** — Pure algorithm-discovered models are often noisy on sparse ERP data. The system ships domain-annotated handcrafted models per client that serve as high-quality baselines alongside auto-discovered variants.
 
@@ -226,7 +243,7 @@ Once complete, all tabs (Process Mining, BI Dashboard, ER Diagram, Chatbot) beco
 
 ## Data Privacy & GDPR
 
-All sample data, metadata outputs, and artifacts included in this repository are **pseudonymised**. Real company names, customer identifiers, employee names, and any personally identifiable information (PII) have been replaced with synthetic or anonymised equivalents before inclusion. Raw production data from partner companies is never committed to this repository.
+All sample data, metadata outputs, and artifacts included in this repository are pseudonymised. Real company names, customer identifiers, employee names, and any personally identifiable information (PII) have been replaced with synthetic or anonymised equivalents before inclusion. Raw production data from partner companies is never committed to this repository.
 
 The system itself is designed with privacy in mind: all inference runs locally (no data leaves the on-premise network), and the local-only LLM requirement was a deliberate architectural choice driven by client confidentiality requirements.
 
@@ -234,7 +251,9 @@ The system itself is designed with privacy in mind: all inference runs locally (
 
 ## Context
 
-This project was developed as part of applied research at **Hochschule Offenburg** in collaboration with anonymised SME craftsmen companies in Germany. The goal was to bring process mining and AI-assisted BI tooling to companies that would otherwise have no access to such technology.
+This project was developed as part of the applied research project KINCHI at Hochschule Offenburg in collaboration with SME craftsmen companies in Germany. The goal was to bring process mining and AI-assisted BI tooling to companies that would otherwise have no access to such technology.
+
+A paper describing this work is currently being prepared for publication.
 
 ---
 

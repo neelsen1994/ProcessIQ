@@ -59,7 +59,7 @@ const GraphLegend = () => (
       py: 0.75,
       borderTop: "1px solid",
       borderColor: "divider",
-      bgcolor: "#fafafa",
+      bgcolor: "background.default",
       flexShrink: 0,
     }}
   >
@@ -399,7 +399,7 @@ const GraphCarousel = ({ images }) => {
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
         PaperProps={{
-          sx: { width: { xs: "100%", sm: "450px" }, p: 3, backgroundColor: "#f9f9f9" },
+          sx: { width: { xs: "100%", sm: "450px" }, p: 3, backgroundColor: "background.default" },
         }}
       >
         <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>

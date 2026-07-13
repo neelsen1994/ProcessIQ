@@ -44,6 +44,7 @@ import ollama
 from app.routers import preprocessing as preprocessing_router
 from app.routers import chat_v2 as chat_v2_router
 from app.routers import er_diagram as er_diagram_router
+from app.routers import vision as vision_router
 from app.pm import perspective_eventlog
 from app.analytics import report_bundle as _report_bundle
 from app.analytics.prompt_template import (
@@ -52,6 +53,8 @@ from app.analytics.prompt_template import (
     build_client_b_bi_report_prompt,
 )
 from app.db import artifacts as _artifacts_mod
+from app.llm_providers import LLM_PROVIDER, stream_cloud_narrative, default_cloud_model
+_USING_CLOUD_LLM = LLM_PROVIDER != "ollama"
 try:
     import sys, pathlib
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
@@ -249,7 +252,7 @@ Das berechnete Ergebnis lautet:
 Verfassen Sie eine klare und einfache Erklärung.
 """
     response = ollama.chat(
-        model="gpt-oss:20b",
+        model=os.getenv("OLLAMA_MODEL", "gpt-oss:120b"),
         messages=[{"role": "user", "content": explanation_prompt}]
     )
     return response["message"]["content"]
@@ -343,7 +346,7 @@ async def lifespan(app: FastAPI):
         async with httpx.AsyncClient(timeout=None) as client:
             await client.post(
                 OLLAMA_URL,
-                json={"model": "llama3", "prompt": "Hello!", "stream": False},
+                json={"model": OLLAMA_MODEL, "prompt": "Hello!", "stream": False},
             )
         print("Ollama warm-up done ✅")
     except Exception as e:
@@ -379,6 +382,9 @@ app.include_router(chat_v2_router.router)
 
 # ── Interactive ER diagram (schema explorer) ────────────────────────────────
 app.include_router(er_diagram_router.router)
+
+# ── VLM image-attach chat ────────────────────────────────────────────────────
+app.include_router(vision_router.router)
 
 # ── MCP server (mounted at /mcp if fastmcp is installed) ────────────────────
 if _HAS_FASTMCP:
@@ -494,10 +500,10 @@ _OLLAMA_KEEP_ALIVE = "30m"
 ######################################### MYSQL (LEGACY — PostgreSQL is the active DB) #######################################################
 # These credentials and connection are kept for backward compatibility with /pm-db-visualization/ (MySQL mode).
 # The active backend uses PostgreSQL via app.db.connection.
-host = "mysql_server"
-user = "root"
-password = "YourPassword"
-database = "procmine"
+host = os.getenv("MYSQL_HOST", "mysql_server")
+user = os.getenv("MYSQL_USER", "root")
+password = os.getenv("MYSQL_PASSWORD", "YourPassword")
+database = os.getenv("MYSQL_DATABASE", "procmine")
 
 try:
     conn = mysql.connector.connect(
@@ -1596,10 +1602,20 @@ async def pm_report(req: ReportRequest):
         logger.warning(f"Heuristics miner failed; continuing without heu_net: {e}")
         heu_net = None
 
+    # Source-table data-quality checks only make sense for Postgres-backed
+    # (Client A) perspectives — build_report_bundle's default
+    # include_source_dq=True unconditionally opens a Postgres connection,
+    # which doesn't exist for Client B (Firebird) or Client C (MySQL).
+    _pid = req.perspective_id or ""
+    _is_postgres_perspective = not (
+        _pid == "legacy_client_c" or _pid.startswith("pm_client_c_") or _pid.startswith("pm_client_b_")
+    )
+
     bundle = _report_bundle.build_report_bundle(
         perspective_id=req.perspective_id,
         log=log,
         heu_net=heu_net,
+        include_source_dq=_is_postgres_perspective,
         include_bi=req.include_bi,
     )
 
@@ -1617,6 +1633,13 @@ async def pm_report(req: ReportRequest):
         language=(req.language or "de"),
         mode=req.mode,
     )
+    if _USING_CLOUD_LLM:
+        return StreamingResponse(
+            stream_cloud_narrative(prompt, options=_OLLAMA_REPORT_OPTIONS),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
+        )
+
     payload = {
         "model":      OLLAMA_MODEL,
         "prompt":     prompt,
@@ -1709,6 +1732,14 @@ async def bi_report(req: BiReportRequest):
         bi_data["sales"] = {"clients": results.get("sales_clients", [])}
 
     prompt = build_bi_report_prompt(bi_data, language=(req.language or "de"), bi_sub_tab=req.bi_sub_tab)
+
+    if _USING_CLOUD_LLM:
+        return StreamingResponse(
+            stream_cloud_narrative(prompt, options=_OLLAMA_REPORT_OPTIONS),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
+        )
+
     payload = {
         "model":      OLLAMA_MODEL,
         "prompt":     prompt,
@@ -1813,6 +1844,14 @@ async def client_b_bi_report(req: ClientBBiReportRequest):
         language=(req.language or "de"),
         bi_sub_tab=req.bi_sub_tab,
     )
+
+    if _USING_CLOUD_LLM:
+        return StreamingResponse(
+            stream_cloud_narrative(prompt, options=_OLLAMA_REPORT_OPTIONS),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
+        )
+
     payload = {
         "model":      OLLAMA_MODEL,
         "prompt":     prompt,

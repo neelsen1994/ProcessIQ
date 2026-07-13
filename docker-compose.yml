@@ -1,0 +1,354 @@
+# No-GPU laptop demo stack — Client C (Falkner Haustechnik / MySQL) only.
+#
+# Components: MySQL (seeded from data/falkner/*.csv) -> FastAPI/FastMCP backend
+# -> React frontend, plus a small CPU Ollama model and the Client C BI
+# microservice. See server_fastapi/Dockerfile.cpu for why this doesn't reuse
+# server_fastapi/Dockerfile (that one is GPU/nvidia-only).
+#
+# Usage:
+#   docker compose up --build
+# First boot pulls the Ollama model (a few minutes) and seeds MySQL from CSV
+# before the backend/BI service report healthy.
+
+services:
+  mysql_server:
+    image: mysql:8.0
+    container_name: mysql_server
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: YourPassword
+      MYSQL_DATABASE: procmine
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    networks:
+      - kinchi_network
+
+  mysql-loader:
+    build:
+      context: ./server_fastapi
+      dockerfile: Dockerfile.cpu
+    container_name: mysql_loader
+    depends_on:
+      mysql_server:
+        condition: service_healthy
+    environment:
+      MYSQL_HOST: mysql_server
+      MYSQL_USER: root
+      MYSQL_PASSWORD: YourPassword
+      MYSQL_DATABASE: procmine
+      CSV_FOLDER: /seed-data/falkner
+    volumes:
+      - ./data/falkner:/seed-data/falkner:ro
+    command: ["python", "app/transfer_data_frm_xcel.py"]
+    restart: "no"
+    networks:
+      - kinchi_network
+
+  ollama:
+    image: ollama/ollama
+    container_name: ollama
+    restart: unless-stopped
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    networks:
+      - kinchi_network
+
+  ollama-pull:
+    image: ollama/ollama
+    container_name: ollama_pull
+    depends_on:
+      - ollama
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    volumes:
+      - ./ollama/Modelfile.client-c-demo:/Modelfile:ro
+    # llama3.2:1b (~1.3GB resident) instead of :3b (~2GB) — this laptop has
+    # 8GB total RAM, so Ollama's footprint has to stay small relative to the
+    # Docker VM's memory budget. `ollama create` then layers a smaller
+    # num_ctx on top (see Modelfile.client-c-demo) so the KV cache doesn't
+    # push total memory past the VM limit and get OOM-killed mid-request.
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["ollama pull llama3.2:1b && ollama create kinchi-demo -f /Modelfile"]
+    restart: "no"
+    networks:
+      - kinchi_network
+
+  backend:
+    build:
+      context: ./server_fastapi
+      dockerfile: Dockerfile.cpu
+    container_name: kinchi_backend
+    # pm4py's constants.py calls psutil.Process(os.getppid()) at import time;
+    # without a real init process, this container's app runs as PID 1 and
+    # getppid() returns 0, which psutil can't resolve -> crash on import.
+    # `init: true` runs Docker's built-in tini as PID 1 instead.
+    init: true
+    depends_on:
+      mysql-loader:
+        condition: service_completed_successfully
+      firebird-loader:
+        condition: service_completed_successfully
+      postgres-loader:
+        condition: service_completed_successfully
+      # Not depended on when LLM_PROVIDER=groq — the ollama/ollama-pull
+      # services are optional and can be left stopped entirely in that case.
+      # (The lifespan warm-up call already fails gracefully if Ollama isn't
+      # reachable, so this was never a hard startup requirement anyway.)
+    volumes:
+      # Client B's process-mining perspectives (pm_handcrafted_client_b.py)
+      # shell out via `docker exec firebird_ahrenfeld isql` instead of a
+      # native driver — this is the ONLY reason this mount exists. It gives
+      # this container root-on-host (anyone who compromises the API can
+      # drive the whole Docker daemon). Accepted for a local, non-exposed
+      # laptop demo only — see instructions/DEPLOYMENT_AND_SCALING_GUIDE.md.
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      # Client A (Reiter & Vogt Bau / Postgres) — app/db/connection.py's generic
+      # Postgres path, DB_ENGINE defaults to "postgres" already.
+      DB_HOST: postgres_reitervogt
+      DB_PORT: "5432"
+      DB_NAME: reitervogt_pseudo
+      DB_USER: postgres
+      DB_PASSWORD: postgres
+      MYSQL_HOST: mysql_server
+      MYSQL_USER: root
+      MYSQL_PASSWORD: YourPassword
+      MYSQL_DATABASE: procmine
+      OLLAMA_HOST: http://ollama:11434
+      OLLAMA_MODEL: kinchi-demo
+      # The Modelfile's PARAMETER num_ctx default is overridden by whatever
+      # the API request passes — chat_v2.py hardcodes 16384 by default
+      # (tuned for a production GPU box), so it must be set here too.
+      OLLAMA_NUM_CTX: "2048"
+      CLIENT_C_BI_URL: http://bi_client_c:8007
+      # LLM provider switch — defaults to "ollama" (unchanged behaviour).
+      # Set LLM_PROVIDER=groq|cerebras (+ that provider's API key, optionally
+      # its MODEL) in a local .env next to this file (gitignored) to route
+      # the chatbot and KI-Bericht to a free-tier cloud API instead.
+      LLM_PROVIDER: ${LLM_PROVIDER:-ollama}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-120b}
+      CEREBRAS_API_KEY: ${CEREBRAS_API_KEY:-}
+      CEREBRAS_MODEL: ${CEREBRAS_MODEL:-gpt-oss-120b}
+      # VLM provider switch for the chatbot's attach-image feature — separate
+      # from LLM_PROVIDER above (vision models aren't the text-chat models).
+      # Defaults to "groq" (free tier, no local download); reuses
+      # GROQ_API_KEY above. Set VLM_PROVIDER=ollama to run vision locally
+      # instead (needs a vision-capable model pulled first, multi-GB).
+      VLM_PROVIDER: ${VLM_PROVIDER:-groq}
+      GROQ_VLM_MODEL: ${GROQ_VLM_MODEL:-meta-llama/llama-4-scout-17b-16e-instruct}
+      OLLAMA_VLM_MODEL: ${OLLAMA_VLM_MODEL:-llama3.2-vision}
+      # Client B (Firebird/Ahrenfeld) — note app/db/connection.py reads
+      # FB_DB_PATH (not FB_DATABASE, which is what ssbi_ahrenfeld's own
+      # backend reads for the same concept — two consumers, two var names
+      # for the same value, both set here).
+      FB_CONTAINER: firebird_ahrenfeld
+      FB_HOST: firebird_ahrenfeld
+      FB_PORT: "3050"
+      FB_DB_PATH: /firebird/data/ahrenfeld.fdb
+      FB_USER: sysdba
+      FB_PASSWORD: masterkey
+    ports:
+      - "7000:7000"
+    networks:
+      - kinchi_network
+
+  bi_client_c:
+    build:
+      context: ./server_fastapi/bi_service_client_c
+    container_name: kinchi_bi_client_c
+    depends_on:
+      mysql-loader:
+        condition: service_completed_successfully
+    environment:
+      MYSQL_HOST: mysql_server
+      MYSQL_USER: root
+      MYSQL_PASSWORD: YourPassword
+      MYSQL_DATABASE: procmine
+    ports:
+      - "8007:8007"
+    networks:
+      - kinchi_network
+
+  frontend:
+    build:
+      context: ./ki_frontend
+    container_name: kinchi_frontend
+    depends_on:
+      - backend
+      - bi_client_c
+      - ssbi_improvement_backend
+      - ssbi_ahrenfeld_backend
+    environment:
+      VITE_API_BASE_URL: /api
+      VITE_BI_CLIENT_C_URL: /bi-client-c
+      # Client A (Reiter & Vogt) and Client B (Ahrenfeld) self-service-BI
+      # tabs — routed through the same relative-path + dev-server-proxy
+      # pattern as VITE_BI_CLIENT_C_URL above (rather than an absolute
+      # http://localhost:PORT default) so they also work for users
+      # reaching :5173 through the Cloudflare tunnel, where "localhost"
+      # resolves to the remote user's own machine, not this Docker host.
+      VITE_BI_SERVICE_URL: /bi
+      VITE_BI_CLIENT_B_URL: /bi-client-b
+      PROXY_API_TARGET: http://backend:7000
+      PROXY_BI_CLIENT_C_TARGET: http://bi_client_c:8007
+      PROXY_BI_TARGET: http://ssbi_improvement_backend:8003
+      PROXY_BI_CLIENT_B_TARGET: http://ssbi_ahrenfeld_backend:8005
+    ports:
+      - "5173:5173"
+    networks:
+      - kinchi_network
+
+  # ─── Ahrenfeld-shaped synthetic dataset (Client B / Firebird) ────────────
+  # Fully fabricated data (see firebird_ahrenfeld/generate_data.py) shaped to
+  # satisfy two existing, unmodified consumers: server_fastapi's Client B
+  # process-mining perspectives (pm_handcrafted_client_b.py) and the
+  # ssbi_ahrenfeld Streamlit Self-Service BI app.
+
+  firebird_ahrenfeld:
+    image: jacobalberty/firebird:v5
+    container_name: firebird_ahrenfeld
+    restart: unless-stopped
+    environment:
+      ISC_PASSWORD: masterkey
+      FIREBIRD_DATABASE: ahrenfeld.fdb
+      FIREBIRD_USE_LEGACY_AUTH: "true"
+    ports:
+      - "3050:3050"
+    volumes:
+      - firebird_data:/firebird/data
+    networks:
+      - kinchi_network
+
+  firebird-loader:
+    build:
+      context: ./firebird_ahrenfeld
+    container_name: firebird_loader
+    depends_on:
+      - firebird_ahrenfeld
+    environment:
+      FB_HOST: firebird_ahrenfeld
+      FB_PORT: "3050"
+      FB_DATABASE: /firebird/data/ahrenfeld.fdb
+      FB_USER: sysdba
+      FB_PASSWORD: masterkey
+    restart: "no"
+    networks:
+      - kinchi_network
+
+  ssbi_ahrenfeld_backend:
+    build:
+      context: ./Sven_ssbi/self-service-bi/ssbi_ahrenfeld/backend
+    container_name: ssbi_ahrenfeld_backend
+    depends_on:
+      firebird-loader:
+        condition: service_completed_successfully
+    environment:
+      FB_HOST: firebird_ahrenfeld
+      FB_PORT: "3050"
+      FB_DATABASE: /firebird/data/ahrenfeld.fdb
+      FB_USER: sysdba
+      FB_PASSWORD: masterkey
+    ports:
+      - "8005:8005"
+    networks:
+      - kinchi_network
+
+  # Note: ssbi_ahrenfeld's own Streamlit frontend is intentionally NOT run
+  # here — its "Self Service BI" experience is reimplemented as React tabs
+  # in ki_frontend instead, wired directly to ssbi_ahrenfeld_backend's API
+  # (same data, same charts, native UI). The backend above is still needed.
+
+  # ─── Reiter & Vogt Bau-shaped synthetic dataset (Client A / Postgres) ────
+  # Fully fabricated data (see postgres_reitervogt/generate_data.py),
+  # populated into TWO naming layers from one coherent dataset: the raw
+  # t_-prefixed tables server_fastapi's pm_handcrafted.py (Client A process
+  # mining) reads, and the clean tables + views ssbi_improvement's
+  # Self-Service BI app reads. Neither consumer's code is modified.
+  #
+  # Note: Sven_ssbi/self-service-bi/ssbi_improvement/backend/.env (the app's
+  # own file, gitignored via Sven_ssbi/) holds real remote DB credentials for
+  # its original deployment and gets baked into that service's image by its
+  # own Dockerfile's `COPY . .` — harmless for a local-only build, but the
+  # `environment:` values below are what actually take effect at runtime
+  # (python-dotenv's load_dotenv() doesn't override already-set env vars).
+
+  postgres_reitervogt:
+    image: postgres:16
+    container_name: postgres_reitervogt
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: reitervogt_pseudo
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    networks:
+      - kinchi_network
+
+  postgres-loader:
+    build:
+      context: ./postgres_reitervogt
+    container_name: postgres_loader
+    depends_on:
+      postgres_reitervogt:
+        condition: service_healthy
+    environment:
+      DB_HOST: postgres_reitervogt
+      DB_PORT: "5432"
+      DB_NAME: reitervogt_pseudo
+      DB_USER: postgres
+      DB_PASSWORD: postgres
+    restart: "no"
+    networks:
+      - kinchi_network
+
+  ssbi_improvement_backend:
+    build:
+      context: ./Sven_ssbi/self-service-bi/ssbi_improvement/backend
+    container_name: ssbi_improvement_backend
+    depends_on:
+      postgres-loader:
+        condition: service_completed_successfully
+    environment:
+      # ssbi_improvement's own connection.py env var names (see file_utils/funcs.py)
+      HOST: postgres_reitervogt
+      DB_PORT: "5432"
+      DATABASE: reitervogt_pseudo
+      USER: postgres
+      PASSWORD: postgres
+    ports:
+      - "8003:8003"
+    networks:
+      - kinchi_network
+
+  # Note: ssbi_improvement's own Streamlit frontend is intentionally NOT run
+  # here — its "Self Service BI" experience is reimplemented as React tabs
+  # in ki_frontend instead, wired directly to ssbi_improvement_backend's API.
+  # The backend above is still needed.
+
+networks:
+  kinchi_network:
+    driver: bridge
+
+volumes:
+  mysql_data:
+  ollama_data:
+  firebird_data:
+  postgres_data:

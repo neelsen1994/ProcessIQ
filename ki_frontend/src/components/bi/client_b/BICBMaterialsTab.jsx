@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from "react";
+﻿import React, { useEffect, useState, useMemo } from "react";
 import {
   Accordion, AccordionDetails, AccordionSummary,
   Alert, Box, Card, CardContent, Checkbox, CircularProgress, Divider, FormControlLabel, Grid, MenuItem,
@@ -7,7 +7,7 @@ import {
 } from "@mui/material";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import { Plot } from "../../../plot";
-import { biClient BApi } from "../../../api";
+import { biClientBApi } from "../../../api";
 import {
   PLOT_CONFIG, LAYOUT_BASE, fmtEur, KPI_CARD_SX, KPI_CONTENT_SX,
 } from "../biUtils";
@@ -77,25 +77,25 @@ const BICBMaterialsTab = ({ filters, onOptionsReady }) => {
     pushOpts(cM, cT, cB);
 
     if (!cM) {
-      biClient BApi.get("/materials/monthly")
+      biClientBApi.get("/materials/monthly")
         .then((r) => { const d = r.data || []; setMonthly(d); cacheSet(CACHE.monthly, d); pushOpts(d, cT, cB); })
         .catch(() => setError((p) => p || "Materials monthly fetch failed."))
         .finally(() => setLoad((s) => ({ ...s, monthly: false })));
     }
     if (!cT) {
-      biClient BApi.get("/materials/top")
+      biClientBApi.get("/materials/top")
         .then((r) => { const d = r.data || []; setTop(d); cacheSet(CACHE.top, d); pushOpts(cM, d, cB); })
         .catch(() => setError((p) => p || "Top materials fetch failed."))
         .finally(() => setLoad((s) => ({ ...s, top: false })));
     }
     if (!cB) {
-      biClient BApi.get("/materials/by-type")
+      biClientBApi.get("/materials/by-type")
         .then((r) => { const d = r.data || []; setByType(d); cacheSet(CACHE.byType, d); pushOpts(cM, cT, d); })
         .catch(() => setError((p) => p || "Materials by-type fetch failed."))
         .finally(() => setLoad((s) => ({ ...s, byType: false })));
     }
     if (!cS) {
-      biClient BApi.get("/materials/stock")
+      biClientBApi.get("/materials/stock")
         .then((r) => { const d = r.data || []; setStock(d); cacheSet(CACHE.stock, d); })
         .catch(() => setError((p) => p || "Stock fetch failed."))
         .finally(() => setLoad((s) => ({ ...s, stock: false })));
@@ -121,21 +121,21 @@ const BICBMaterialsTab = ({ filters, onOptionsReady }) => {
     fTypes.length === 0 ? stock : stock.filter((s) => fTypes.includes(s.material_type))
   , [stock, fTypes]);
 
-  // ── KPIs ──────────────────────────────────────────────────────────────────
+  // â”€â”€ KPIs â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   const kpis = useMemo(() => {
     const totalSpend = fMon.reduce((s, r) => s + (r.total_cost || 0), 0);
     const events = fMon.reduce((s, r) => s + (r.usage_events || 0), 0);
     const nTypes = new Set((byType || []).map((r) => r.material_type)).size;
     const inStockLines = fStock.filter((r) => (r.stock_quantity || 0) > 0).length;
     return [
-      { label: "Total Material Spend",  value: load.monthly && fMon.length === 0 ? "…" : fmtEur(totalSpend) },
-      { label: "Usage Events",          value: load.monthly && fMon.length === 0 ? "…" : Math.round(events).toLocaleString() },
-      { label: "Material Types",        value: load.byType  && byType.length === 0 ? "…" : String(nTypes) },
-      { label: "In-stock Item Lines",   value: load.stock   && stock.length === 0 ? "…" : inStockLines.toLocaleString() },
+      { label: "Total Material Spend",  value: load.monthly && fMon.length === 0 ? "â€¦" : fmtEur(totalSpend) },
+      { label: "Usage Events",          value: load.monthly && fMon.length === 0 ? "â€¦" : Math.round(events).toLocaleString() },
+      { label: "Material Types",        value: load.byType  && byType.length === 0 ? "â€¦" : String(nTypes) },
+      { label: "In-stock Item Lines",   value: load.stock   && stock.length === 0 ? "â€¦" : inStockLines.toLocaleString() },
     ];
   }, [fMon, byType, fStock, stock, load]);
 
-  // ── Charts ────────────────────────────────────────────────────────────────
+  // â”€â”€ Charts â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   const charts = useMemo(() => {
     const periodOf = (r) => `${r.year}-${String(r.month).padStart(2, "0")}`;
 
@@ -155,7 +155,7 @@ const BICBMaterialsTab = ({ filters, onOptionsReady }) => {
       return { ...base, type: "bar" };
     });
     const monthlyChart = {
-      data: seriesData.length > 0 ? seriesData : [{ type: "bar", x: ["—"], y: [0] }],
+      data: seriesData.length > 0 ? seriesData : [{ type: "bar", x: ["â€”"], y: [0] }],
       layout: {
         ...LAYOUT_BASE,
         title: {
@@ -166,21 +166,21 @@ const BICBMaterialsTab = ({ filters, onOptionsReady }) => {
         },
         barmode: monChart === "bar" ? "stack" : undefined,
         xaxis: { title: { text: "Monat", standoff: 12 }, tickangle: -45, automargin: true },
-        yaxis: { title: { text: monMetric === "total_cost" ? "€" : "Anzahl/Menge", standoff: 8 } },
+        yaxis: { title: { text: monMetric === "total_cost" ? "â‚¬" : "Anzahl/Menge", standoff: 8 } },
         legend: { orientation: "h", y: -0.25 },
       },
     };
 
     // 2. Material type breakdown pie
     const pieMap = fByType.reduce((acc, r) => {
-      const k = r.material_type || "—";
+      const k = r.material_type || "â€”";
       if (!acc[k]) acc[k] = { total_cost: 0, usage_events: 0, material_count: 0 };
       acc[k].total_cost     += r.total_cost     || 0;
       acc[k].usage_events   += r.usage_events   || 0;
       acc[k].material_count += r.material_count || 0;
       return acc;
     }, {});
-    // Plotly's pie can't render negative values — filter them out (some types have negative cost from credit notes).
+    // Plotly's pie can't render negative values â€” filter them out (some types have negative cost from credit notes).
     const pieKeys = Object.keys(pieMap).filter((k) => (pieMap[k][pieMetric] || 0) > 0);
     const typePie = {
       data: pieKeys.length > 0
@@ -195,10 +195,10 @@ const BICBMaterialsTab = ({ filters, onOptionsReady }) => {
             insidetextorientation: "horizontal",
             automargin: true,
           }]
-        : [{ type: "bar", x: ["—"], y: [0] }],
+        : [{ type: "bar", x: ["â€”"], y: [0] }],
       layout: {
         ...LAYOUT_BASE,
-        title: { text: `Material Types — ${pieMetric === "total_cost" ? "Total Cost" : pieMetric === "usage_events" ? "Usage Events" : "Material Count"}`, font: { size: 13 } },
+        title: { text: `Material Types â€” ${pieMetric === "total_cost" ? "Total Cost" : pieMetric === "usage_events" ? "Usage Events" : "Material Count"}`, font: { size: 13 } },
         showlegend: true,
         legend: { orientation: "h", y: -0.15, x: 0.5, xanchor: "center" },
         margin: { l: 20, r: 20, t: 40, b: 60 },
@@ -219,13 +219,13 @@ const BICBMaterialsTab = ({ filters, onOptionsReady }) => {
       x: s.x, y: s.y, marker: { color: s.color },
     }));
     const topChart = {
-      data: topTraces.length > 0 ? topTraces : [{ type: "bar", x: ["—"], y: [0] }],
+      data: topTraces.length > 0 ? topTraces : [{ type: "bar", x: ["â€”"], y: [0] }],
       layout: {
         ...LAYOUT_BASE,
         title: { text: `Top ${topN || 20} Materials by ${topMetric === "total_cost" ? "Total Cost" : topMetric === "usage_count" ? "Usage Count" : "Quantity"}`, font: { size: 13 } },
         barmode: "stack",
         margin: { l: 230, r: 30, t: 40, b: 40 },
-        xaxis: { title: { text: topMetric === "total_cost" ? "€" : "Anzahl/Menge", standoff: 8 }, automargin: true },
+        xaxis: { title: { text: topMetric === "total_cost" ? "â‚¬" : "Anzahl/Menge", standoff: 8 }, automargin: true },
         legend: { orientation: "h", y: -0.2 },
       },
     };
@@ -233,7 +233,7 @@ const BICBMaterialsTab = ({ filters, onOptionsReady }) => {
     return { monthlyChart, typePie, topChart };
   }, [fMon, fByType, fTop, monMetric, monChart, pieMetric, topMetric, topN]);
 
-  // ── Stock filtering for table + top-20 bar ────────────────────────────────
+  // â”€â”€ Stock filtering for table + top-20 bar â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   const sStock = useMemo(() => {
     let arr = [...fStock];
     if (stockSearch.trim()) {
@@ -268,7 +268,7 @@ const BICBMaterialsTab = ({ filters, onOptionsReady }) => {
       x: s.x, y: s.y, marker: { color: s.color },
     }));
     return {
-      data: traces.length > 0 ? traces : [{ type: "bar", x: ["—"], y: [0] }],
+      data: traces.length > 0 ? traces : [{ type: "bar", x: ["â€”"], y: [0] }],
       layout: {
         ...LAYOUT_BASE,
         title: { text: "Top 20 In-stock Items", font: { size: 13 } },
@@ -285,7 +285,7 @@ const BICBMaterialsTab = ({ filters, onOptionsReady }) => {
   if (allEmpty && allLoading) return (
     <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", p: 4, gap: 1 }}>
       <CircularProgress />
-      <Typography variant="caption" color="textSecondary">Fetching materials data…</Typography>
+      <Typography variant="caption" color="textSecondary">Fetching materials dataâ€¦</Typography>
     </Box>
   );
 
@@ -314,10 +314,10 @@ const BICBMaterialsTab = ({ filters, onOptionsReady }) => {
         ))}
       </Grid>
 
-      {/* ─── Monthly material spend ─── */}
-      <Typography variant="h6" sx={{ mt: 1, mb: 1, fontWeight: 600 }}>📈 Monthly Material Spend by Type</Typography>
+      {/* â”€â”€â”€ Monthly material spend â”€â”€â”€ */}
+      <Typography variant="h6" sx={{ mt: 1, mb: 1, fontWeight: 600 }}>ðŸ“ˆ Monthly Material Spend by Type</Typography>
       {load.monthly && monthly.length === 0
-        ? <InlineLoader label="Loading monthly material usage…" />
+        ? <InlineLoader label="Loading monthly material usageâ€¦" />
         : (
           <Paper variant="outlined" sx={{ p: 1, mb: 1 }}>
             <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, mb: 1, alignItems: "center" }}>
@@ -326,7 +326,7 @@ const BICBMaterialsTab = ({ filters, onOptionsReady }) => {
                 onChange={(e) => setMonMetric(e.target.value)}
                 sx={{ width: 170 }}
               >
-                <MenuItem value="total_cost">Total Cost (€)</MenuItem>
+                <MenuItem value="total_cost">Total Cost (â‚¬)</MenuItem>
                 <MenuItem value="usage_events">Usage Events</MenuItem>
                 <MenuItem value="total_quantity">Quantity</MenuItem>
               </TextField>
@@ -348,10 +348,10 @@ const BICBMaterialsTab = ({ filters, onOptionsReady }) => {
 
       <Divider sx={{ my: 3 }} />
 
-      {/* ─── Type breakdown ─── */}
-      <Typography variant="h6" sx={{ mb: 1, fontWeight: 600 }}>🧩 Material Type Breakdown</Typography>
+      {/* â”€â”€â”€ Type breakdown â”€â”€â”€ */}
+      <Typography variant="h6" sx={{ mb: 1, fontWeight: 600 }}>ðŸ§© Material Type Breakdown</Typography>
       {load.byType && byType.length === 0
-        ? <InlineLoader label="Loading material types…" />
+        ? <InlineLoader label="Loading material typesâ€¦" />
         : (
           <Grid container spacing={1}>
             <Grid size={{ xs: 12, md: 6 }}>
@@ -388,7 +388,7 @@ const BICBMaterialsTab = ({ filters, onOptionsReady }) => {
                   <TableBody>
                     {[...fByType].sort((a, b) => (b.total_cost || 0) - (a.total_cost || 0)).map((r, idx) => (
                       <TableRow key={idx} hover>
-                        <TableCell sx={{ fontSize: "0.72rem" }}>{r.material_type || "—"}</TableCell>
+                        <TableCell sx={{ fontSize: "0.72rem" }}>{r.material_type || "â€”"}</TableCell>
                         <TableCell sx={{ fontSize: "0.72rem" }}>{r.material_count ?? 0}</TableCell>
                         <TableCell sx={{ fontSize: "0.72rem" }}>{r.usage_events ?? 0}</TableCell>
                         <TableCell sx={{ fontSize: "0.72rem", whiteSpace: "nowrap", color: (r.total_cost || 0) < 0 ? "error.main" : "inherit" }}>{fmtEur(r.total_cost)}</TableCell>
@@ -403,10 +403,10 @@ const BICBMaterialsTab = ({ filters, onOptionsReady }) => {
 
       <Divider sx={{ my: 3 }} />
 
-      {/* ─── Top N materials ─── */}
-      <Typography variant="h6" sx={{ mb: 1, fontWeight: 600 }}>🏆 Top Materials</Typography>
+      {/* â”€â”€â”€ Top N materials â”€â”€â”€ */}
+      <Typography variant="h6" sx={{ mb: 1, fontWeight: 600 }}>ðŸ† Top Materials</Typography>
       {load.top && top.length === 0
-        ? <InlineLoader label="Loading top materials…" />
+        ? <InlineLoader label="Loading top materialsâ€¦" />
         : (
           <Paper variant="outlined" sx={{ p: 1, mb: 1 }}>
             <Box sx={{ display: "flex", justifyContent: "flex-end", mb: 0.5 }}>
@@ -414,7 +414,7 @@ const BICBMaterialsTab = ({ filters, onOptionsReady }) => {
                 size="small" exclusive value={topMetric}
                 onChange={(_, v) => v && setTopMetric(v)}
               >
-                <ToggleButton value="total_cost"     sx={{ px: 1, py: 0.25, fontSize: "0.7rem", textTransform: "none" }}>Total Cost (€)</ToggleButton>
+                <ToggleButton value="total_cost"     sx={{ px: 1, py: 0.25, fontSize: "0.7rem", textTransform: "none" }}>Total Cost (â‚¬)</ToggleButton>
                 <ToggleButton value="usage_count"    sx={{ px: 1, py: 0.25, fontSize: "0.7rem", textTransform: "none" }}>Usage Count</ToggleButton>
                 <ToggleButton value="total_quantity" sx={{ px: 1, py: 0.25, fontSize: "0.7rem", textTransform: "none" }}>Quantity</ToggleButton>
               </ToggleButtonGroup>
@@ -428,10 +428,10 @@ const BICBMaterialsTab = ({ filters, onOptionsReady }) => {
 
       <Divider sx={{ my: 3 }} />
 
-      {/* ─── Stock overview ─── */}
-      <Typography variant="h6" sx={{ mb: 1, fontWeight: 600 }}>📦 Stock Overview</Typography>
+      {/* â”€â”€â”€ Stock overview â”€â”€â”€ */}
+      <Typography variant="h6" sx={{ mb: 1, fontWeight: 600 }}>ðŸ“¦ Stock Overview</Typography>
       {load.stock && stock.length === 0
-        ? <InlineLoader label="Loading stock…" />
+        ? <InlineLoader label="Loading stockâ€¦" />
         : (
           <>
             <Paper variant="outlined" sx={{ p: 1, mb: 1 }}>
@@ -448,7 +448,7 @@ const BICBMaterialsTab = ({ filters, onOptionsReady }) => {
               <AccordionDetails sx={{ p: 1 }}>
                 <Box sx={{ display: "flex", gap: 1, mb: 1, alignItems: "center", flexWrap: "wrap" }}>
                   <TextField
-                    size="small" placeholder="Search material…" value={stockSearch}
+                    size="small" placeholder="Search materialâ€¦" value={stockSearch}
                     onChange={(e) => setStockSearch(e.target.value)}
                     sx={{ width: 200 }}
                   />
@@ -478,8 +478,8 @@ const BICBMaterialsTab = ({ filters, onOptionsReady }) => {
                     <TableBody>
                       {sStock.slice(0, 500).map((r, idx) => (
                         <TableRow key={idx} hover>
-                          <TableCell sx={{ fontSize: "0.72rem" }}>{r.material_name || "—"}</TableCell>
-                          <TableCell sx={{ fontSize: "0.72rem" }}>{r.material_type || "—"}</TableCell>
+                          <TableCell sx={{ fontSize: "0.72rem" }}>{r.material_name || "â€”"}</TableCell>
+                          <TableCell sx={{ fontSize: "0.72rem" }}>{r.material_type || "â€”"}</TableCell>
                           <TableCell sx={{ fontSize: "0.72rem", whiteSpace: "nowrap" }}>{(r.stock_quantity || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}</TableCell>
                           <TableCell sx={{ fontSize: "0.72rem" }}>{r.location_count ?? 0}</TableCell>
                         </TableRow>

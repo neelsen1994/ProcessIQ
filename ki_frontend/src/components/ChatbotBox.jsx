@@ -24,6 +24,8 @@ import {
 import SendIcon from "@mui/icons-material/Send";
 import SmartToyIcon from "@mui/icons-material/SmartToy";
 import PersonIcon from "@mui/icons-material/Person";
+import AttachFileIcon from "@mui/icons-material/AttachFile";
+import CloseIcon from "@mui/icons-material/Close";
 import { useLanguage } from "../i18n/LanguageContext";
 import { API_BASE_URL } from "../api";
 
@@ -228,9 +230,26 @@ const ChatbotBox = ({ filters } = {}) => {
   ]);
   const [inputValue, setInputValue] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+  const [attachedImage, setAttachedImage] = useState(null); // { file, previewUrl }
   const messagesEndRef = useRef(null);
   const pendingTokensRef = useRef("");
   const rafIdRef = useRef(null);
+  const fileInputRef = useRef(null);
+
+  const handleAttachClick = () => fileInputRef.current?.click();
+
+  const handleFileSelected = (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = ""; // allow re-selecting the same file later
+    if (!file) return;
+    if (attachedImage) URL.revokeObjectURL(attachedImage.previewUrl);
+    setAttachedImage({ file, previewUrl: URL.createObjectURL(file) });
+  };
+
+  const clearAttachedImage = () => {
+    if (attachedImage) URL.revokeObjectURL(attachedImage.previewUrl);
+    setAttachedImage(null);
+  };
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -265,18 +284,21 @@ const ChatbotBox = ({ filters } = {}) => {
   );
 
   const handleSendMessage = async () => {
-    if (inputValue.trim() === "" || isLoading) return;
-
     const question = inputValue.trim();
+    if ((question === "" && !attachedImage) || isLoading) return;
+
+    const image = attachedImage;
     const userMessage = {
       id: Date.now(),
       text: question,
+      image: image?.previewUrl,
       sender: "user",
       timestamp: new Date(),
     };
 
     setMessages((prev) => [...prev, userMessage]);
     setInputValue("");
+    setAttachedImage(null);
     setIsLoading(true);
 
     const botMessageId = Date.now() + 1;
@@ -286,18 +308,29 @@ const ChatbotBox = ({ filters } = {}) => {
     ]);
 
     try {
-      const response = await fetch(`${API_BASE_URL}/chat/v2`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          question,
-          language,
-          perspective_id: filters?.perspective || null,
-          partner_type: filters?.partnerType || null,
-          start_date: filters?.startDate || null,
-          end_date: filters?.endDate || null,
-        }),
-      });
+      const response = image
+        ? await fetch(`${API_BASE_URL}/vision/chat`, {
+            method: "POST",
+            body: (() => {
+              const form = new FormData();
+              form.append("image", image.file);
+              form.append("question", question);
+              form.append("language", language);
+              return form;
+            })(),
+          })
+        : await fetch(`${API_BASE_URL}/chat/v2`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              question,
+              language,
+              perspective_id: filters?.perspective || null,
+              partner_type: filters?.partnerType || null,
+              start_date: filters?.startDate || null,
+              end_date: filters?.endDate || null,
+            }),
+          });
 
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}: ${response.statusText}`);
@@ -391,7 +424,7 @@ const ChatbotBox = ({ filters } = {}) => {
   return (
     <Paper
       elevation={3}
-      sx={{ height: "100%", display: "flex", flexDirection: "column", backgroundColor: "#fafafa" }}
+      sx={{ height: "100%", display: "flex", flexDirection: "column", backgroundColor: "background.default" }}
     >
       {/* Header */}
       <Box
@@ -399,7 +432,7 @@ const ChatbotBox = ({ filters } = {}) => {
           p: 2,
           borderBottom: 1,
           borderColor: "divider",
-          backgroundColor: "#1976d2",
+          backgroundColor: "primary.main",
           color: "white",
           display: "flex",
           alignItems: "center",
@@ -480,6 +513,20 @@ const ChatbotBox = ({ filters } = {}) => {
                     maxWidth: message.sender === "user" ? "80%" : "100%",
                   }}
                 >
+                  {message.image && (
+                    <Box
+                      component="img"
+                      src={message.image}
+                      alt="attachment"
+                      sx={{
+                        display: "block",
+                        maxWidth: "100%",
+                        maxHeight: 220,
+                        borderRadius: 1.5,
+                        mb: message.text ? 1 : 0,
+                      }}
+                    />
+                  )}
                   {message.isLoading ? (
                     <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
                       <CircularProgress size={16} />
@@ -541,8 +588,51 @@ const ChatbotBox = ({ filters } = {}) => {
 
       <Divider />
 
+      {/* Attached image preview */}
+      {attachedImage && (
+        <Box sx={{ px: 1.5, pt: 1.5, display: "flex", alignItems: "center", gap: 1 }}>
+          <Box sx={{ position: "relative", display: "inline-block" }}>
+            <Box
+              component="img"
+              src={attachedImage.previewUrl}
+              alt="attachment preview"
+              sx={{ height: 56, width: 56, objectFit: "cover", borderRadius: 1.5, border: "1px solid", borderColor: "divider" }}
+            />
+            <IconButton
+              size="small"
+              onClick={clearAttachedImage}
+              sx={{
+                position: "absolute",
+                top: -8,
+                right: -8,
+                bgcolor: "background.paper",
+                border: "1px solid",
+                borderColor: "divider",
+                p: 0.25,
+                "&:hover": { bgcolor: "grey.200" },
+              }}
+            >
+              <CloseIcon sx={{ fontSize: 14 }} />
+            </IconButton>
+          </Box>
+          <Typography variant="caption" color="text.secondary">
+            {attachedImage.file.name}
+          </Typography>
+        </Box>
+      )}
+
       {/* Input */}
       <Box sx={{ p: 1.5, display: "flex", alignItems: "center" }}>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          hidden
+          onChange={handleFileSelected}
+        />
+        <IconButton onClick={handleAttachClick} disabled={isLoading} sx={{ mr: 0.5 }}>
+          <AttachFileIcon />
+        </IconButton>
         <TextField
           fullWidth
           variant="outlined"
@@ -558,7 +648,7 @@ const ChatbotBox = ({ filters } = {}) => {
         <IconButton
           color="primary"
           onClick={handleSendMessage}
-          disabled={inputValue.trim() === "" || isLoading}
+          disabled={(inputValue.trim() === "" && !attachedImage) || isLoading}
         >
           <SendIcon />
         </IconButton>

@@ -30,7 +30,15 @@ import { API_BASE_URL as API_BASE } from "../api";
 const ERDiagramTab = ({ partnerType }) => {
   const { t } = useLanguage();
   const iframeRef = useRef(null);
-  const [filter, setFilter] = useState("declared_fk");
+  // "declared_fk" (DB-declared foreign keys only) is often near-empty for
+  // ERP schemas that don't enforce referential integrity at the DB level —
+  // Reiter & Vogt's Postgres schema declares only 2 FKs across 14 tables,
+  // so that filter renders 14 isolated boxes with almost no edges, which
+  // reads as "not wired to the DB" even though the connection is fine.
+  // "data_validated" (relationships inferred from column names AND
+  // confirmed by actually checking data overlap) gives a much more
+  // representative default view for this kind of schema.
+  const [filter, setFilter] = useState("data_validated");
   const [rowLimit, setRowLimit] = useState(100);
   const [iframeKey, setIframeKey] = useState(0);
 

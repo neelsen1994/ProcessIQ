@@ -70,17 +70,15 @@ const DEFAULT_PARTNER = "client_a";
 // that demo account is locked to. Logins not listed here (e.g. the admin
 // account) keep the unrestricted dropdown.
 const PARTNER_BY_LOGIN = {
-  ks: "client_a",
-  client_d: "client_d",
-  client_c: "client_c",
-  client_b: "client_b",
+  reitervogt: "client_a",
+  falkner: "client_c",
+  ahrenfeld: "client_b",
 };
 
 const PARTNER_OPTIONS = [
-  { value: "client_a", label: "Client A" },
-  { value: "client_d", label: "Client D" },
-  { value: "client_c", label: "Client C" },
-  { value: "client_b", label: "Client B" },
+  { value: "client_a", label: "Reiter & Vogt Bau GmbH" },
+  { value: "client_c", label: "Falkner Haustechnik GmbH" },
+  { value: "client_b", label: "Ahrenfeld Bauservice GmbH" },
 ];
 
 const partnerOf = (p) =>
@@ -717,7 +715,6 @@ const ProcessMiningDashboard = () => {
           disabled={!!lockedPartner}
           sx={{ mb: 2 }}
         >
-          {!lockedPartner && <MenuItem value="All">{t("all")}</MenuItem>}
           {(lockedPartner
             ? PARTNER_OPTIONS.filter((o) => o.value === lockedPartner)
             : PARTNER_OPTIONS
